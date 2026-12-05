@@ -14,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import br.com.medidor.app.MainActivity
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CopyOnWriteArrayList
@@ -22,6 +23,12 @@ import kotlin.math.min
 @RunWith(AndroidJUnit4::class)
 class PointMeasurementUiTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    /** These tests exercise the tool buttons, so start with the camera controls visible. */
+    @Before fun showCameraControls() {
+        br.com.medidor.app.data.MeasurementPreferences(
+            InstrumentationRegistry.getInstrumentation().targetContext).controlsCollapsed = false
+    }
+
 
     @Test fun cameraTapsAreInertUntilThePointButtonIsChosen() {
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext,MainActivity::class.java)

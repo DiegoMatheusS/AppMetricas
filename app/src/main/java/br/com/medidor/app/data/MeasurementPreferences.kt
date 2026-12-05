@@ -9,4 +9,8 @@ internal class MeasurementPreferences(context: Context) {
         get() = MeasurementPointSize.entries.firstOrNull { it.name == store.getString("point_size", null) }
             ?: MeasurementPointSize.NORMAL
         set(value) { check(store.edit().putString("point_size", value.name).commit()) }
+    /** Camera screens start with controls hidden so the viewfinder uses most of the screen. */
+    var controlsCollapsed: Boolean
+        get() = store.getString("controls_collapsed", null) != "false"
+        set(value) { store.edit().putString("controls_collapsed", value.toString()).commit() }
 }

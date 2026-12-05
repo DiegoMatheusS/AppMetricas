@@ -7,6 +7,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import br.com.medidor.app.data.MeasurementPreferences
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -35,7 +41,11 @@ internal data class MeasureAction(
     val action: () -> Unit
 )
 
-/** Opaque, content-sized panel: camera pixels never sit behind the instructions. */
+/**
+ * Opaque, content-sized panel: camera pixels never sit behind the instructions.
+ * The tool buttons can be hidden so the viewfinder takes most of the screen; the
+ * choice is remembered between camera screens and app launches.
+ */
 @Composable
 internal fun MeasurementDock(
     title: String,
@@ -43,18 +53,55 @@ internal fun MeasurementDock(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val context = LocalContext.current
+    val preferences = remember(context) { MeasurementPreferences(context.applicationContext) }
+    var collapsed by remember { mutableStateOf(runCatching { preferences.controlsCollapsed }.getOrDefault(true)) }
     Column(modifier.fillMaxWidth().clipToBounds()
         .background(Color(0xFF14251F), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-        .padding(horizontal = 10.dp, vertical = 10.dp)
+        .padding(horizontal = 10.dp, vertical = if (collapsed) 6.dp else 10.dp)
         .semantics { contentDescription = "Controles inferiores de medição" },
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp)
-        val messageHeight = with(LocalDensity.current) { 54.sp.toDp() } + 6.dp
-        Box(Modifier.fillMaxWidth().heightIn(min = messageHeight)) {
-            if (!message.isNullOrBlank()) Text(message, color = Color.White.copy(alpha = .9f),
-                fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp)
+                if (collapsed && !message.isNullOrBlank()) Text(message, color = Color.White.copy(alpha = .85f),
+                    fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            ControlsToggle(collapsed) {
+                collapsed = !collapsed
+                runCatching { preferences.controlsCollapsed = collapsed }
+            }
         }
-        content()
+        if (!collapsed) {
+            val messageHeight = with(LocalDensity.current) { 54.sp.toDp() } + 6.dp
+            Box(Modifier.fillMaxWidth().heightIn(min = messageHeight)) {
+                if (!message.isNullOrBlank()) Text(message, color = Color.White.copy(alpha = .9f),
+                    fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp))
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ControlsToggle(collapsed: Boolean, onToggle: () -> Unit) {
+    Surface(onClick = onToggle,
+        modifier = Modifier.height(40.dp).semantics {
+            contentDescription = "Alternar botões de medição"
+        },
+        shape = RoundedCornerShape(20.dp), color = Color(0xFF26392E), contentColor = Color(0xFFC0F565)) {
+        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Canvas(Modifier.size(14.dp)) {
+                val up = collapsed
+                val top = if (up) size.height * .3f else size.height * .7f
+                val bottom = if (up) size.height * .7f else size.height * .3f
+                val stroke = 2.dp.toPx()
+                drawLine(Color(0xFFC0F565), Offset(0f, bottom), Offset(size.width / 2, top), stroke, StrokeCap.Round)
+                drawLine(Color(0xFFC0F565), Offset(size.width / 2, top), Offset(size.width, bottom), stroke, StrokeCap.Round)
+            }
+            Text(if (collapsed) "Botões" else "Esconder", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
