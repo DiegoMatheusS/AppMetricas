@@ -24,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import br.com.medidor.app.R
@@ -218,6 +219,7 @@ private fun HomeNavItem(
 
 @Composable
 fun MoreToolsScreen(onOpen: (Destination) -> Unit) {
+    val uriHandler = LocalUriHandler.current
     Column(
         Modifier.fillMaxSize().background(HomeBackground)
             .verticalScroll(rememberScrollState()).padding(20.dp),
@@ -244,5 +246,11 @@ fun MoreToolsScreen(onOpen: (Destination) -> Unit) {
                 }
             }
         }
+        TextButton(onClick = { runCatching { uriHandler.openUri(PRIVACY_POLICY_URL) } }) {
+            Text("Política de privacidade", color = HomeMuted)
+        }
     }
 }
+
+internal const val PRIVACY_POLICY_URL =
+    "https://github.com/DiegoMatheusS/AppMetricas/blob/main/docs/PRIVACIDADE.md"

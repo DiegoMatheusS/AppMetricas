@@ -156,17 +156,3 @@ internal fun ProScreen(billing: ProBilling, onBack: (() -> Unit)? = null) {
             style = MaterialTheme.typography.bodySmall)
     }
 }
-
-@Composable
-fun PlannedFeatureScreen(title: String, description: String, stages: List<String>) {
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Planejado para próxima fase", color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.labelLarge)
-        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Text(description)
-        Text("Etapas previstas:", style = MaterialTheme.typography.titleMedium)
-        stages.forEachIndexed { index, stage -> Text("${index + 1}. $stage") }
-        Text("Essa ferramenta ainda não realiza medições nesta versão.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}

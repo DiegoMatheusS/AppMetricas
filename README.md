@@ -88,6 +88,7 @@ O GitHub Actions executa a compilação e os testes automatizados a cada atualiz
 ## Armazenamento, segurança e validação
 
 - Os projetos, fotos e resultados ficam no aparelho. Não há upload obrigatório, login ou serviço pago de processamento.
+- [Política de privacidade](docs/PRIVACIDADE.md), também acessível no app em **Ferramentas e ajustes**.
 - Os arquivos ZIP de backup **não são criptografados** e devem ser armazenados em local seguro.
 - Projetos, histórico e sessões do Scanner usam documentos versionados em SQLite com migração automática das preferências anteriores. Projetos e histórico são restaurados em uma única transação; uma falha preserva os dois conjuntos anteriores. Fotografias usam gravação atômica. A migração não apaga os dados originais.
 - Testes automatizados **não substituem testes em celular real**: ainda é necessário validar câmera, importação PDF/DXF, contornos, níveis de tanque, AR, ZIP, PDF, OBJ, desempenho e consumo de memória.
