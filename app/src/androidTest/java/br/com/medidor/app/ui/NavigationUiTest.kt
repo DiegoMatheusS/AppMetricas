@@ -49,12 +49,11 @@ class NavigationUiTest {
                 assertTrue("Alturas padronizadas",kotlin.math.abs(button.height()-buttons.first().height()) <= 2)
                 assertTrue("Larguras padronizadas",kotlin.math.abs(button.width()-buttons.first().width()) <= 2)
             }
-            clickText("Esconder botões e ampliar a câmera")
-            waitForText("Mostrar botões de medição")
+            clickText("Alternar botões de medição")
+            waitUntilGone("Marcar pontos na foto com referência")
             val enlarged = android.graphics.Rect().also { node("Visor livre da câmera")!!.getBoundsInScreen(it) }
             assertTrue("Esconder botões amplia a câmera: $camera -> $enlarged",enlarged.height() > camera.height() + 100)
-            assertTrue("Botões ficam escondidos",node("Marcar pontos na foto com referência") == null)
-            clickText("Mostrar botões de medição")
+            clickText("Alternar botões de medição")
             waitForText("Marcar pontos na foto com referência")
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             waitForText("Ferramentas e ajustes")
@@ -82,6 +81,12 @@ class NavigationUiTest {
         val deadline = android.os.SystemClock.elapsedRealtime() + 10_000
         while (node(text) == null && android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(100)
         assertTrue("Tela esperada: $text. Nós visíveis: ${dump()}", node(text) != null)
+    }
+
+    private fun waitUntilGone(text: String) {
+        val deadline = android.os.SystemClock.elapsedRealtime() + 10_000
+        while (node(text) != null && android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(100)
+        assertTrue("Deveria sumir: $text. Nós visíveis: ${dump()}", node(text) == null)
     }
 
     private fun dump(): String {
