@@ -12,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.stateDescription
 import br.com.medidor.app.data.MeasurementPreferences
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,7 +88,6 @@ private fun ControlsToggle(collapsed: Boolean, onToggle: () -> Unit) {
     Surface(onClick = onToggle,
         modifier = Modifier.height(40.dp).semantics {
             contentDescription = if (collapsed) "Mostrar botões de medição" else "Esconder botões e ampliar a câmera"
-            stateDescription = if (collapsed) "Botões escondidos" else "Botões visíveis"
         },
         shape = RoundedCornerShape(20.dp), color = Color(0xFF26392E), contentColor = Color(0xFFC0F565)) {
         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,

@@ -81,7 +81,21 @@ class NavigationUiTest {
     private fun waitForText(text: String) {
         val deadline = android.os.SystemClock.elapsedRealtime() + 10_000
         while (node(text) == null && android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(100)
-        assertTrue("Tela esperada: $text", node(text) != null)
+        assertTrue("Tela esperada: $text. Nós visíveis: ${dump()}", node(text) != null)
+    }
+
+    private fun dump(): String {
+        val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow ?: return "sem janela"
+        val found = mutableListOf<String>()
+        val pending = ArrayDeque<AccessibilityNodeInfo>()
+        pending.add(root)
+        while (pending.isNotEmpty()) {
+            val current = pending.removeFirst()
+            val label = listOfNotNull(current.text?.toString(), current.contentDescription?.toString())
+            if (label.isNotEmpty()) found += label.joinToString("|")
+            for (index in 0 until current.childCount) current.getChild(index)?.let(pending::addLast)
+        }
+        return found.joinToString("; ")
     }
 
     private fun clickText(text: String) {
