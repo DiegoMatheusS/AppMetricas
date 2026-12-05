@@ -69,6 +69,9 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private lateinit var automatic: Button
     private lateinit var manual: Button
     private lateinit var objectSelection: Button
+    private lateinit var controlsToggle: Button
+    private val controlRows = mutableListOf<LinearLayout>()
+    private var controlsCollapsed = true
     private enum class InputMode { AUTOMATIC, OBJECT, POINTS }
     private var inputMode = InputMode.AUTOMATIC
     private var session: Session? = null
@@ -136,14 +139,26 @@ internal class ArMeasurementActivity : ComponentActivity() {
         val footer = panel().apply {
             contentDescription = "Controles inferiores de medição"
             setPadding(dp(10),dp(10),dp(10),dp(10))
-            addView(label(17f).apply {
+            val header = LinearLayout(context).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+            header.addView(label(17f).apply {
                 text = when {
                     tankShape != null -> "Tanque no ambiente"
                     areaMode -> "Área no ambiente"
                     else -> "Régua no ambiente"
                 }
                 typeface = Typeface.DEFAULT_BOLD
-            })
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            controlsToggle = Button(context).apply {
+                isAllCaps = false
+                textSize = 13f
+                minWidth = 0; minHeight = 0
+                setPadding(dp(14),dp(6),dp(14),dp(6))
+                backgroundTintList = ColorStateList.valueOf(Color.rgb(38,57,46))
+                setTextColor(Color.rgb(192,245,101))
+                setOnClickListener { setControlsCollapsed(!controlsCollapsed, persist = true) }
+            }
+            header.addView(controlsToggle, LinearLayout.LayoutParams(WRAP_CONTENT, dp(40)))
+            addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             result = label(19f).apply { typeface = Typeface.DEFAULT_BOLD; visibility = View.GONE }
             addView(result)
             status = label(13f).apply {
@@ -176,6 +191,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
                     })
                 }
             val modes = row()
+            controlRows += modes
             automatic = action(modes,"Auto","Medir automaticamente sem tocar",android.R.drawable.ic_menu_search) {
                 setInputMode(InputMode.AUTOMATIC)
             }
@@ -189,6 +205,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
                 photoFallback("Modo Foto: capture uma imagem e defina uma referência conhecida.")
             }
             val actions = row()
+            controlRows += actions
             action(actions,"Voltar","Voltar à câmera",android.R.drawable.ic_media_previous) { finish() }
             confirm = action(actions,if (tankShape == null) "Salvar" else "Confirmar", "Salvar medição",android.R.drawable.ic_menu_save) {
                 confirm.isEnabled = false
@@ -226,6 +243,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
             }
         }
         root.addView(footer,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT))
+        setControlsCollapsed(runCatching { pointPreferences.controlsCollapsed }.getOrDefault(true), persist = false)
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             root.setPadding(safe.left,safe.top,safe.right,safe.bottom)
@@ -386,6 +404,19 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private fun photoFallback(message: String) {
         setResult(RESULT_CANCELED,Intent().putExtra(EXTRA_NOTICE,message))
         finish()
+    }
+
+    /** Hides the tool rows so the camera fills more of the screen; the result stays visible. */
+    private fun setControlsCollapsed(collapsed: Boolean, persist: Boolean) {
+        controlsCollapsed = collapsed
+        controlRows.forEach { it.visibility = if (collapsed) View.GONE else View.VISIBLE }
+        status.minHeight = if (collapsed) 0 else dp(44)
+        status.maxLines = if (collapsed) 2 else Int.MAX_VALUE
+        status.ellipsize = if (collapsed) android.text.TextUtils.TruncateAt.END else null
+        controlsToggle.text = if (collapsed) "▲ Botões" else "▼ Esconder"
+        controlsToggle.contentDescription = if (collapsed) "Mostrar botões de medição"
+            else "Esconder botões e ampliar a câmera"
+        if (persist) runCatching { pointPreferences.controlsCollapsed = collapsed }
     }
 
     private fun label(size: Float) = TextView(this).apply {

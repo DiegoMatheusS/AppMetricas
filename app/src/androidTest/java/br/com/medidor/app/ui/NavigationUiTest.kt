@@ -8,11 +8,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import br.com.medidor.app.MainActivity
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NavigationUiTest {
+    /** These tests exercise the tool buttons, so start with the camera controls visible. */
+    @Before fun showCameraControls() {
+        br.com.medidor.app.data.MeasurementPreferences(
+            InstrumentationRegistry.getInstrumentation().targetContext).controlsCollapsed = false
+    }
+
     @Test fun toolsCameraAndBackUseTheSameNavigationHistory() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -42,6 +49,13 @@ class NavigationUiTest {
                 assertTrue("Alturas padronizadas",kotlin.math.abs(button.height()-buttons.first().height()) <= 2)
                 assertTrue("Larguras padronizadas",kotlin.math.abs(button.width()-buttons.first().width()) <= 2)
             }
+            clickText("Esconder botões e ampliar a câmera")
+            waitForText("Mostrar botões de medição")
+            val enlarged = android.graphics.Rect().also { node("Visor livre da câmera")!!.getBoundsInScreen(it) }
+            assertTrue("Esconder botões amplia a câmera: $camera -> $enlarged",enlarged.height() > camera.height() + 100)
+            assertTrue("Botões ficam escondidos",node("Marcar pontos na foto com referência") == null)
+            clickText("Mostrar botões de medição")
+            waitForText("Marcar pontos na foto com referência")
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             waitForText("Ferramentas e ajustes")
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
