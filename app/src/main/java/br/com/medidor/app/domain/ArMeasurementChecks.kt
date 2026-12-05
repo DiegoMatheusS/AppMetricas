@@ -17,6 +17,17 @@ internal object ArMeasurementChecks {
         }
     }
 
+    /**
+     * True when a depth hit lies clearly in front of the plane hit along the same camera ray,
+     * meaning the contour corner belongs to an object standing on the plane, not to the plane.
+     * The margin grows with distance because ARCore depth noise grows with range.
+     */
+    fun raisedAbovePlane(depthDistance: Float, planeDistance: Float): Boolean {
+        if (!depthDistance.isFinite() || !planeDistance.isFinite() || depthDistance <= 0f) return false
+        val margin = maxOf(.02f, planeDistance * .02f)
+        return planeDistance - depthDistance > margin
+    }
+
     fun tankSection(ends: List<Point3d>, center: Point3d, vertical: Boolean): Boolean {
         if (ends.size != 2 || (ends + center).any { !it.x.isFinite() || !it.y.isFinite() || !it.z.isFinite() }) return false
         val length = MeshGeometry.distance(ends[0], ends[1])
