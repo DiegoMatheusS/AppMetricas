@@ -50,11 +50,16 @@ internal data class ArMeasurementFrame(
 
 internal class ArMeasurementRenderer(
     private val rotation: () -> Int,
-    private val areaMode: Boolean,
+    private val areaToolMode: Boolean,
     private val tankDimensions: List<String>,
     private val publish: (ArMeasurementFrame) -> Unit
 ) : GLSurfaceView.Renderer {
     private val frameValidity = ArFrameValidity()
+    /** True once Auto fixed a whole object outline (all edges + area) for the ruler tool. */
+    private var polygonMeasure = false
+    /** Height of the outlined surface above the anchor plane (raised objects such as a box top). */
+    private var polygonHeight = 0f
+    private val areaMode get() = areaToolMode || polygonMeasure
     @Volatile var session: Session? = null
         set(value) {
             if (field !== value) {
@@ -154,6 +159,8 @@ internal class ArMeasurementRenderer(
         anchors.clear()
         corners.clear()
         areaPlane = null
+        polygonMeasure = false
+        polygonHeight = 0f
         tap.set(null)
         latest = ArMeasurementFrame()
         notice = null
@@ -269,6 +276,8 @@ internal class ArMeasurementRenderer(
     }
 
     private fun detectAutomatically(frame: Frame) {
+        // Auto outlines the whole object: every edge with its length plus the area.
+        val polygonMode = areaToolMode || tankDimensions.isEmpty()
         val now = SystemClock.elapsedRealtime()
         if (now - lastAnalysis < 650 || frame.timestamp <= lastAnalysisTimestamp) return
         lastAnalysis = now
@@ -292,7 +301,7 @@ internal class ArMeasurementRenderer(
                             ObjectOutline(boundary.corners.map(::normalized),boundary.trace.map(::normalized))
                         }
                         val chosen = ObjectSelectionGeometry.hits(outlines,NormalizedPoint(nx,ny),sampled.width,sampled.height,
-                            (selectionRadiusFraction * maxOf(sampled.width,sampled.height)).toDouble(),areaMode).firstOrNull()
+                            (selectionRadiusFraction * maxOf(sampled.width,sampled.height)).toDouble(),polygonMode).firstOrNull()
                         chosen?.let { boundaries[outlines.indexOf(it)] }
                     }
                 } ?: return@use null
@@ -362,7 +371,7 @@ internal class ArMeasurementRenderer(
                     // A contour corner of a raised object (box, book, door frame) is not on the
                     // supporting plane: projecting it onto that plane inflates the length by
                     // parallax. When depth sees a surface in front of the plane, use that 3D point.
-                    val depthHit = if (areaMode) null else pointHits.firstOrNull {
+                    val depthHit = if (areaToolMode) null else pointHits.firstOrNull {
                         it.trackable is DepthPoint && it.trackable.trackingState == TrackingState.TRACKING
                     }
                     val chosen = if (depthHit != null &&
@@ -376,16 +385,18 @@ internal class ArMeasurementRenderer(
                 if (pendingSurface != plane) automaticStability.reset()
                 pendingSurface = plane
                 val candidates = positions.map(::point3d)
-                val selected = if (areaMode) candidates else
+                val selected = if (polygonMode) candidates else
                     ArMeasurementChecks.rulerEdge(candidates, automaticStability.referencePoints) ?: run {
                         rejectAutomatic("Aguarde a câmera reconhecer uma borda completa.")
                         return
                     }
-                val stable = stableAutomatic(selected, frame) ?: return
-                if (areaMode) {
+                val stable = stableAutomatic(selected, frame, polygonMode) ?: return
+                if (polygonMode) {
                     val local = stable.map { centerHit.hitPose.inverse().transformPoint(floatPoint(it)) }
                     val polygon = local.map { it[0].toDouble() to it[2].toDouble() }
-                    if (local.any { abs(it[1]) > .03f } ||
+                    // Corners must share one surface; it may be raised above the supporting plane
+                    // (top of a box or keyboard), so compare them with each other, not the table.
+                    if (local.maxOf { it[1] } - local.minOf { it[1] } > .03f ||
                         PointMeasurementGeometry.polygonAreaSquareMeters(polygon) == null) {
                         rejectAutomatic("A superfície ainda está instável. Tente outro ângulo.")
                         return
@@ -393,6 +404,8 @@ internal class ArMeasurementRenderer(
                     anchors += centerHit.createAnchor()
                     areaPlane = plane
                     corners += polygon
+                    polygonMeasure = true
+                    polygonHeight = local.map { it[1] }.average().toFloat()
                 } else {
                     anchors += checkNotNull(session).createAnchor(com.google.ar.core.Pose.makeTranslation(floatPoint(stable[0])))
                     try {
@@ -404,7 +417,7 @@ internal class ArMeasurementRenderer(
                 }
                 if (selectedView != null) {
                     val origin = anchors.first().pose.inverse()
-                    selectedLocalOutline = (if (areaMode) stable.map(::floatPoint) else positions)
+                    selectedLocalOutline = (if (polygonMode) stable.map(::floatPoint) else positions)
                         .map { origin.transformPoint(it) }
                 }
             } else {
@@ -459,8 +472,8 @@ internal class ArMeasurementRenderer(
         notice = message
     }
 
-    private fun stableAutomatic(points: List<Point3d>, frame: Frame): List<Point3d>? {
-        val stable = automaticStability.observe(points, areaMode, frame.timestamp, SystemClock.elapsedRealtime())
+    private fun stableAutomatic(points: List<Point3d>, frame: Frame, closed: Boolean = areaMode): List<Point3d>? {
+        val stable = automaticStability.observe(points, closed, frame.timestamp, SystemClock.elapsedRealtime())
         if (stable == null) notice = "Conferindo a medida em 3D (${automaticStability.count}/3). Mantenha o objeto enquadrado."
         return stable
     }
@@ -530,6 +543,10 @@ internal class ArMeasurementRenderer(
                 p != null && rootPlane(p) == plane && p.isPoseInPolygon(it.hitPose) } ?: run {
                 notice = "Arraste a ponta sobre a mesma superfície."; return
             }
+            if (abs(polygonHeight) > .03f) {
+                notice = "Objeto elevado: o ajuste por arraste não está disponível. Use Desfazer para medir de novo."
+                return
+            }
             val local = anchors.first().pose.inverse().transformPoint(hit.hitPose.translation)
             if (abs(local[1]) > .03f || hypot(local[0].toDouble(),local[2].toDouble()) > 8.0) return
             corners[index] = local[0].toDouble() to local[2].toDouble()
@@ -577,7 +594,7 @@ internal class ArMeasurementRenderer(
         val area = if (areaMode) PointMeasurementGeometry.polygonAreaSquareMeters(corners) else null
         val worldPoints = if (areaMode && corners.isNotEmpty()) {
             val origin = anchors.first().pose
-            corners.map { (x, z) -> origin.transformPoint(floatArrayOf(x.toFloat(), 0f, z.toFloat())) }
+            corners.map { (x, z) -> origin.transformPoint(floatArrayOf(x.toFloat(), polygonHeight, z.toFloat())) }
         } else anchors.map { it.pose.translation }
         val sides = if (areaMode) {
             val count = if (area == null) (corners.size - 1).coerceAtLeast(0) else corners.size
@@ -603,6 +620,8 @@ internal class ArMeasurementRenderer(
             dimension != null && worldPoints.isEmpty() && automatic -> "Enquadre o tanque inteiro para detectar ${dimension.lowercase()}."
             dimension != null && worldPoints.isEmpty() -> "Toque no primeiro extremo de ${dimension.lowercase()}."
             dimension != null -> "Mova-se devagar e toque no extremo oposto, no mesmo eixo."
+            area != null && polygonMeasure && !areaToolMode ->
+                "Objeto medido: o comprimento aparece em cada borda e a área no centro. Salve ou toque em Desfaz. para medir de novo."
             area != null -> "Área fechada. Você pode adicionar cantos em sequência ou salvar."
             areaMode && corners.size >= 3 -> "Confira a ordem dos cantos e desfaça os cruzamentos."
             automatic && selectedView == null -> if (waitForSelection) "Objeto ativo: toque para selecionar o que deseja medir."

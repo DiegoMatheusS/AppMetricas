@@ -332,11 +332,11 @@ internal class ArMeasurementActivity : ComponentActivity() {
         val frame = renderer.measurement()
         runOnUiThread {
             if (!running || isFinishing || saved) return@runOnUiThread
-            val details = if (areaMode) frame.area?.let(::formatArArea)
-                else frame.sides.singleOrNull()?.let(::formatArLength)
+            val details = measurementText(frame)
             if (details != null) {
                 LocalHistory(applicationContext).save(
-                    if (areaMode) "Área em AR" else "Régua em AR", "Estimativa: $details"
+                    if (areaMode) "Área em AR" else if (frame.area != null) "Objeto em AR" else "Régua em AR",
+                    "Estimativa: $details"
                 )
                 saved = true
                 confirm.isEnabled = false
@@ -344,11 +344,17 @@ internal class ArMeasurementActivity : ComponentActivity() {
         }
     }
 
+    /** Auto outlines a whole object (several edges + area); Pontos measures a single distance. */
+    private fun measurementText(frame: ArMeasurementFrame): String? = when {
+        areaMode -> frame.area?.let(::formatArArea)
+        frame.area != null -> "Área ${formatArArea(frame.area)} · Lados " + frame.sides.joinToString(" × ") { formatArLength(it) }
+        else -> frame.sides.singleOrNull()?.let(::formatArLength)
+    }
+
     private fun updateControls(frame: ArMeasurementFrame) {
         if (!running) return
         val dimension = dimensions.getOrNull(frame.dimensionIndex)
-        val measurement = if (areaMode) frame.area?.let(::formatArArea)
-            else frame.sides.singleOrNull()?.let(::formatArLength)
+        val measurement = measurementText(frame)
         val caption = listOfNotNull(
             dimension?.let { "${frame.dimensionIndex + 1}/${dimensions.size} • $it" },
             measurement
