@@ -352,12 +352,23 @@ internal class ArMeasurementRenderer(
                 }
                 val plane = rootPlane(centerHit.trackable as Plane)
                 val positions = screen.map { point ->
-                    hits(point).firstOrNull {
+                    val pointHits = hits(point)
+                    val planeHit = pointHits.firstOrNull {
                         val candidate = it.trackable as? Plane
                         candidate != null && candidate.trackingState == TrackingState.TRACKING &&
                             rootPlane(candidate) == plane &&
                             candidate.isPoseInPolygon(it.hitPose)
-                    }?.hitPose?.translation ?: run {
+                    }
+                    // A contour corner of a raised object (box, book, door frame) is not on the
+                    // supporting plane: projecting it onto that plane inflates the length by
+                    // parallax. When depth sees a surface in front of the plane, use that 3D point.
+                    val depthHit = if (areaMode) null else pointHits.firstOrNull {
+                        it.trackable is DepthPoint && it.trackable.trackingState == TrackingState.TRACKING
+                    }
+                    val chosen = if (depthHit != null &&
+                        (planeHit == null || ArMeasurementChecks.raisedAbovePlane(depthHit.distance, planeHit.distance)))
+                        depthHit else planeHit
+                    chosen?.hitPose?.translation ?: run {
                         rejectAutomatic("Aguarde o reconhecimento de toda a superfície do contorno.")
                         return
                     }
@@ -493,14 +504,7 @@ internal class ArMeasurementRenderer(
                 corners += x to z
             }
         } else {
-            val hit = hits.firstOrNull {
-                val surface = it.trackable
-                surface.trackingState == TrackingState.TRACKING && when (surface) {
-                    is DepthPoint -> true
-                    is Plane -> tankDimensions.isEmpty() && surface.isPoseInPolygon(it.hitPose)
-                    else -> false
-                }
-            }
+            val hit = preciseHit(hits)
             if (hit == null) {
                 notice = if (tankDimensions.isNotEmpty())
                     "Sem profundidade nesse ponto. Aproxime-se e aponte para a superfície do tanque."
@@ -531,8 +535,7 @@ internal class ArMeasurementRenderer(
             corners[index] = local[0].toDouble() to local[2].toDouble()
         } else {
             if (index !in anchors.indices) return
-            val hit = hits.firstOrNull { it.trackable is DepthPoint ||
-                (tankDimensions.isEmpty() && (it.trackable as? Plane)?.isPoseInPolygon(it.hitPose) == true) } ?: run {
+            val hit = preciseHit(hits) ?: run {
                 notice = "A câmera ainda não reconheceu a superfície nessa posição."; return
             }
             val replacement = hit.createAnchor()
@@ -545,6 +548,24 @@ internal class ArMeasurementRenderer(
         selectedLocalOutline = emptyList()
         anchorStability.reset()
         notice = "Medida ajustada. As pontas continuam fixas no ambiente."
+    }
+
+    /**
+     * A tracked plane is far less noisy than a single depth sample. Use the plane whenever
+     * the depth hit agrees with it; keep the depth hit only for points on raised objects
+     * or where no plane was found. Tanks always use depth, since their walls are curved.
+     */
+    private fun preciseHit(hits: List<HitResult>): HitResult? {
+        val tracked = hits.filter { it.trackable.trackingState == TrackingState.TRACKING }
+        val depthHit = tracked.firstOrNull { it.trackable is DepthPoint }
+        if (tankDimensions.isNotEmpty()) return depthHit
+        val planeHit = tracked.firstOrNull { (it.trackable as? Plane)?.isPoseInPolygon(it.hitPose) == true }
+        return when {
+            planeHit == null -> depthHit
+            depthHit == null -> planeHit
+            ArMeasurementChecks.raisedAbovePlane(depthHit.distance, planeHit.distance) -> depthHit
+            else -> planeHit
+        }
     }
 
     private fun rootPlane(plane: Plane): Plane {

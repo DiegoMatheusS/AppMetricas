@@ -22,4 +22,17 @@ class ArMeasurementChecksTest {
         assertFalse(ArMeasurementChecks.tankSection(vertical, Point3d(0.0,1.0,0.0), false))
         assertFalse(ArMeasurementChecks.tankSection(horizontal, Point3d(Double.NaN,0.0,0.0), false))
     }
+
+    @Test fun depthInFrontOfThePlaneMarksARaisedCornerButNoiseDoesNot() {
+        // Box top 20 cm in front of the table along the ray at 1 m.
+        assertTrue(ArMeasurementChecks.raisedAbovePlane(.8f, 1f))
+        // Depth noise of 1 cm on a flat table keeps the more precise plane point.
+        assertFalse(ArMeasurementChecks.raisedAbovePlane(.99f, 1f))
+        // Margin grows with range: 4 cm at 3 m is still noise.
+        assertFalse(ArMeasurementChecks.raisedAbovePlane(2.96f, 3f))
+        assertTrue(ArMeasurementChecks.raisedAbovePlane(2.8f, 3f))
+        // Depth behind the plane or invalid never wins.
+        assertFalse(ArMeasurementChecks.raisedAbovePlane(1.2f, 1f))
+        assertFalse(ArMeasurementChecks.raisedAbovePlane(Float.NaN, 1f))
+    }
 }
