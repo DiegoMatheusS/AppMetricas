@@ -59,8 +59,9 @@ class TwoPointAlignmentTest {
         assertTrue(original.isNotEmpty())
         original.zip(rotated).forEach { (a, b) ->
             a.corners.zip(b.corners).forEach { (p, q) ->
-                assertEquals(-p.y, q.x, 1e-6)
-                assertEquals(p.x, q.y, 1e-6)
+                // Clockwise on the plan is also clockwise on the model seen from above.
+                assertEquals(p.y, q.x, 1e-6)
+                assertEquals(-p.x, q.y, 1e-6)
                 assertEquals(p.z, q.z, 1e-6)
             }
         }

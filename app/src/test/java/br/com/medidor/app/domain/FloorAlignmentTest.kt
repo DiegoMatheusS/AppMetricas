@@ -26,7 +26,7 @@ class FloorAlignmentTest {
         origin.zip(shifted).forEach { (a, b) ->
             a.corners.zip(b.corners).forEach { (p, q) ->
                 assertEquals(1.5, q.x - p.x, 1e-8)
-                assertEquals(-.75, q.y - p.y, 1e-8)
+                assertEquals("A planta conta y para baixo, a maquete para cima", .75, q.y - p.y, 1e-8)
                 assertEquals(0.0, q.z - p.z, 1e-8)
             }
         }
