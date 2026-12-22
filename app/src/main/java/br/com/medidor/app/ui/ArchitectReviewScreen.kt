@@ -90,6 +90,7 @@ fun ArchitectReviewScreen(onBack: () -> Unit, onEdit: () -> Unit, onScan: () -> 
             }
             TextButton(onClick = onEdit) { Text("Editar", color = ink) }
         }
+        UnreadableProjectWarning(storage, project)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = !view3d,

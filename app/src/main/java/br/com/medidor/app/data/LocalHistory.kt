@@ -16,10 +16,17 @@ data class MeasurementRecord(
 /** Local history, migrated without deleting the original preferences. */
 class LocalHistory(context: Context) {
     private val prefs = LocalDocuments(context, "measurements_v1")
+    private val copies = UnreadableCopies(context)
 
     fun load(): List<MeasurementRecord> = try {
-        val array = JSONArray(prefs.getString("records", "[]") ?: "[]")
-        (0 until array.length()).map { i ->
+        parse(prefs.getString("records", "[]") ?: "[]")
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    private fun parse(raw: String): List<MeasurementRecord> {
+        val array = JSONArray(raw)
+        return (0 until array.length()).map { i ->
             val row = array.getJSONObject(i)
             MeasurementRecord(
                 title = row.optString("title"),
@@ -27,8 +34,6 @@ class LocalHistory(context: Context) {
                 createdAt = row.optString("createdAt")
             )
         }
-    } catch (_: Exception) {
-        emptyList()
     }
 
     fun save(title: String, details: String): List<MeasurementRecord> = prefs.transaction {
@@ -39,7 +44,10 @@ class LocalHistory(context: Context) {
         limited
     }
 
-    fun clear() = prefs.edit().remove("records").apply()
+    fun clear() = prefs.transaction {
+        prefs.edit().remove("records").apply()
+        copies.clear(UnreadableCopies.HISTORY)
+    }
 
     fun deleteAt(index: Int): List<MeasurementRecord> = prefs.transaction {
         val current = load()
@@ -58,6 +66,9 @@ class LocalHistory(context: Context) {
                 put("createdAt", record.createdAt)
             })
         }
+        val previous = prefs.getString("records", null)
+        if (previous != null && runCatching { parse(previous) }.isFailure)
+            copies.keep(UnreadableCopies.HISTORY, previous)
         prefs.edit().putString("records", array.toString()).apply()
     }
 }
