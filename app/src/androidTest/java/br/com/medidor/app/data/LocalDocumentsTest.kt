@@ -6,6 +6,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import br.com.medidor.app.domain.ArchitectPlan
 import br.com.medidor.app.domain.PlanFloor
+import br.com.medidor.app.domain.PlanPoint
+import br.com.medidor.app.domain.RoomName
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -83,7 +85,8 @@ class LocalDocumentsTest {
             val store = ArchitectPlanStore(context)
             val bitmap = Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888)
             val image = try { store.saveImage(bitmap) } finally { bitmap.recycle() }
-            store.save(ArchitectPlan(listOf(PlanFloor("Piso", imageFile = image, imageWidth = 40, imageHeight = 30, sheetWidthCm = 29.7))))
+            store.save(ArchitectPlan(listOf(PlanFloor("Piso", imageFile = image, imageWidth = 40, imageHeight = 30, sheetWidthCm = 29.7,
+                roomNames = listOf(RoomName(PlanPoint(.25f, .5f), "Sala"))))))
             manager.create("Planta B", true)
             LocalHistory(context).save("Régua", "20 cm")
             val bytes = ByteArrayOutputStream().also { ArchitectBackupManager(context).export(it) }.toByteArray()
@@ -94,6 +97,7 @@ class LocalDocumentsTest {
             assertEquals("20 cm", LocalHistory(context).load().single().details)
             assertNotNull(store.readImage(store.load().floors.single().imageFile))
             assertEquals(29.7, store.load().floors.single().sheetWidthCm!!, 1e-9)
+            assertEquals(listOf(RoomName(PlanPoint(.25f, .5f), "Sala")), store.load().floors.single().roomNames)
             val currentProjects = projects.all
             val currentHistory = history.all
             val invalid = ByteArrayOutputStream().also { output ->

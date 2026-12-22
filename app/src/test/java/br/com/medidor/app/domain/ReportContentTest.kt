@@ -22,6 +22,19 @@ class ReportContentTest {
         assertTrue(lines.any { it.contains("Projeto teste") })
     }
 
+    @Test fun listsTheRoomsOfEachFloor() {
+        fun wall(ax: Float, ay: Float, bx: Float, by: Float) = PlanWall(PlanPoint(ax, ay), PlanPoint(bx, by))
+        val floor = PlanFloor("Terreo", imageWidth = 1000, imageHeight = 1000, knownMeters = 10.0,
+            referenceStart = PlanPoint(0f, 0f), referenceEnd = PlanPoint(1f, 0f), roomNames = listOf(RoomName(PlanPoint(.2f, .2f), "Sala")),
+            walls = listOf(wall(.1f, .1f, .9f, .1f), wall(.9f, .1f, .9f, .4f), wall(.9f, .4f, .1f, .4f), wall(.1f, .4f, .1f, .1f),
+                wall(.5f, .1f, .5f, .4f)))
+        val lines = ReportContent.architect("Casa", ArchitectPlan(listOf(floor)))
+        assertTrue("$lines", lines.any { it == "Comodos: 2; area total: 24,00 m2" })
+        assertTrue("$lines", lines.any { it == "- Sala: 12,00 m2; perimetro: 14,00 m" })
+        assertTrue("$lines", lines.any { it.startsWith("- Comodo 2: 12,00 m2") })
+        assertTrue(ReportContent.architect("Casa", ArchitectPlan()).none { it.startsWith("Comodos") })
+    }
+
     @Test fun wrapsLongValuesWithoutDataLoss() {
         val value = "1234567890".repeat(28)
         val wrapped = ReportPagination.wrap(listOf(value), 40)

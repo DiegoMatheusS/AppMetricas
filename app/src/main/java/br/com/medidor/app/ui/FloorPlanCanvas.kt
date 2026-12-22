@@ -19,7 +19,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -27,11 +29,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.medidor.app.domain.FloorPlanMath
@@ -39,6 +46,8 @@ import br.com.medidor.app.domain.OpeningType
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanOpening
 import br.com.medidor.app.domain.PlanPoint
+import br.com.medidor.app.domain.PlanRoom
+import br.com.medidor.app.domain.PlanRooms
 import br.com.medidor.app.domain.WallEnd
 import br.com.medidor.app.domain.at
 import java.util.Locale
@@ -60,9 +69,21 @@ internal class WallHandles(
     val onCancel: () -> Unit = {}
 )
 
+/** Closed rooms of the plan, with the names and areas written inside them. */
+internal class RoomLayer(private val floor: PlanFloor, val rooms: PlanRooms, val selected: PlanRoom?) {
+    class Label(val room: PlanRoom, val at: PlanPoint, val width: Double, val height: Double)
+
+    /** Free space around each label, in image pixels. */
+    val labels: List<Label> = rooms.all.map { room ->
+        val center = PlanRooms.center(floor, room)
+        val (width, height) = PlanRooms.clearance(floor, room, center)
+        Label(room, center, width, height)
+    }
+}
+
 /** Where the whole image appears inside the canvas. */
 private class PlanFrame(width: Float, height: Float, private val bitmap: Bitmap) {
-    private val scale = min(width / bitmap.width, height / bitmap.height)
+    val scale = min(width / bitmap.width, height / bitmap.height)
     private val left = (width - bitmap.width * scale) / 2
     private val top = (height - bitmap.height * scale) / 2
 
@@ -73,6 +94,14 @@ private class PlanFrame(width: Float, height: Float, private val bitmap: Bitmap)
         val x = (position.x - left) / (bitmap.width * scale)
         val y = (position.y - top) / (bitmap.height * scale)
         return PlanTouch(PlanPoint(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f)), (reach / scale).toDouble())
+    }
+
+    fun path(room: PlanRoom) = Path().apply {
+        fillType = PathFillType.EvenOdd
+        (room.holes + listOf(room.outline)).forEach { loop ->
+            loop.map(::offset).forEachIndexed { index, (x, y) -> if (index == 0) moveTo(x, y) else lineTo(x, y) }
+            close()
+        }
     }
 
     fun contains(position: Offset) = position.x in left..left + bitmap.width * scale &&
@@ -87,6 +116,7 @@ private val DoorColor = Color(0xFFE65100)
 private val WindowColor = Color(0xFF7C4DFF)
 private val PerspectiveColor = Color(0xFFFFC107)
 private val GuideColor = Color(0xFFD81B60)
+private val LooseEndColor = Color(0xFFFF6D00)
 private val SnapReach = 16.dp
 private val HandleReach = 28.dp
 
@@ -102,6 +132,7 @@ internal fun FloorPlanCanvas(
     zoom: Float,
     handles: WallHandles?,
     draftOpening: PlanOpening?,
+    rooms: RoomLayer?,
     onTap: (PlanTouch) -> Unit
 ) {
     val image = remember(bitmap) { bitmap.asImageBitmap() }
@@ -154,6 +185,10 @@ internal fun FloorPlanCanvas(
             fun dot(color: Color, point: PlanPoint, radius: Float = 7f) =
                 drawCircle(color, radius * unit, frame.offset(point))
 
+            rooms?.rooms?.all?.forEach { room ->
+                val selected = room == rooms.selected
+                drawPath(frame.path(room), if (selected) Lime.copy(alpha = .55f) else WallColor.copy(alpha = .14f))
+            }
             val refA = floor.referenceStart
             val refB = floor.referenceEnd
             if (refA != null && refB != null) line(ScaleColor, refA, refB, 3f)
@@ -199,6 +234,11 @@ internal fun FloorPlanCanvas(
                         frame.offset(wall.start), frame.offset(wall.end), zoom)
                 }
             }
+            rooms?.rooms?.looseEnds?.forEach { end ->
+                drawCircle(Color.White, 8 * unit, frame.offset(end))
+                drawCircle(LooseEndColor, 8 * unit, frame.offset(end), style = Stroke(3 * unit))
+            }
+            rooms?.labels?.forEach { roomLabel(text, it, it.room == rooms.selected, frame, zoom) }
             if (edited != null) WallEnd.entries.forEach { end ->
                 val center = frame.offset(edited.at(end))
                 if (end == handles.fixed) {
@@ -245,6 +285,22 @@ private fun DrawScope.measurement(
         drawRoundRect(if (highlighted) Ink else Color.White.copy(alpha = .88f), corner, box, CornerRadius(5 * unit))
         drawText(layout, topLeft = corner + Offset(4 * unit, unit))
     }
+}
+
+/** Name and area in the middle of a room. What does not fit is left out until the plan is enlarged. */
+private fun DrawScope.roomLabel(
+    measurer: TextMeasurer, label: RoomLayer.Label, selected: Boolean, frame: PlanFrame, zoom: Float
+) {
+    val style = TextStyle(color = Ink, fontSize = (12 / zoom).sp, textAlign = TextAlign.Center)
+    val area = "${formatMeters(label.room.areaM2)} m²"
+    val full = buildAnnotatedString {
+        label.room.name?.let { withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(it) }; append("\n") }
+        append(area)
+    }
+    val options = listOf(full, AnnotatedString(area)).map { measurer.measure(it, style) }
+    val layout = options.firstOrNull { it.size.width <= label.width * frame.scale && it.size.height <= label.height * frame.scale }
+        ?: options.first().takeIf { selected } ?: return
+    drawText(layout, topLeft = frame.offset(label.at) - Offset(layout.size.width / 2f, layout.size.height / 2f))
 }
 
 /** Direction of the wall in degrees, turned so that the text is never upside down. */

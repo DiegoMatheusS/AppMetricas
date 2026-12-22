@@ -6,6 +6,7 @@ import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanOpening
 import br.com.medidor.app.domain.PlanPoint
 import br.com.medidor.app.domain.PlanWall
+import br.com.medidor.app.domain.RoomName
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -14,7 +15,7 @@ internal data class SavedPlan(val plan: ArchitectPlan, val intact: Boolean)
 
 /** JSON format of an architect project. One damaged wall does not hide the rest of the project. */
 internal object ArchitectPlanJson {
-    private const val VERSION = 5
+    private const val VERSION = 6
 
     fun read(raw: String): SavedPlan = try {
         Reader().plan(JSONObject(raw))
@@ -53,6 +54,9 @@ internal object ArchitectPlanJson {
                 }
             }
             val openings = f.items("openings").mapNotNull { item -> attempt { opening(item(), positions) } }
+            val roomNames = f.items("rooms").mapNotNull { item ->
+                attempt { RoomName(point(item().getJSONObject("at")), item().getString("name")) }
+            }
             return PlanFloor(
                 title = f.optString("title", "Andar ${index + 1}"),
                 imageFile = f.optString("image").ifBlank { null },
@@ -70,7 +74,8 @@ internal object ArchitectPlanJson {
                 secondAlignmentPoint = f.optionalPoint("secondAlignmentPoint"),
                 rotationDegrees = f.optDouble("rotationDegrees", 0.0)
                     .takeIf { it.isFinite() && it in -180.0..180.0 } ?: 0.0,
-                sheetWidthCm = f.optDouble("sheetWidthCm").takeIf { it.isFinite() && it in 1.0..200.0 }
+                sheetWidthCm = f.optDouble("sheetWidthCm").takeIf { it.isFinite() && it in 1.0..200.0 },
+                roomNames = roomNames
             )
         }
 
@@ -127,6 +132,7 @@ internal object ArchitectPlanJson {
                 .put("center", op.centerFraction).put("width", op.widthMeters)
                 .put("sill", op.sillMeters).put("height", op.heightMeters)
         })
+        put("rooms", array(f.roomNames) { JSONObject().put("name", it.name).put("at", point(it.at)) })
     }
 
     private fun point(p: PlanPoint) = JSONObject().put("x", p.x.toDouble()).put("y", p.y.toDouble())

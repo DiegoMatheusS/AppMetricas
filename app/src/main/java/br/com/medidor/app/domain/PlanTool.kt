@@ -5,6 +5,7 @@ enum class PlanTool(val title: String) {
     DRAW("Desenhar paredes"),
     ADJUST("Ajustar paredes"),
     OPENINGS("Portas e janelas"),
+    ROOMS("Áreas dos cômodos"),
     SCALE("Escala da planta"),
     MODEL("Maquete 3D"),
     PLAN("Imagem da planta"),
@@ -34,7 +35,7 @@ enum class PlanTool(val title: String) {
             floor.imageFile == null -> Choice(PLAN, "Escaneie ou importe a planta deste andar para começar.")
             target in listOf(SCALE, PERSPECTIVE, FIRST_LANDMARK, SECOND_LANDMARK) -> Choice(target)
             !floor.calibrated -> Choice(SCALE, "Marque a escala primeiro: toque nas duas pontas de uma medida que você conhece.")
-            target in listOf(ADJUST, OPENINGS, MODEL) && floor.walls.isEmpty() ->
+            target in listOf(ADJUST, OPENINGS, ROOMS, MODEL) && floor.walls.isEmpty() ->
                 Choice(DRAW, "Desenhe a primeira parede: toque onde ela começa.")
             else -> Choice(target)
         }
