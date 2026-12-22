@@ -5,6 +5,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.os.SystemClock
+import br.com.medidor.app.domain.AimHistory
 import br.com.medidor.app.domain.ArFrameValidity
 import br.com.medidor.app.domain.ArMeasurementChecks
 import br.com.medidor.app.domain.ArMeasurementStability
@@ -53,7 +54,11 @@ internal data class ArMeasurementFrame(
     val selectionOutline: List<PointF> = emptyList(),
     val selectionSerial: Long = 0,
     /** The outline follows the camera; nothing was fixed in the environment. */
-    val live: Boolean = false
+    val live: Boolean = false,
+    /** Crosshair of the Pontos mode and the distance from the last point to it. */
+    val aim: PointF? = null,
+    val aimOnSurface: Boolean = false,
+    val aimLength: Double? = null
 )
 
 internal class ArMeasurementRenderer(
@@ -90,12 +95,17 @@ internal class ArMeasurementRenderer(
     private var livePose: Pose? = null
     /** The outline lies on the object's own surface, away from any plane tracked by ARCore. */
     private var liveRaised = false
+    /** Surface under the crosshair of the Pontos mode in this frame, and where it was before. */
+    private var aimHit: HitResult? = null
+    private val aimHistory = AimHistory()
+    private val aiming get() = !automatic && !polygonMeasure &&
+        (if (areaMode) corners.size < 12 else anchors.size < 2)
     /** Answers a drag that could not be applied; live messages would replace it too quickly. */
     private var dragNotice: String? = null
     private var dragNoticeUntil = 0L
     private var lastAnalysisTimestamp = 0L
     private val background = ArCameraBackground()
-    private data class PointTap(val normalized: PointF, val selectObject: Boolean)
+    private data class PointTap(val normalized: PointF, val selectObject: Boolean, val touchedAt: Long)
     private val tap = AtomicReference<PointTap?>()
     private data class PointEdit(val index: Int, val normalized: PointF)
     private val edit = AtomicReference<PointEdit?>()
@@ -123,11 +133,14 @@ internal class ArMeasurementRenderer(
     private val clipPoint = FloatArray(4)
     private val worldPoint = floatArrayOf(0f, 0f, 0f, 1f)
 
-    /** Coordinates are normalized in the actual camera View, independent of the GL buffer size. */
-    fun requestPoint(x: Float, y: Float, selectObject: Boolean = false) {
+    /**
+     * Coordinates are normalized in the actual camera View, independent of the GL buffer size.
+     * [touchAgeMillis]: how long ago the finger came down.
+     */
+    fun requestPoint(x: Float, y: Float, selectObject: Boolean = false, touchAgeMillis: Long = 0) {
         if (x in 0f..1f && y in 0f..1f) {
             latest = latest.copy(canConfirm = false)
-            tap.set(PointTap(PointF(x,y),selectObject))
+            tap.set(PointTap(PointF(x,y),selectObject,SystemClock.elapsedRealtime()-touchAgeMillis.coerceAtLeast(0)))
         }
     }
     fun requestMove(index: Int, x: Float, y: Float) {
@@ -176,6 +189,8 @@ internal class ArMeasurementRenderer(
         anchors.clear()
         corners.clear()
         areaPlane = null
+        aimHit = null
+        aimHistory.reset()
         polygonMeasure = false
         tap.set(null)
         latest = ArMeasurementFrame()
@@ -270,18 +285,19 @@ internal class ArMeasurementRenderer(
                 showUnavailable("Rastreamento dos pontos pausado. Aponte de volta para a superfície.")
                 return
             }
+            trackAim(frame)
             val moved = edit.getAndSet(null)
             if (moved != null) {
                 moveRequested(frame,moved.index,PointF(moved.normalized.x*viewportWidth,moved.normalized.y*viewportHeight))
-            } else if (touch != null) {
-                if (automatic || requested?.selectObject == true) {
+            } else if (requested != null && touch != null) {
+                if (automatic || requested.selectObject) {
                     clear()
                     automatic = true
                     selectedView = PointF(touch.x/viewportWidth,touch.y/viewportHeight)
                     selectionSerial++
                     lastAnalysis = 0L; lastAnalysisTimestamp = 0L
                     detectAutomatically(frame)
-                } else placePoint(frame, touch)
+                } else placePoint(requested.touchedAt)
             } else if (automatic && anchors.isEmpty() && (!waitForSelection || selectedView != null)) {
                 detectAutomatically(frame)
             }
@@ -505,6 +521,8 @@ internal class ArMeasurementRenderer(
         return Pose(floatPoint(plane.point), rotation)
     }
 
+    private fun center() = PointF(viewportWidth / 2f, viewportHeight / 2f)
+
     /** An object chosen by touch stays chosen while the camera moves around it. */
     private fun followSelection() {
         if (selectedView == null) return
@@ -564,54 +582,45 @@ internal class ArMeasurementRenderer(
     private fun point3d(point: FloatArray) = Point3d(point[0].toDouble(), point[1].toDouble(), point[2].toDouble())
     private fun floatPoint(point: Point3d) = floatArrayOf(point.x.toFloat(), point.y.toFloat(), point.z.toFloat())
 
-    private fun placePoint(frame: Frame, touch: PointF) {
-        val complete = if (areaMode) corners.size >= 12 else anchors.size >= 2
-        if (complete) return
-        val hits = frame.hitTest(touch.x, touch.y).filter { it.distance in .2f..8f }
-        if (areaMode) {
-            val selected = areaPlane?.let(::rootPlane)
-            val hit = hits.firstOrNull {
-                val plane = it.trackable as? Plane
-                plane != null && plane.trackingState == TrackingState.TRACKING &&
-                    plane.isPoseInPolygon(it.hitPose) && (selected == null || rootPlane(plane) == selected)
+    /** Marks what the crosshair pointed at when the finger came down; the finger never covers it. */
+    private fun placePoint(touchedAt: Long) {
+        if (!aiming) return
+        val hit = aimHit
+        if (hit == null) {
+            notice = when {
+                areaMode && areaPlane == null -> "Mova a câmera para detectar uma superfície plana."
+                areaMode -> "Marque todos os cantos na mesma superfície."
+                tankDimensions.isNotEmpty() -> "Sem profundidade nesse ponto. Aproxime-se e aponte para a superfície do tanque."
+                else -> "Mova a câmera até detectar a superfície e toque novamente."
             }
-            if (hit == null) {
-                notice = if (selected == null) "Mova a câmera para detectar uma superfície plana."
-                else "Marque todos os cantos na mesma superfície."
+            return
+        }
+        val position = aimHistory.at(touchedAt)?.let(::floatPoint) ?: hit.hitPose.translation
+        if (areaMode && areaPlane != null) {
+            val local = anchors.first().pose.inverse().transformPoint(position)
+            val x = local[0].toDouble()
+            val z = local[2].toDouble()
+            if (abs(local[1]) > .03f || hypot(x, z) > 8.0) {
+                notice = "Escolha um canto da mesma superfície a até 8 m do primeiro ponto."
                 return
             }
-            if (selected == null) {
-                val anchor = hit.createAnchor()
-                anchors += anchor
-                areaPlane = hit.trackable as Plane
-                corners += 0.0 to 0.0
-            } else {
-                val local = anchors.first().pose.inverse().transformPoint(hit.hitPose.translation)
-                val x = local[0].toDouble()
-                val z = local[2].toDouble()
-                if (abs(local[1]) > .03f || hypot(x, z) > 8.0) {
-                    notice = "Escolha um canto da mesma superfície a até 8 m do primeiro ponto."
-                    return
-                }
-                if (corners.any { hypot(x - it.first, z - it.second) < .01 }) {
-                    notice = "Marque um canto diferente, afastado pelo menos 1 cm."
-                    return
-                }
-                corners += x to z
+            if (corners.any { hypot(x - it.first, z - it.second) < .01 }) {
+                notice = "Marque um canto diferente, afastado pelo menos 1 cm."
+                return
             }
+            corners += x to z
         } else {
-            val hit = preciseHit(hits)
-            if (hit == null) {
-                notice = if (tankDimensions.isNotEmpty())
-                    "Sem profundidade nesse ponto. Aproxime-se e aponte para a superfície do tanque."
-                else "Mova a câmera até detectar a superfície e toque novamente."
+            if (anchors.isNotEmpty() && distance(anchors.first().pose.translation, position) < .01) {
+                notice = "Mire em um ponto a pelo menos 1 cm do primeiro."
                 return
             }
-            if (anchors.isNotEmpty() && distance(anchors.first().pose.translation, hit.hitPose.translation) < .01) {
-                notice = "Toque em um ponto a pelo menos 1 cm do primeiro."
-                return
+            val pose = Pose(position, hit.hitPose.rotationQuaternion)
+            val plane = hit.trackable as? Plane
+            anchors += plane?.createAnchor(pose) ?: checkNotNull(session).createAnchor(pose)
+            if (areaMode) {
+                areaPlane = plane
+                corners += 0.0 to 0.0
             }
-            anchors += hit.createAnchor()
         }
         anchorStability.reset()
         notice = null
@@ -663,6 +672,26 @@ internal class ArMeasurementRenderer(
         }
     }
 
+    /** Follows the surface under the crosshair, as in a tape measure, before anything is marked. */
+    private fun trackAim(frame: Frame) {
+        aimHit = if (aiming) aimedHit(frame) else null
+        aimHit?.let {
+            aimHistory.add(point3d(it.hitPose.translation), it.distance.toDouble(), SystemClock.elapsedRealtime())
+        }
+    }
+
+    private fun aimedHit(frame: Frame): HitResult? {
+        val at = center()
+        val hits = frame.hitTest(at.x, at.y).filter { it.distance in .2f..8f }
+        if (!areaMode) return preciseHit(hits)
+        val selected = areaPlane?.let(::rootPlane)
+        return hits.firstOrNull {
+            val plane = it.trackable as? Plane
+            plane != null && plane.trackingState == TrackingState.TRACKING && plane.isPoseInPolygon(it.hitPose) &&
+                (selected == null || rootPlane(plane) == selected)
+        }
+    }
+
     private fun rootPlane(plane: Plane): Plane {
         var root = plane
         while (true) root = root.subsumedBy ?: return root
@@ -701,25 +730,28 @@ internal class ArMeasurementRenderer(
             else notice ?: when {
             dimension != null && sides.isNotEmpty() -> "Confira os dois extremos e confirme a medida."
             dimension != null && worldPoints.isEmpty() && automatic -> "Enquadre o tanque inteiro para detectar ${dimension.lowercase()}."
-            dimension != null && worldPoints.isEmpty() -> "Toque no primeiro extremo de ${dimension.lowercase()}."
-            dimension != null -> "Mova-se devagar e toque no extremo oposto, no mesmo eixo."
+            dimension != null && worldPoints.isEmpty() -> "Mire no primeiro extremo de ${dimension.lowercase()} e toque na tela."
+            dimension != null -> "Mire no extremo oposto, no mesmo eixo, e toque na tela."
             area != null && polygonMeasure ->
                 "Medida ajustada. Salve ou toque em Desfaz. para voltar à medição ao vivo."
             area != null -> "Área fechada. Você pode adicionar cantos em sequência ou salvar."
             areaMode && corners.size >= 3 -> "Confira a ordem dos cantos e desfaça os cruzamentos."
             automatic && selectedView == null -> if (waitForSelection) "Objeto ativo: toque para selecionar o que deseja medir."
                 else "Aponte para o objeto. As linhas e os centímetros aparecem nas bordas, sem tocar."
-            areaMode -> "Toque nos cantos em sequência, sobre uma única superfície plana."
+            areaMode -> "Mire em cada canto, em sequência, e toque na tela para marcar."
             sides.isNotEmpty() -> "Confira a medida na linha ou desfaça o último ponto."
-            worldPoints.isEmpty() -> "Mova o celular devagar e toque no início da medida."
-            else -> "Toque no outro extremo. O primeiro ponto acompanha a superfície."
+            worldPoints.isEmpty() -> "Mire no início da medida e toque na tela."
+            else -> "Mova a mira: a medida aparece ao vivo. Toque na tela para marcar o fim."
         }
         val selection = if (selectedView == null) emptyList() else if (anchors.isEmpty()) selectedTrace
             else worldPoints.map(::project).let { projected ->
                     if (projected.any { it == null }) emptyList() else projected.filterNotNull()
                 }
+        val aimed = if (aiming && aimHit != null) aimHistory.at(SystemClock.elapsedRealtime()) else null
         latest = ArMeasurementFrame(worldPoints.map(::project), sides, area,
-            message, dimensionIndex, automatic, canConfirm, viewportWidth, viewportHeight, selection, selectionSerial)
+            message, dimensionIndex, automatic, canConfirm, viewportWidth, viewportHeight, selection, selectionSerial,
+            aim = if (aiming) center() else null, aimOnSurface = aimed != null,
+            aimLength = aimed?.let { target -> worldPoints.lastOrNull()?.let { distance(it, floatPoint(target)) } })
         publish(latest)
     }
 
