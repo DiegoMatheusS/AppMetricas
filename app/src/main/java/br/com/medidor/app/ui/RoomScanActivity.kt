@@ -18,7 +18,7 @@ internal class RoomScanActivity : LiveScanActivity<RoomScanFrame, RoomScanRender
 
     override val cameraDescription = "Câmera do scanner de cômodos"
     override val secondaryLabel = "Voltar"
-    override val secondaryDescription = "Retirar o último canto"
+    override val secondaryDescription = "Retirar a última marca"
     override val needsDepth = false
     override val alternative = "Desenhe o cômodo no Modo Arquiteto."
 
@@ -30,14 +30,17 @@ internal class RoomScanActivity : LiveScanActivity<RoomScanFrame, RoomScanRender
 
     override fun onPrimary(frame: RoomScanFrame) {
         val moment = SystemClock.elapsedRealtime() - TOUCH_MILLIS
-        onRenderer { mark(moment)?.let { room -> runOnUiThread { store(room) } } }
+        onRenderer { mark(moment) }
     }
+
+    override fun onFinish() = onRenderer { finished()?.let { room -> runOnUiThread { store(room) } } }
 
     private fun store(room: FinishedRoom) {
         val scan = RoomScan(scanName("Cômodo"), System.currentTimeMillis(), room.shape, room.closingGap)
-        save(onFailure = { onRenderer { reopen() } }) { context ->
+        save { context ->
             RoomScanStore(context).save(scan).also {
-                LocalHistory(context).save("Cômodo 3D", "Estimativa: ${ScanText.summary(room.shape)}")
+                LocalHistory(context).save("Cômodo 3D", listOfNotNull(
+                    "Estimativa: ${ScanText.summary(room.shape)}", ScanText.count(room.shape.openings)).joinToString(" · "))
             }
         }
     }

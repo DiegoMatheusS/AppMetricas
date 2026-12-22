@@ -19,6 +19,15 @@ object ScanText {
     fun summary(room: RoomShape): String =
         "Piso ${area(room.floorArea)} · Altura ${length(room.height)}"
 
+    fun summary(opening: RoomOpening): String =
+        "${opening.type.label}: ${length(opening.width)} × ${length(opening.height)}"
+
+    /** How many doors and windows there are, such as "1 porta e 2 janelas"; null when there are none. */
+    fun count(openings: List<RoomOpening>): String? = OpeningType.entries.mapNotNull { type ->
+        val count = openings.count { it.type == type }
+        if (count == 0) null else "$count ${type.label.lowercase(locale)}${if (count > 1) "s" else ""}"
+    }.takeIf { it.isNotEmpty() }?.joinToString(" e ")
+
     private fun number(value: Double, digits: Int): String = NumberFormat.getNumberInstance(locale).apply {
         minimumFractionDigits = digits
         maximumFractionDigits = digits

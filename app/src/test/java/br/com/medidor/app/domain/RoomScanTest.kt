@@ -117,4 +117,116 @@ class RoomScanTest {
         assertEquals(0.0, straight.corners[1].z, 1e-9)
         assertEquals(3.0, straight.corners[2].z, 1e-9)
     }
+
+    private fun mark(room: RoomShape, to: Point3d, only: Int? = null) =
+        RoomAim.wall(aim(eye, to), room.walls, floor, room.height, only)
+
+    @Test fun twoOppositeCornersMakeADoor() {
+        val room = RoomShape(rectangle, 2.7)
+        // Wall 1 goes from (4, 0) to (4, 3). The first mark passes 4 cm below the floor.
+        val first = mark(room, Point3d(4.0, floor - .04, .5))!!
+        val second = mark(room, Point3d(4.0, floor + 2.1, 1.3), first.wall)!!
+        assertEquals(1, first.wall)
+        val door = RoomOpening.between(first.wall, first.point, second.point)
+        assertEquals(OpeningType.DOOR, door.type)
+        assertEquals(.5, door.start, 1e-9)
+        assertEquals(.8, door.width, 1e-9)
+        assertEquals(0.0, door.sill, 1e-9)
+        assertEquals(2.1, door.height, 1e-9)
+        assertEquals("Porta: 80 cm × 2,10 m", ScanText.summary(door))
+    }
+
+    @Test fun openingAboveTheFloorIsAWindowInAnyOrderOfTheMarks() {
+        val low = WallPoint(1.0, 1.1)
+        val high = WallPoint(2.2, 2.1)
+        for ((a, b) in listOf(low to high, high to low, WallPoint(1.0, 2.1) to WallPoint(2.2, 1.1))) {
+            val window = RoomOpening.between(0, a, b)
+            assertEquals(OpeningType.WINDOW, window.type)
+            assertEquals(1.1, window.sill, 1e-9)
+            assertEquals(1.0, window.height, 1e-9)
+            assertEquals(1.2, window.width, 1e-9)
+        }
+    }
+
+    @Test fun aimsAtTheNearestWallAndRefusesAnObliqueOne() {
+        val room = RoomShape(lShape, 2.7)
+        val from = Point3d(4.5, 0.0, 1.0)
+        fun wall(to: Point3d) = RoomAim.wall(aim(from, to), room.walls, floor, room.height)
+        // The wall of the notch hides the one behind it.
+        assertEquals(2, wall(Point3d(4.0, 0.0, 2.0))!!.wall)
+        assertFalse(wall(Point3d(4.0, 0.0, 2.0))!!.oblique)
+        assertTrue(wall(Point3d(.3, 0.0, 0.0))!!.oblique)
+        assertNull(wall(Point3d(4.6, floor, 1.0)))
+        assertNull(RoomAim.wall(AimRay(from, Point3d(0.0, -1.0, 0.0)), room.walls, floor, room.height))
+    }
+
+    @Test fun openingsAreDiscountedFromTheWalls() {
+        val door = RoomOpening(0, OpeningType.DOOR, .5, .8, 0.0, 2.1)
+        val window = RoomOpening(2, OpeningType.WINDOW, 1.0, 1.5, 1.0, 1.0)
+        val room = RoomShape(rectangle, 2.7, listOf(door, window))
+        assertEquals(37.8 - 1.68 - 1.5, room.wallArea, 1e-9)
+        assertEquals("1 porta e 1 janela", ScanText.count(room.openings))
+        assertEquals("2 janelas", ScanText.count(listOf(window, window)))
+        assertNull(ScanText.count(emptyList()))
+        assertEquals(RoomPoint(3.0, 3.0) to RoomPoint(1.5, 3.0), room.ends(window))
+        assertEquals(room.openings, room.straightened().openings)
+        assertThrows(IllegalArgumentException::class.java) { RoomShape(rectangle, 2.7, listOf(door.copy(start = 3.5))) }
+        assertThrows(IllegalArgumentException::class.java) { RoomShape(rectangle, 2.0, listOf(door)) }
+        assertThrows(IllegalArgumentException::class.java) { RoomShape(rectangle, 2.7, listOf(door.copy(wall = 4))) }
+        assertEquals(2.9, door.copy(start = 3.5).within(3.7, 2.7).start, 1e-9)
+    }
+
+    @Test fun openingsNeedSizeAndCannotOverlap() {
+        val window = RoomOpening(0, OpeningType.WINDOW, 1.0, 1.0, 1.0, 1.0)
+        assertNull(RoomOpening.problem(emptyList(), window))
+        assertNotNull(RoomOpening.problem(emptyList(), window.copy(width = .1)))
+        assertNotNull(RoomOpening.problem(listOf(window), window.copy(start = 1.5)))
+        assertNull(RoomOpening.problem(listOf(window), window.copy(start = 2.0)))
+        assertNull(RoomOpening.problem(listOf(window), window.copy(wall = 1)))
+    }
+
+    private fun step(from: Point3d, to: Point3d, draft: RoomDraft) = RoomGuide.step(aim(from, to), draft, floor)
+
+    @Test fun guideLeadsFromTheFirstCornerToTheOpenings() {
+        val none = RoomDraft(emptyList(), null, closed = false)
+        assertEquals(RoomAction.CORNER, step(eye, Point3d(0.0, floor, 0.0), none).action)
+        assertTrue(step(eye, Point3d(0.0, floor, 0.0), none).valid)
+        val first = RoomDraft(rectangle.take(1), null, closed = false)
+        val ceiling = step(eye, Point3d(0.0, floor + 2.7, 0.0), first)
+        assertEquals(RoomAction.CEILING, ceiling.action)
+        assertEquals(floor + 2.7, ceiling.target!!.y, 1e-9)
+        val back = step(eye, Point3d(.1, floor, .1), RoomDraft(rectangle, 2.7, closed = false))
+        assertEquals(RoomAction.CLOSE, back.action)
+        assertTrue(back.valid)
+        val closed = RoomDraft(rectangle, 2.7, closed = true)
+        val start = step(eye, Point3d(4.0, floor, .5), closed)
+        assertEquals(RoomAction.OPENING, start.action)
+        assertNull(start.opening)
+        val point = RoomGuide.onWall(closed.room!!.walls[start.wall!!], start.target!!, floor)
+        val marking = RoomDraft(rectangle, 2.7, closed = true, openingStart = start.wall!! to point)
+        assertFalse(step(eye, Point3d(4.0, floor + .1, .55), marking).valid)
+        val door = step(eye, Point3d(4.0, floor + 2.1, 1.3), marking)
+        assertTrue(door.valid)
+        assertEquals("Porta: 80 cm × 2,10 m", ScanText.summary(door.opening!!))
+    }
+
+    /** The ray goes through the furniture: only the floor and the ceiling count. */
+    @Test fun cornerHiddenByFurnitureIsMarkedOnTheCeiling() {
+        val draft = RoomDraft(rectangle.take(2), 2.7, closed = false)
+        val hidden = step(eye, Point3d(4.0, floor + 2.7, 3.0), draft)
+        assertTrue(hidden.valid)
+        assertEquals(4.0, hidden.target!!.x, 1e-9)
+        assertEquals(floor, hidden.target!!.y, 1e-9)
+        assertEquals(3.0, hidden.target!!.z, 1e-9)
+        assertEquals(90, RoomPath.angle(draft.corners, RoomPoint(4.0, 3.0)))
+        assertEquals(45, RoomPath.angle(draft.corners, RoomPoint(1.0, 3.0)))
+        assertNull(RoomPath.angle(rectangle.take(1), RoomPoint(4.0, 0.0)))
+    }
+
+    @Test fun openingsFollowCornersThatWereCorrected() {
+        val door = RoomOpening(1, OpeningType.DOOR, 2.2, .8, 0.0, 2.1)
+        val corrected = rectangle.map { RoomPoint(it.x, it.z * .98) }
+        val room = RoomDraft(corrected, 2.7, closed = true, openings = listOf(door)).room!!
+        assertEquals(2.94 - .8, room.openings.single().start, 1e-9)
+    }
 }

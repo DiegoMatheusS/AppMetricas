@@ -58,6 +58,14 @@ class LevelSurveyTest {
         assertEquals(1, survey.floor(listOf(.72, 0.0)))
     }
 
+    @Test fun bedThatFillsMostOfTheRoomIsNotTheFloor() {
+        val bed = Slab(.55, 0.0, -1.1, 1.8, 2.0)
+        for (aim in listOf(Point3d(-1.2, 0.0, -.5), Point3d(0.0, 0.0, .1), Point3d(0.0, .55, -.6))) {
+            val survey = walk(listOf(bed, floor), aim)
+            assertEquals("Mira em $aim", 1, survey.floor(listOf(.55, 0.0)))
+        }
+    }
+
     @Test fun choosesTheBestKnownPieceOfTheFloor() {
         val survey = walk(listOf(floor), Point3d(0.0, 0.0, 0.0))
         assertEquals(1, survey.floor(listOf(-.025, .002)))
