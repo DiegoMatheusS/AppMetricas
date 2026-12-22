@@ -21,6 +21,13 @@ class PlanSheetGeometryTest {
         assertTrue(PlanRectification.targetSize(corners, 1200, 1600, 21.0, 29.7) != null)
     }
 
+    @Test fun movingACornerKeepsTheOthersAndStaysInsideThePhoto() {
+        val moved = PlanSheetGeometry.moveCorner(sheet, 1, .5f, -.05f)
+        assertEquals(1f, moved[1].x, 0f)
+        assertEquals(.1f, moved[1].y, 1e-6f)
+        assertEquals(sheet.filterIndexed { index, _ -> index != 1 }, moved.filterIndexed { index, _ -> index != 1 })
+    }
+
     @Test fun orientationFollowsTheVisibleProportions() {
         assertEquals(SheetSize(21.0, 29.7), PlanSheetGeometry.orientedSize(SheetFormat.A4, sheet, 1000, 1600))
         assertEquals(SheetSize(42.0, 29.7), PlanSheetGeometry.orientedSize(SheetFormat.A3, sheet, 1600, 1000))

@@ -48,8 +48,10 @@ internal data class PlanSheetDraft(val photo: Bitmap, val corners: List<PlanPoin
 
 private data class PhotoFrame(val left: Float, val top: Float, val width: Float, val height: Float)
 
-private fun photoFrame(width: Float, height: Float, photo: Bitmap): PhotoFrame {
-    val margin = 24f
+/** The margin keeps the handles whole and away from the edge where Android's back gesture starts. */
+private val PhotoMargin = 28.dp
+
+private fun photoFrame(width: Float, height: Float, margin: Float, photo: Bitmap): PhotoFrame {
     val scale = min((width - 2 * margin).coerceAtLeast(1f) / photo.width,
         (height - 2 * margin).coerceAtLeast(1f) / photo.height)
     val w = photo.width * scale
@@ -57,18 +59,22 @@ private fun photoFrame(width: Float, height: Float, photo: Bitmap): PhotoFrame {
     return PhotoFrame((width - w) / 2, (height - h) / 2, w, h)
 }
 
-/** Drags move the nearest corner by the finger's displacement, so the finger never hides it. */
+/**
+ * Drags move the nearest corner by the finger's displacement, so the finger never hides it.
+ * [onMove] receives the corner index and the displacement as fractions of the photo.
+ */
 @Composable
-internal fun PlanSheetCorners(draft: PlanSheetDraft, onChange: (List<PlanPoint>) -> Unit) {
+internal fun PlanSheetCorners(draft: PlanSheetDraft, onMove: (Int, Float, Float) -> Unit) {
     val image = remember(draft.photo) { draft.photo.asImageBitmap() }
     val corners by rememberUpdatedState(draft.corners)
-    val update by rememberUpdatedState(onChange)
+    val move by rememberUpdatedState(onMove)
     var active by remember(draft.photo) { mutableIntStateOf(-1) }
     Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Cantos da folha" }
         .pointerInput(draft.photo) {
             detectDragGestures(
                 onDragStart = { touch ->
-                    val frame = photoFrame(size.width.toFloat(), size.height.toFloat(), draft.photo)
+                    val frame = photoFrame(size.width.toFloat(), size.height.toFloat(),
+                        PhotoMargin.toPx(), draft.photo)
                     active = corners.indices.minBy {
                         (Offset(frame.left + corners[it].x * frame.width,
                             frame.top + corners[it].y * frame.height) - touch).getDistanceSquared()
@@ -78,17 +84,14 @@ internal fun PlanSheetCorners(draft: PlanSheetDraft, onChange: (List<PlanPoint>)
                 onDragCancel = { active = -1 }
             ) { change, drag ->
                 change.consume()
-                val index = active
-                if (index in corners.indices) {
-                    val frame = photoFrame(size.width.toFloat(), size.height.toFloat(), draft.photo)
-                    update(corners.toMutableList().also {
-                        it[index] = PlanPoint((it[index].x + drag.x / frame.width).coerceIn(0f, 1f),
-                            (it[index].y + drag.y / frame.height).coerceIn(0f, 1f))
-                    })
+                if (active in corners.indices) {
+                    val frame = photoFrame(size.width.toFloat(), size.height.toFloat(),
+                        PhotoMargin.toPx(), draft.photo)
+                    move(active, drag.x / frame.width, drag.y / frame.height)
                 }
             }
         }) {
-        val frame = photoFrame(size.width, size.height, draft.photo)
+        val frame = photoFrame(size.width, size.height, PhotoMargin.toPx(), draft.photo)
         drawImage(image, dstOffset = IntOffset(frame.left.roundToInt(), frame.top.roundToInt()),
             dstSize = IntSize(frame.width.roundToInt().coerceAtLeast(1), frame.height.roundToInt().coerceAtLeast(1)))
         val points = draft.corners.map { Offset(frame.left + it.x * frame.width, frame.top + it.y * frame.height) }

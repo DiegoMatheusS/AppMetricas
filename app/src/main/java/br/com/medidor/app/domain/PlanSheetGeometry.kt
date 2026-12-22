@@ -31,6 +31,13 @@ object PlanSheetGeometry {
         return List(4) { clockwise[(first + it) % 4] }
     }
 
+    /** Moves one corner by a fraction of the photo, without leaving it. */
+    fun moveCorner(corners: List<PlanPoint>, index: Int, dx: Float, dy: Float): List<PlanPoint> =
+        corners.mapIndexed { position, point ->
+            if (position != index) point
+            else PlanPoint((point.x + dx).coerceIn(0f, 1f), (point.y + dy).coerceIn(0f, 1f))
+        }
+
     /** The visible proportions decide whether the sheet is portrait or landscape. */
     fun orientedSize(format: SheetFormat, corners: List<PlanPoint>, imageWidth: Int, imageHeight: Int): SheetSize {
         require(corners.size == 4)

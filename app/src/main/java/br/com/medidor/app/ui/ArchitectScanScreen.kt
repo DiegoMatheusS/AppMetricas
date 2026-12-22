@@ -306,7 +306,12 @@ fun ArchitectScanScreen(
             ) {
                 val scanned = draft
                 if (scanned != null) {
-                    PlanSheetCorners(scanned) { if (!busy) draft = scanned.copy(corners = it) }
+                    PlanSheetCorners(scanned) { index, dx, dy ->
+                        // Read the latest draft: several drags can arrive before the next frame.
+                        if (!busy) draft = draft?.let {
+                            it.copy(corners = PlanSheetGeometry.moveCorner(it.corners, index, dx, dy))
+                        }
+                    }
                 } else if (!granted) {
                     Button(onClick = { request.launch(Manifest.permission.CAMERA) },
                         colors = limeButton) { Text("Permitir câmera") }
