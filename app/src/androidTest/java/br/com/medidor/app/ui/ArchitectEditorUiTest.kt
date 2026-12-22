@@ -174,7 +174,7 @@ class ArchitectEditorUiTest {
         screen.node("Passo 2 de 3 · Paredes")
         open("Usar as paredes sugeridas")
         screen.node("Passo 3 de 3 · Maquete 3D")
-        assertTrue("Quatro lados e a divisória: ${floor.walls}", floor.walls.size >= 5)
+        assertEquals("Quatro lados e a divisória: ${floor.walls}", 5, floor.walls.size)
         assertEquals("Largura do desenho na escala marcada", 8.0, floor.walls.indices.maxOf(::length), .3)
         open("Corrigir as paredes")
         screen.node("Ajustar paredes")
