@@ -2,9 +2,12 @@ package br.com.medidor.app.ui
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.key
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import br.com.medidor.app.MainActivity
@@ -35,11 +38,21 @@ class ArchitectEditorUiTest {
     @Before fun openEditorWithAPlanThatHasNoScale() {
         MeasurementPreferences(instrumentation.targetContext).controlsCollapsed = false
         previous = storage.load()
-        val image = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
-        storage.save(ArchitectPlan(listOf(PlanFloor("Térreo", storage.saveImage(image), 1000, 1000))))
+        savePlan(Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) })
         activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as ComponentActivity
-        instrumentation.runOnMainSync { activity.setContent { MedidorTheme { ArchitectScreen({}, {}) } } }
+        show(guided = false)
+    }
+
+    private fun savePlan(image: Bitmap) =
+        storage.save(ArchitectPlan(listOf(PlanFloor("Térreo", storage.saveImage(image), image.width, image.height))))
+
+    private fun show(guided: Boolean) {
+        // Showing it again has to open the editor anew instead of going on with what the last one remembered.
+        val opening = Any()
+        instrumentation.runOnMainSync {
+            activity.setContent { MedidorTheme { key(opening) { ArchitectScreen({}, {}, guided) } } }
+        }
         screen.node("Área da planta")
     }
 
@@ -68,13 +81,17 @@ class ArchitectEditorUiTest {
 
     private fun length(wall: Int) = FloorPlanMath.wallLengthMeters(floor, floor.walls[wall])!!
 
-    /** A 7 x 5 m room, touched a little off. */
-    private fun markScaleAndDrawRoom() {
+    private fun markScale() {
         tap(.1f, .1f); tap(.9f, .1f)
         assertFalse("Sem a distância digitada não há escala", floor.calibrated)
         screen.type("8")
         open("Aplicar")
         assertTrue("Escala salva", floor.calibrated)
+    }
+
+    /** A 7 x 5 m room, touched a little off. */
+    private fun markScaleAndDrawRoom() {
+        markScale()
         listOf(.15f to .2f, .85f to .21f, .84f to .7f, .16f to .69f, .16f to .21f).forEach { (x, y) -> tap(x, y) }
         assertEquals("Cinco toques fecham quatro paredes", 4, floor.walls.size)
     }
@@ -124,6 +141,43 @@ class ArchitectEditorUiTest {
 
         open("Excluir parede")
         assertEquals(3, floor.walls.size)
+    }
+
+    @Test fun eachUndoTakesBackOneTouchEvenWithTheButtonsHidden() {
+        open("Alternar botões de medição")
+        markScale()
+        assertFalse("Nada para desfazer ainda", screen.isEnabled("Desfazer"))
+        listOf(.15f to .2f, .85f to .2f, .85f to .7f).forEach { (x, y) -> tap(x, y) }
+        val drawn = floor.walls
+        assertEquals(2, drawn.size)
+        open("Desfazer")
+        assertEquals("Sai só a última parede", drawn.take(1), floor.walls)
+        tap(.85f, .6f)
+        assertEquals("e o desenho continua de onde ela começava", drawn[1].start, floor.walls[1].start)
+        repeat(2) { open("Desfazer") }
+        assertTrue(floor.walls.isEmpty())
+        assertTrue("O primeiro ponto ainda está lá", screen.isEnabled("Terminar de desenhar"))
+        open("Desfazer")
+        assertFalse("e também sai", screen.isEnabled("Terminar de desenhar"))
+        assertFalse(screen.isEnabled("Desfazer"))
+    }
+
+    @Test fun aPhotoOfAPlanBecomesAModelInThreeSteps() {
+        val photo = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val ink = Paint().apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 16f }
+        Canvas(photo).apply { drawRect(100f, 100f, 900f, 800f, ink); drawLine(500f, 100f, 500f, 800f, ink) }
+        savePlan(photo)
+        MeasurementPreferences(instrumentation.targetContext).controlsCollapsed = true
+        show(guided = true)
+        screen.node("Passo 1 de 3 · Escala")
+        markScale()
+        screen.node("Passo 2 de 3 · Paredes")
+        open("Usar as paredes sugeridas")
+        screen.node("Passo 3 de 3 · Maquete 3D")
+        assertTrue("Quatro lados e a divisória: ${floor.walls}", floor.walls.size >= 5)
+        assertEquals("Largura do desenho na escala marcada", 8.0, floor.walls.indices.maxOf(::length), .3)
+        open("Corrigir as paredes")
+        screen.node("Ajustar paredes")
     }
 
     @Test fun aTouchPlacesADoorThatAppearsInTheModel() {

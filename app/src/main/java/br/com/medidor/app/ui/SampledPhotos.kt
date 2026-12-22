@@ -3,7 +3,10 @@ package br.com.medidor.app.ui
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.PorterDuff
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
@@ -23,8 +26,13 @@ internal object SampledPhotos {
         var sample = 1
         while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > 2048) sample *= 2
         val photo = open().use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inMutable = true
+            })
         } ?: error("Erro ao carregar fotografia")
+        // A drawing saved without background would turn into black lines over black.
+        if (photo.hasAlpha()) Canvas(photo).drawColor(Color.WHITE, PorterDuff.Mode.DST_OVER)
         val exif = open().use {
             ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         }

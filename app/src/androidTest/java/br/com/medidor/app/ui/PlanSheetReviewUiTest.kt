@@ -60,7 +60,7 @@ class PlanSheetReviewUiTest {
             }
             val view = screen.bounds("Cantos da folha")
             assertTrue("Foto visível: $view", view.height() > 100)
-            listOf("Recortar e usar", "Escanear de novo", "Usar a foto inteira sem recortar", "A4", "1:50").forEach {
+            listOf("Recortar e usar", "Escolher outra foto", "Usar a foto inteira sem recortar", "A4", "1:50").forEach {
                 assertTrue("$it abaixo da foto", screen.bounds(it).top >= view.bottom)
             }
 

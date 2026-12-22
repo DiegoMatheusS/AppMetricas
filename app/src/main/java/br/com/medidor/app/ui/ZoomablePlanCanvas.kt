@@ -11,10 +11,8 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
@@ -22,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -145,22 +142,5 @@ internal fun PlanZoomControls(state: PlanViewState) {
         Text("${(zoom * 100).toInt()}%")
         SecondaryButton(enabled = zoom < 5.99f, onClick = { state.zoom(1.5f) }) { Text("+") }
         SecondaryButton(enabled = zoom > 1.01f, onClick = state::reset) { Text("Centralizar") }
-    }
-}
-
-/** Plan with its own zoom buttons, for pages that scroll. */
-@Composable
-internal fun ZoomablePlanCanvas(
-    bitmap: Bitmap,
-    floor: PlanFloor,
-    pending: PlanPoint? = null,
-    showMeasurements: Boolean = true,
-    onTap: (PlanTouch) -> Unit
-) {
-    val state = remember(bitmap) { PlanViewState() }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PlanZoomControls(state)
-        PlanViewer(bitmap, floor, state, Modifier.fillMaxWidth().height(350.dp), pending,
-            showMeasurements = showMeasurements, onTap = onTap)
     }
 }

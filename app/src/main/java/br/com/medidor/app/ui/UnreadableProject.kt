@@ -18,22 +18,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.data.UnreadableCopies
 import br.com.medidor.app.domain.ArchitectPlan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-/** Shown before anything is changed; saving keeps a copy of the original text. */
-@Composable
-internal fun UnreadableProjectWarning(storage: ArchitectPlanStore, project: ArchitectPlan) {
-    val intact = remember(storage, project) { storage.isIntact() }
-    if (!intact) Text("Parte do projeto salvo não pôde ser lida. Antes da próxima alteração, o app guarda " +
-        "uma cópia dos dados originais, que pode ser exportada no Editor, em Mais > Projeto.",
-        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-}
 
 /** Appears only when a damaged project was kept, so that it can be saved elsewhere or removed. */
 @Composable

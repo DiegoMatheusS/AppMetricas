@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.data.ArchitectProjectManager
 import br.com.medidor.app.domain.FloorPlanMath
+import br.com.medidor.app.domain.PlanGuide
 import br.com.medidor.app.domain.PlanTool
 import br.com.medidor.app.domain.WallEditing
 
@@ -48,12 +49,14 @@ private val MoreTools = mapOf(PlanTool.PLAN to "Planta", PlanTool.SCALE to "Esca
 /**
  * Plan editor laid out like the camera screens: the plan takes the space above and every control
  * stays in the dock below, which can be hidden. Walls are always traced or confirmed by the user.
+ * [guided] goes step by step from a photo that has just arrived to its model.
  */
 @Composable
-fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit) {
+fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, guided: Boolean = false, onGuideEnd: () -> Unit = {}) {
     val context = LocalContext.current
     val editor = remember(context) {
         PlanEditorState(ArchitectPlanStore(context.applicationContext), ArchitectProjectManager(context.applicationContext))
+            .apply { if (guided) followGuide() }
     }
     val floor = editor.floor
     val bitmap = remember(floor.imageFile) { editor.storage.readImage(floor.imageFile) }
@@ -67,6 +70,10 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit) {
     var showMeasurements by rememberSaveable { mutableStateOf(true) }
     var confirmClear by remember { mutableStateOf(false) }
     val tool = editor.tool
+    LaunchedEffect(editor.guide) {
+        if (editor.guide == PlanGuide.WALLS && bitmap != null) recognition.analyze(bitmap, floor)
+        if (guided && editor.guide == null) onGuideEnd()
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF14251F)).imePadding()) {
         val dockLimit = maxHeight * .6f
@@ -87,10 +94,13 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit) {
                     }
                 }
                 MeasurementDock(
-                    title = if (tool == PlanTool.PROJECT) tool.title else "${floor.title} · ${tool.title}",
+                    title = editor.guide?.title ?: if (tool == PlanTool.PROJECT || editor.project.floors.size == 1) tool.title
+                        else "${floor.title} · ${tool.title}",
                     message = editor.message ?: hint(editor, bitmap, drag.value, opening, recognition),
                     modifier = Modifier.heightIn(max = dockLimit),
-                    collapsedAction = quickAction(editor)
+                    collapsedAction = quickActions(editor, recognition).takeIf { it.isNotEmpty() }
+                        ?.let { actions -> { MeasurementQuickActions(actions) } },
+                    needsControls = tool == PlanTool.SCALE && editor.marks.size == 2
                 ) {
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -105,7 +115,7 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit) {
                             PlanTool.DRAW, PlanTool.ADJUST ->
                                 WallPanel(floor, editor.walls, editor::edit, onClear = { confirmClear = true })
                             PlanTool.OPENINGS -> OpeningPanel(floor, editor.walls.selected, opening,
-                                canUndo = editor.walls.history.canUndo,
+                                canUndo = editor.walls.canUndo,
                                 onUndo = { editor.edit(editor.walls.undo(floor)) }, onUpdate = { editor.edit(it) })
                             PlanTool.ROOMS -> RoomPanel(editor)
                             PlanTool.SCALE -> ScalePanel(editor)
@@ -114,7 +124,10 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit) {
                             PlanTool.PLAN -> PlanPanel(editor, view, bitmap != null, onScan,
                                 showMeasurements, { showMeasurements = it })
                             PlanTool.RECOGNIZE -> if (bitmap != null)
-                                PlanRecognitionPanel(recognition, bitmap, floor, onApply = { editor.edit(it) })
+                                PlanRecognitionPanel(recognition, bitmap, floor,
+                                    applyLabel = if (editor.guide == null) "Aplicar seleção" else "Usar e ver em 3D",
+                                    onApply = { editor.use(recognition) },
+                                    onDraw = { editor.open(PlanTool.DRAW) })
                             PlanTool.PERSPECTIVE -> if (bitmap != null) PerspectivePanel(editor, bitmap)
                             PlanTool.FLOORS -> FloorsPanel(editor)
                             PlanTool.FIRST_LANDMARK, PlanTool.SECOND_LANDMARK ->
@@ -145,18 +158,30 @@ private fun editorTools(editor: PlanEditorState, onBack: () -> Unit): List<Measu
         }
 }
 
-/** What is needed most often while the buttons are hidden. */
-private fun quickAction(editor: PlanEditorState): (@Composable () -> Unit)? {
+/** What each tool needs most while the buttons are hidden. */
+private fun quickActions(editor: PlanEditorState, recognition: PlanRecognitionState): List<MeasureAction> {
     val session = editor.walls
-    if (editor.tool !in listOf(PlanTool.DRAW, PlanTool.ADJUST, PlanTool.OPENINGS)) return null
-    return when {
-        session.chainFrom != null -> {
-            { Button(onClick = { editor.select(session.stopDrawing()) }) { Text("Terminar") } }
+    val undo = MeasureAction("Desfazer", icon = MeasureIcon.UNDO, enabled = session.canUndo) {
+        editor.edit(session.undo(editor.floor))
+    }
+    return when (editor.tool) {
+        PlanTool.DRAW -> listOf(undo, MeasureAction("Terminar", "Terminar de desenhar", MeasureIcon.DONE,
+            enabled = session.chain != null) { editor.select(session.stopDrawing()) })
+        PlanTool.ADJUST, PlanTool.OPENINGS -> listOf(undo)
+        PlanTool.SCALE -> listOf(MeasureAction("Desfazer", "Tirar o ponto marcado", MeasureIcon.UNDO,
+            enabled = editor.marks.isNotEmpty()) { editor.removeMark() })
+        PlanTool.RECOGNIZE -> when {
+            recognition.busy -> emptyList()
+            recognition.suggestions(editor.floor) == null ->
+                listOf(MeasureAction("Desenhar", "Desenhar eu mesmo", MeasureIcon.EDIT) { editor.open(PlanTool.DRAW) })
+            else -> listOf(MeasureAction(if (editor.guide == null) "Aplicar" else "Ver 3D", "Usar as paredes sugeridas",
+                if (editor.guide == null) MeasureIcon.DONE else MeasureIcon.MODEL, selected = true,
+                enabled = recognition.selected.isNotEmpty()) { editor.use(recognition) })
         }
-        session.history.canUndo -> {
-            { SecondaryButton(onClick = { editor.edit(session.undo(editor.floor)) }) { Text("Desfazer") } }
-        }
-        else -> null
+        PlanTool.MODEL -> if (editor.guide == null) emptyList() else listOf(
+            MeasureAction("Ajustar", "Corrigir as paredes", MeasureIcon.MOVE) { editor.open(PlanTool.ADJUST) },
+            MeasureAction("Portas", "Corrigir portas e janelas", MeasureIcon.DOOR) { editor.open(PlanTool.OPENINGS) })
+        else -> emptyList()
     }
 }
 
@@ -185,7 +210,7 @@ private fun EditorPlan(
         },
         state = view,
         modifier = Modifier.fillMaxSize(),
-        pending = if (tool == PlanTool.SCALE) marks.singleOrNull() else session.chainFrom,
+        pending = if (tool == PlanTool.SCALE) marks.singleOrNull() else session.chain?.from,
         perspectiveCorners = if (tool == PlanTool.PERSPECTIVE) marks else emptyList(),
         // While a new scale is being marked, lengths of the old one would only confuse.
         showMeasurements = showMeasurements && tool != PlanTool.ROOMS && tool != PlanTool.RECOGNIZE && tool != PlanTool.PERSPECTIVE &&
@@ -253,7 +278,7 @@ private fun hint(
     val marks = editor.marks.size
     val selected = session.selected
     return session.notice ?: when (editor.tool) {
-        PlanTool.DRAW -> if (session.chainFrom != null) "Toque no fim da parede. A próxima continua daí."
+        PlanTool.DRAW -> if (session.chain != null) "Toque no fim da parede. A próxima continua daí."
             else "Toque onde a parede começa. Perto de um canto ou parede, o ponto encaixa sozinho."
         PlanTool.ADJUST -> when {
             drag != null -> drag.snap.kind.label.ifEmpty { "Posição livre" } + ". Solte para confirmar."
