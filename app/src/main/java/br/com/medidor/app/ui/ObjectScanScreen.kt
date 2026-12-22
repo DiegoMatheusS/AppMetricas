@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -69,25 +70,27 @@ private val cardShape = RoundedCornerShape(18.dp)
 
 /** Saved live scans, the button that starts a new one, and the detail of the selected object. */
 @Composable
-internal fun ObjectScanScreen(onUsePhotos: () -> Unit) {
+internal fun ObjectScanScreen(openId: String?, onOpen: (String?) -> Unit, onUsePhotos: () -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { ObjectScanStore(context.applicationContext) }
     var scans by remember { mutableStateOf(emptyList<SavedObjectScan>()) }
     var revision by remember { mutableIntStateOf(0) }
-    var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(revision) { scans = withContext(Dispatchers.IO) { store.list() } }
+    LaunchedEffect(revision) {
+        scans = withContext(Dispatchers.IO) { store.list() }
+        if (openId != null && scans.none { it.id == openId }) onOpen(null)
+    }
     val scanner = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         problem = result.data?.getStringExtra(ObjectScanActivity.EXTRA_PROBLEM)
         if (result.resultCode == Activity.RESULT_OK) {
-            openId = result.data?.getStringExtra(ObjectScanActivity.EXTRA_SCAN_ID)
+            onOpen(result.data?.getStringExtra(ObjectScanActivity.EXTRA_SCAN_ID))
             revision++
         }
     }
     val open = scans.firstOrNull { it.id == openId }
     if (open != null) {
-        BackHandler { openId = null }
-        ObjectScanDetail(open, store, onChanged = { revision++ }, onClose = { openId = null })
+        BackHandler { onOpen(null) }
+        ObjectScanDetail(open, store, onChanged = { revision++ }, onClose = { onOpen(null) })
         return
     }
     Column(
@@ -124,7 +127,7 @@ internal fun ObjectScanScreen(onUsePhotos: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             Text("Objetos salvos", style = MaterialTheme.typography.titleMedium)
-            scans.forEach { scan -> ObjectScanRow(scan) { openId = scan.id } }
+            scans.forEach { scan -> ObjectScanRow(scan) { onOpen(scan.id) } }
         }
     }
 }
@@ -166,7 +169,7 @@ private fun ObjectScanDetail(scan: SavedObjectScan, store: ObjectScanStore, onCh
                     val output = context.contentResolver.openOutputStream(uri) ?: error("O arquivo não pôde ser criado.")
                     output.bufferedWriter().use { PlyExporter.write(model, it) }
                 }
-                "Arquivo exportado em metros."
+                "Pontos 3D exportados em metros (arquivo PLY)."
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { "Falha ao exportar: ${e.localizedMessage}" }
         }
@@ -195,41 +198,47 @@ private fun ObjectScanDetail(scan: SavedObjectScan, store: ObjectScanStore, onCh
             Text("Cancelar", color = MaterialTheme.colorScheme.onSurface)
         } }
     )
-    Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column {
                 Text(scan.info.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(remember(scan.info.createdAt) {
                     SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.forLanguageTag("pt-BR")).format(Date(scan.info.createdAt))
                 }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton(onClick = { renaming = true }) { Text("Renomear", color = MaterialTheme.colorScheme.onSurface) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Measure("Comprimento", scan.info.box.length, Modifier.weight(1f))
-            Measure("Largura", scan.info.box.width, Modifier.weight(1f))
-            Measure("Altura", scan.info.box.height, Modifier.weight(1f))
-        }
-        result?.let { PointCloudPreview(it) }
-        if (unreadable) Text("Não foi possível abrir os pontos 3D deste objeto. As medidas acima continuam válidas.")
-        Text(buildString {
-            append("Medida estimada. ${scan.info.sidesSeen} de ${ObjectScanCoverage.SIDES} lados filmados")
-            append(if (scan.info.seenFromAbove) ", com a parte de cima." else ", sem a parte de cima.")
-            if (scan.info.sidesSeen < ObjectScanCoverage.SIDES) append(" Uma volta completa melhora o resultado.")
-        }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        feedback?.let { Text(it, fontWeight = FontWeight.Medium) }
-        Button(enabled = result != null, onClick = { feedback = null; export.launch("objeto-3d.ply") },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Exportar pontos 3D (PLY)") }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = onClose, modifier = Modifier.weight(1f)) {
-                Text("Ver todos", color = MaterialTheme.colorScheme.onSurface)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Measure("Comprimento", scan.info.box.length, Modifier.weight(1f))
+                Measure("Largura", scan.info.box.width, Modifier.weight(1f))
+                Measure("Altura", scan.info.box.height, Modifier.weight(1f))
             }
-            OutlinedButton(onClick = { deleting = true }, modifier = Modifier.weight(1f)) {
-                Text("Excluir", color = MaterialTheme.colorScheme.error)
+            result?.let { PointCloudPreview(it) }
+            if (unreadable) Text("Não foi possível abrir os pontos 3D deste objeto. As medidas acima continuam válidas.")
+            Text(buildString {
+                append("Medida estimada. ${scan.info.sidesSeen} de ${ObjectScanCoverage.SIDES} lados filmados")
+                append(if (scan.info.seenFromAbove) ", com a parte de cima." else ", sem a parte de cima.")
+                if (scan.info.sidesSeen < ObjectScanCoverage.SIDES) append(" Uma volta completa melhora o resultado.")
+            }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = { renaming = true }, modifier = Modifier.weight(1f)) {
+                    Text("Renomear", color = MaterialTheme.colorScheme.onSurface)
+                }
+                OutlinedButton(onClick = { deleting = true }, modifier = Modifier.weight(1f)) {
+                    Text("Excluir", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            feedback?.let { Text(it, fontWeight = FontWeight.Medium) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = onClose, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
+                    Text("Ver todos", color = MaterialTheme.colorScheme.onSurface)
+                }
+                Button(enabled = result != null, onClick = { feedback = null; export.launch("objeto-3d.ply") },
+                    modifier = Modifier.weight(1.4f).heightIn(min = 52.dp)) { Text("Exportar 3D") }
             }
         }
     }

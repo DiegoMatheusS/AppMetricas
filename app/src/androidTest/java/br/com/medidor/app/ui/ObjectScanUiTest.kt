@@ -73,7 +73,9 @@ class ObjectScanUiTest {
             waitFor("Comprimento")
             waitFor("60 cm")
             waitFor("Pontos 3D do objeto")
+            waitFor("Exportar 3D")
             screenshot("scanner-objeto")
+            scrollTo("Excluir")
             click("Excluir")
             waitFor("Excluir este objeto?")
             click("Cancelar")
@@ -87,12 +89,16 @@ class ObjectScanUiTest {
         }
     }
 
-    private fun node(text: String): AccessibilityNodeInfo? {
+    private fun node(text: String) = find {
+        it.text?.contains(text) == true || it.contentDescription?.contains(text) == true
+    }
+
+    private fun find(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         val root = instrumentation.uiAutomation.rootInActiveWindow ?: return null
         val pending = ArrayDeque(listOf(root))
         while (pending.isNotEmpty()) {
             val current = pending.removeFirst()
-            if (current.text?.contains(text) == true || current.contentDescription?.contains(text) == true) return current
+            if (matches(current)) return current
             for (index in 0 until current.childCount) current.getChild(index)?.let(pending::addLast)
         }
         return null
@@ -105,6 +111,16 @@ class ObjectScanUiTest {
             Thread.sleep(100)
         }
         throw AssertionError("Tela esperada: $text")
+    }
+
+    /** Nodes outside the visible part of a scrolling column are not exposed to accessibility. */
+    private fun scrollTo(text: String) {
+        repeat(6) {
+            if (node(text) != null) return
+            find { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            Thread.sleep(300)
+        }
+        waitFor(text)
     }
 
     private fun click(text: String) {

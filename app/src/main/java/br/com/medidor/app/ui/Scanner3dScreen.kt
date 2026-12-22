@@ -19,13 +19,14 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ScannerCaptureScreen() {
     var photos by rememberSaveable { mutableStateOf(false) }
+    var openScan by rememberSaveable { mutableStateOf<String?>(null) }
     Column {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        if (openScan == null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = !photos, onClick = { photos = false }, label = { Text("Ao vivo") })
             FilterChip(selected = photos, onClick = { photos = true }, label = { Text("Por fotos") })
         }
         if (photos) PhotoScannerScreen()
-        else ObjectScanScreen(onUsePhotos = { photos = true })
+        else ObjectScanScreen(openScan, onOpen = { openScan = it }, onUsePhotos = { photos = true })
     }
 }
