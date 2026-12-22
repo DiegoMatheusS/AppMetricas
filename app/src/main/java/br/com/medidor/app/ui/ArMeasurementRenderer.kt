@@ -12,9 +12,12 @@ import br.com.medidor.app.domain.AutomaticContourGeometry
 import br.com.medidor.app.domain.ContourEdgeRefinement
 import br.com.medidor.app.domain.LiveContourTracking
 import br.com.medidor.app.domain.LiveShapeTracker
+import br.com.medidor.app.domain.MeasuredSurface
+import br.com.medidor.app.domain.MeshGeometry
 import br.com.medidor.app.domain.PlanarContourResult
 import br.com.medidor.app.domain.Point3d
 import br.com.medidor.app.domain.PointMeasurementGeometry
+import br.com.medidor.app.domain.SurfacePlane
 import br.com.medidor.app.domain.ObjectOutline
 import br.com.medidor.app.domain.ObjectSelectionGeometry
 import br.com.medidor.app.domain.NormalizedPoint
@@ -66,8 +69,6 @@ internal class ArMeasurementRenderer(
     private val frameValidity = ArFrameValidity()
     /** True once Auto fixed a whole object outline (all edges + area) for the ruler tool. */
     private var polygonMeasure = false
-    /** Height of the outlined surface above the anchor plane (raised objects such as a box top). */
-    private var polygonHeight = 0f
     private val areaMode get() = areaToolMode || polygonMeasure
     @Volatile var session: Session? = null
         set(value) {
@@ -86,6 +87,8 @@ internal class ArMeasurementRenderer(
     private val live = LiveShapeTracker()
     private var livePlane: Plane? = null
     private var livePose: Pose? = null
+    /** The outline lies on the object's own surface, away from any plane tracked by ARCore. */
+    private var liveRaised = false
     /** Answers a drag that could not be applied; live messages would replace it too quickly. */
     private var dragNotice: String? = null
     private var dragNoticeUntil = 0L
@@ -115,6 +118,7 @@ internal class ArMeasurementRenderer(
     private val projection = FloatArray(16)
     private val view = FloatArray(16)
     private val projectionView = FloatArray(16)
+    private val inverseProjectionView = FloatArray(16)
     private val clipPoint = FloatArray(4)
     private val worldPoint = floatArrayOf(0f, 0f, 0f, 1f)
 
@@ -172,7 +176,6 @@ internal class ArMeasurementRenderer(
         corners.clear()
         areaPlane = null
         polygonMeasure = false
-        polygonHeight = 0f
         tap.set(null)
         latest = ArMeasurementFrame()
         notice = null
@@ -374,51 +377,7 @@ internal class ArMeasurementRenderer(
                 return frame.hitTest(x, y).filter { it.distance in .2f..8f }
             }
             if (polygonMode) {
-                val centerHit = hits(center).firstOrNull {
-                    val plane = it.trackable as? Plane
-                    plane != null && plane.trackingState == TrackingState.TRACKING && plane.isPoseInPolygon(it.hitPose)
-                } ?: run {
-                    rejectAutomatic("Contorno visível. Mova devagar a câmera para reconhecer a superfície.")
-                    return
-                }
-                val plane = rootPlane(centerHit.trackable as Plane)
-                val positions = screen.map { point ->
-                    val pointHits = hits(point)
-                    val planeHit = pointHits.firstOrNull {
-                        val candidate = it.trackable as? Plane
-                        candidate != null && candidate.trackingState == TrackingState.TRACKING &&
-                            rootPlane(candidate) == plane &&
-                            candidate.isPoseInPolygon(it.hitPose)
-                    }
-                    // A contour corner of a raised object (box, book, door frame) is not on the
-                    // supporting plane: projecting it onto that plane inflates the length by
-                    // parallax. When depth sees a surface in front of the plane, use that 3D point.
-                    val depthHit = if (areaToolMode) null else pointHits.firstOrNull {
-                        it.trackable is DepthPoint && it.trackable.trackingState == TrackingState.TRACKING
-                    }
-                    val chosen = if (depthHit != null &&
-                        (planeHit == null || ArMeasurementChecks.raisedAbovePlane(depthHit.distance, planeHit.distance)))
-                        depthHit else planeHit
-                    chosen?.hitPose?.translation ?: run {
-                        rejectAutomatic("Aguarde o reconhecimento de toda a superfície do contorno.")
-                        return
-                    }
-                }
-                val toLocal = centerHit.hitPose.inverse()
-                val local = positions.map { toLocal.transformPoint(it) }
-                val polygon = local.map { it[0].toDouble() to it[2].toDouble() }
-                // Corners must share one surface; it may be raised above the supporting plane
-                // (top of a box or keyboard), so compare them with each other, not the table.
-                if (local.maxOf { it[1] } - local.minOf { it[1] } > .03f ||
-                    PointMeasurementGeometry.polygonAreaSquareMeters(polygon) == null) {
-                    rejectAutomatic("Mova a câmera devagar para ver melhor a superfície do objeto.")
-                    return
-                }
-                val height = local.map { it[1] }.average().toFloat()
-                live.observe(local.map { point3d(centerHit.hitPose.transformPoint(floatArrayOf(it[0], height, it[2]))) }, now)
-                livePlane = plane
-                livePose = centerHit.hitPose
-                notice = null
+                measureOutline(frame, screen, center, now)
                 return
             } else {
                 val centerHit = hits(center).firstOrNull {
@@ -466,6 +425,80 @@ internal class ArMeasurementRenderer(
         }
     }
 
+    /** Places the outline on the surface of the object and updates the live measurement. */
+    private fun measureOutline(frame: Frame, screen: List<PointF>, center: PointF, now: Long) {
+        fun hits(point: PointF) = frame.hitTest(point.x, point.y).filter {
+            it.distance in .2f..8f && it.trackable.trackingState == TrackingState.TRACKING
+        }
+        val planeHit = hits(center).firstOrNull { (it.trackable as? Plane)?.isPoseInPolygon(it.hitPose) == true }
+        val plane = (planeHit?.trackable as? Plane)?.let(::rootPlane)
+        val support = planeHit?.let {
+            SurfacePlane(point3d(it.hitPose.translation), point3d((it.trackable as Plane).centerPose.yAxis))
+        }
+        val inside = listOf(center) + listOf(.35f, .6f, .8f).flatMap { fraction ->
+            screen.map { PointF(center.x + (it.x - center.x) * fraction, center.y + (it.y - center.y) * fraction) }
+        }
+        val step = (inside.size + 19) / 20
+        val samples = inside.filterIndexed { index, _ -> index % step == 0 }.mapNotNull { point ->
+            hits(point).firstOrNull { it.trackable is DepthPoint }?.let { point3d(it.hitPose.translation) }
+        }
+        val eye = point3d(frame.camera.pose.translation)
+        val surface = MeasuredSurface.find(samples, eye, support) ?: run {
+            rejectAutomatic("Contorno visível. Mova devagar a câmera para reconhecer a superfície.")
+            return
+        }
+        val positions = screen.map { point ->
+            val position = if (surface.raised) direction(point)?.let { surface.plane.intersect(eye, it) }
+                ?.takeIf { MeshGeometry.distance(it, eye) in .2..8.0 }
+            else hits(point).firstOrNull {
+                val candidate = it.trackable as? Plane
+                candidate != null && rootPlane(candidate) == plane && candidate.isPoseInPolygon(it.hitPose)
+            }?.let { point3d(it.hitPose.translation) }
+            position ?: run {
+                rejectAutomatic("Aguarde o reconhecimento de toda a superfície do contorno.")
+                return
+            }
+        }
+        val pose = if (surface.raised) surfacePose(surface.plane) else checkNotNull(planeHit).hitPose
+        val toLocal = pose.inverse()
+        val local = positions.map { toLocal.transformPoint(floatPoint(it)) }
+        if (PointMeasurementGeometry.polygonAreaSquareMeters(local.map { it[0].toDouble() to it[2].toDouble() }) == null) {
+            rejectAutomatic("Mova a câmera devagar para ver melhor a superfície do objeto.")
+            return
+        }
+        live.observe(local.map { point3d(pose.transformPoint(floatArrayOf(it[0], 0f, it[2]))) }, now)
+        livePlane = plane
+        livePose = pose
+        liveRaised = surface.raised
+        notice = null
+    }
+
+    /** World direction of the camera ray through a point of the view. */
+    private fun direction(point: PointF): Point3d? {
+        if (!Matrix.invertM(inverseProjectionView, 0, projectionView, 0)) return null
+        val x = point.x / viewportWidth * 2 - 1
+        val y = 1 - point.y / viewportHeight * 2
+        fun world(depth: Float): Point3d? {
+            val output = FloatArray(4)
+            Matrix.multiplyMV(output, 0, inverseProjectionView, 0, floatArrayOf(x, y, depth, 1f), 0)
+            if (abs(output[3]) < 1e-9f) return null
+            return Point3d((output[0] / output[3]).toDouble(), (output[1] / output[3]).toDouble(), (output[2] / output[3]).toDouble())
+        }
+        val near = world(-1f) ?: return null
+        val far = world(.9f) ?: return null
+        return Point3d(far.x - near.x, far.y - near.y, far.z - near.z)
+    }
+
+    /** A pose on the surface whose Y axis is its normal, like the poses of ARCore planes. */
+    private fun surfacePose(plane: SurfacePlane): Pose {
+        val n = plane.normal
+        val w = 1 + n.y
+        val size = sqrt(n.z * n.z + n.x * n.x + w * w)
+        val rotation = if (size < 1e-3) floatArrayOf(1f, 0f, 0f, 0f)
+            else floatArrayOf((n.z / size).toFloat(), 0f, (-n.x / size).toFloat(), (w / size).toFloat())
+        return Pose(floatPoint(plane.point), rotation)
+    }
+
     /** An object chosen by touch stays chosen while the camera moves around it. */
     private fun followSelection() {
         if (selectedView == null) return
@@ -485,18 +518,17 @@ internal class ArMeasurementRenderer(
             return
         }
         val pose = livePose ?: return
-        val local = outline.map { pose.inverse().transformPoint(floatPoint(it)) }
-        val height = local.map { it[1] }.average().toFloat()
-        if (abs(height) > .03f) {
+        if (liveRaised) {
             showDragNotice("Objeto elevado: o ajuste por arraste não está disponível. A medida continua ao vivo.")
             return
         }
+        val toLocal = pose.inverse()
+        val local = outline.map { toLocal.transformPoint(floatPoint(it)) }
         anchors += checkNotNull(session).createAnchor(pose)
         areaPlane = livePlane
         corners.clear()
         corners += local.map { it[0].toDouble() to it[2].toDouble() }
         polygonMeasure = true
-        polygonHeight = height
         movePoint(frame, index, touch)
         if (automatic) {
             // The new position was not on the surface: keep measuring live.
@@ -588,10 +620,6 @@ internal class ArMeasurementRenderer(
                 p != null && rootPlane(p) == plane && p.isPoseInPolygon(it.hitPose) } ?: run {
                 notice = "Arraste a ponta sobre a mesma superfície."; return
             }
-            if (abs(polygonHeight) > .03f) {
-                notice = "Objeto elevado: o ajuste por arraste não está disponível. Use Desfazer para medir de novo."
-                return
-            }
             val local = anchors.first().pose.inverse().transformPoint(hit.hitPose.translation)
             if (abs(local[1]) > .03f || hypot(local[0].toDouble(),local[2].toDouble()) > 8.0) return
             corners[index] = local[0].toDouble() to local[2].toDouble()
@@ -643,7 +671,7 @@ internal class ArMeasurementRenderer(
         val area = if (areaMode) PointMeasurementGeometry.polygonAreaSquareMeters(corners) else null
         val worldPoints = if (areaMode && corners.isNotEmpty()) {
             val origin = anchors.first().pose
-            corners.map { (x, z) -> origin.transformPoint(floatArrayOf(x.toFloat(), polygonHeight, z.toFloat())) }
+            corners.map { (x, z) -> origin.transformPoint(floatArrayOf(x.toFloat(), 0f, z.toFloat())) }
         } else anchors.map { it.pose.translation }
         val sides = if (areaMode) {
             val count = if (area == null) (corners.size - 1).coerceAtLeast(0) else corners.size

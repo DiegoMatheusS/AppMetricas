@@ -291,7 +291,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
                     newSession.configure(Config(newSession).apply {
                         focusMode = Config.FocusMode.AUTO
                         planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
-                        if (depthAvailable && !areaMode) depthMode = Config.DepthMode.AUTOMATIC
+                        if (depthAvailable) depthMode = Config.DepthMode.AUTOMATIC
                     })
                     session = newSession
                 } catch (e: Exception) {
