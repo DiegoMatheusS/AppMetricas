@@ -8,6 +8,8 @@ internal data class PlanWallRun(val line: PlanLine, val gaps: List<Pair<Double, 
 internal data class PlanRecognitionDraft(val walls: List<PlanWall>, val openings: List<PlanOpening>)
 
 internal object PlanRecognition {
+    private const val JOIN_METERS = .2
+
     /** Merge nearby parallel strokes while preserving door-sized gaps. */
     fun mergeStrokes(input: List<PlanLine>, tolerance: Double): List<PlanLine> {
         require(tolerance.isFinite() && tolerance > 0)
@@ -71,8 +73,8 @@ internal object PlanRecognition {
         val walls = floor.walls.toMutableList()
         val mapping = mutableMapOf<Int, Int>()
         fun near(a: PlanPoint, b: PlanPoint) = hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()) < .015
-        for (index in selected.sorted()) {
-            val candidate = draft.walls.getOrNull(index) ?: continue
+        val order = selected.filter { it in draft.walls.indices }.sorted()
+        for ((index, candidate) in order.zip(joined(floor, order.map(draft.walls::get)))) {
             val existing = walls.indexOfFirst {
                 near(it.start, candidate.start) && near(it.end, candidate.end) ||
                     near(it.start, candidate.end) && near(it.end, candidate.start)
@@ -86,14 +88,33 @@ internal object PlanRecognition {
         for (opening in draft.openings) {
             if (opening.type == OpeningType.DOOR && !doors || opening.type == OpeningType.WINDOW && !windows) continue
             val wall = mapping[opening.wallIndex] ?: continue
-            val sourceWall = draft.walls[opening.wallIndex]
-            val reversed = near(sourceWall.start, updated.walls[wall].end)
-            val candidate = opening.copy(wallIndex = wall,
-                centerFraction = if (reversed) 1 - opening.centerFraction else opening.centerFraction)
+            // The wall may run the other way or have been joined to another: the place in the plan is what counts.
+            val place = floor.segment(draft.walls[opening.wallIndex]).at(opening.centerFraction)
+            val candidate = opening.copy(wallIndex = wall, centerFraction = floor.segment(updated.walls[wall]).fractionOf(place))
             if (FloorPlanMath.canAddOpening(updated, candidate))
                 updated = updated.copy(openings = updated.openings + candidate)
         }
         return updated
+    }
+
+    /**
+     * The strokes found in a photo stop a little before or after the wall they should reach, up to about its
+     * thickness. Each end goes to where the two lines meet, so that corners join and rooms close.
+     */
+    private fun joined(floor: PlanFloor, found: List<PlanWall>): List<PlanWall> {
+        val reach = (FloorPlanMath.pixelsPerMeter(floor) ?: return found) * JOIN_METERS
+        val segments = (found + floor.walls).map(floor::segment)
+        return found.mapIndexed { index, wall ->
+            val segment = segments[index]
+            val line = segment.line ?: return@mapIndexed wall
+            fun meeting(end: PlanPixel): PlanPoint? = segments.indices.filter { it != index }
+                .mapNotNull { other ->
+                    segments[other].line?.let(line::intersection)?.takeIf { segments[other].distanceTo(it) <= reach }
+                }
+                .minByOrNull { it.distanceTo(end) }?.takeIf { it.distanceTo(end) <= reach }?.let(floor::pointAt)
+            PlanWall(meeting(segment.start) ?: wall.start, meeting(segment.end) ?: wall.end)
+                .takeIf { floor.segment(it).vector.length > reach } ?: wall
+        }
     }
 
     fun nearest(draft: PlanRecognitionDraft, point: PlanPoint): Int? =

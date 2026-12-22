@@ -47,8 +47,8 @@ internal fun ReplacePlanDialog(floor: PlanFloor, onConfirm: () -> Unit, onDismis
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Trocar a planta de ${floor.title}?") },
-        text = { Text("A escala, as paredes, as portas, as janelas e os pontos de alinhamento deste andar " +
-            "serão apagados, porque foram marcados sobre a imagem atual.") },
+        text = { Text("A escala, as paredes, as portas, as janelas, os nomes dos cômodos e os pontos de " +
+            "alinhamento deste andar serão apagados, porque foram marcados sobre a imagem atual.") },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Trocar e apagar") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
@@ -137,7 +137,7 @@ private fun PlanEditorState.importDxf(drawing: ImportedDxf, layer: String?, unit
             referenceStart = converted?.referenceStart, referenceEnd = converted?.referenceEnd,
             knownMeters = converted?.referenceMeters ?: floor.knownMeters,
             walls = converted?.walls ?: emptyList(), openings = emptyList(),
-            alignmentPoint = null, secondAlignmentPoint = null, sheetWidthCm = null
+            alignmentPoint = null, secondAlignmentPoint = null, sheetWidthCm = null, roomNames = emptyList()
         )
         if (edit(next)) open(PlanTool.starting(next))
     } finally { image.recycle() }

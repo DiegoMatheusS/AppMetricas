@@ -37,6 +37,14 @@ object ReportContent {
             lines += if (floor.calibrated) {
                 "Extensao das paredes: ${meters(FloorPlanMath.totalWallMeters(floor) ?: 0.0)} m"
             } else "Escala pendente - comprimentos indisponiveis."
+            val rooms = PlanRooms.find(floor)
+            if (rooms.all.isNotEmpty()) {
+                lines += "Comodos: ${rooms.all.size}; area total: ${meters(rooms.totalM2)} m2"
+                rooms.all.forEachIndexed { number, room ->
+                    lines += "- ${room.name ?: "Comodo ${number + 1}"}: ${meters(room.areaM2)} m2; " +
+                        "perimetro: ${meters(room.perimeterMeters)} m"
+                }
+            }
             lines += "Pe-direito: ${meters(floor.wallHeightMeters)} m"
             lines += "Posicao X/Y: ${meters(floor.offsetXMeters)} / ${meters(floor.offsetYMeters)} m"
             lines += "Rotacao: ${meters(floor.rotationDegrees)} graus"

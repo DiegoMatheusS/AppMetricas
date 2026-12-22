@@ -2,6 +2,7 @@ package br.com.medidor.app.ui
 
 import android.graphics.Bitmap
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -10,6 +11,8 @@ import br.com.medidor.app.data.ArchitectProjectManager
 import br.com.medidor.app.domain.ArchitectPlan
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanPoint
+import br.com.medidor.app.domain.PlanRoom
+import br.com.medidor.app.domain.PlanRooms
 import br.com.medidor.app.domain.PlanSheetGeometry
 import br.com.medidor.app.domain.PlanTool
 import br.com.medidor.app.domain.SheetSize
@@ -30,6 +33,12 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
     val floorIndex: Int get() = project.selectedFloor
     val floor: PlanFloor get() = project.floors[floorIndex]
 
+    /** Closed areas of the current floor, found again whenever its walls change. */
+    val rooms: PlanRooms by derivedStateOf { PlanRooms.find(floor) }
+    /** Touched inside the room being named. */
+    private var roomPoint by mutableStateOf<PlanPoint?>(null)
+    val selectedRoom: PlanRoom? get() = roomPoint?.let(rooms::at)
+
     var tool by mutableStateOf(PlanTool.starting(floor)); private set
 
     fun open(target: PlanTool) {
@@ -37,6 +46,7 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         tool = choice.tool
         message = choice.reason
         marks = emptyList()
+        roomPoint = null
         walls = walls.stopDrawing()
     }
 
@@ -46,7 +56,28 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
     }
 
     fun edit(step: WallStep) {
-        if (step.floor == floor || save(step.floor)) select(step.session)
+        val before = floor.walls
+        if (step.floor != floor && !save(step.floor)) return
+        select(step.session)
+        if (tool == PlanTool.DRAW && floor.walls.size > before.size) message = closedBy(floor.walls.lastIndex)
+    }
+
+    /** The area is the first thing to check after closing a room. */
+    private fun closedBy(wall: Int): String? {
+        val closed = rooms.all.filter { wall in it.walls }.map { "${formatMeters(it.areaM2)} m²" }
+        return if (closed.isEmpty()) null else (if (closed.size == 1) "Cômodo fechado: " else "Cômodos fechados: ") +
+            closed.joinToString(" e ") + ". Dê um nome em Áreas."
+    }
+
+    fun selectRoom(point: PlanPoint) {
+        roomPoint = point
+        message = null
+    }
+
+    fun selectRoom(room: PlanRoom) = selectRoom(PlanRooms.center(floor, room))
+
+    fun renameRoom(name: String) {
+        selectedRoom?.let { edit(PlanRooms.rename(floor, it, name)) }
     }
 
     /** For everything that is not drawn wall by wall. */
@@ -118,6 +149,7 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
     private fun restart() {
         walls = WallSession()
         marks = emptyList()
+        roomPoint = null
         message = null
         // Browsing floors or projects should not close the panel being used for it.
         if (tool != PlanTool.FLOORS && tool != PlanTool.PROJECT) tool = PlanTool.starting(floor)

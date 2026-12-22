@@ -47,7 +47,7 @@ private fun MetersField(label: String, initial: String, action: String, enabled:
 internal fun ScalePanel(editor: PlanEditorState) {
     val floor = editor.floor
     val known = if (floor.calibrated && editor.marks.isEmpty()) formatMeters(floor.knownMeters) else ""
-    MetersField("Distância real entre os pontos (m)", known, "Aplicar",
+    MetersField("Distância real (m)", known, "Aplicar",
         enabled = { editor.marks.size == 2 || editor.marks.isEmpty() && floor.calibrated }, onApply = editor::calibrate)
 }
 
@@ -220,7 +220,10 @@ internal fun ProjectPanel(editor: PlanEditorState) {
     val floor = editor.floor
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         FloorPlanMath.totalWallMeters(floor)?.let { total ->
-            Text("${floor.title}: ${floor.walls.size} paredes, ${formatMeters(total)} m no total. Medidas estimadas pela imagem.",
+            val rooms = editor.rooms
+            Text("${floor.title}: ${floor.walls.size} paredes, ${formatMeters(total)} m no total." +
+                (if (rooms.all.isEmpty()) "" else " Cômodos: ${rooms.all.size}, ${formatMeters(rooms.totalM2)} m².") +
+                " Medidas estimadas pela imagem.",
                 style = MaterialTheme.typography.bodySmall)
         }
         ArchitectProjectControls(editor.manager, onChanged = editor::reload, onError = { editor.message = it })

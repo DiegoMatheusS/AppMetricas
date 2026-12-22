@@ -84,6 +84,7 @@ internal fun PlanViewer(
     showMeasurements: Boolean = true,
     handles: WallHandles? = null,
     draftOpening: PlanOpening? = null,
+    rooms: RoomLayer? = null,
     oneFingerPan: Boolean = false,
     onTap: (PlanTouch) -> Unit
 ) {
@@ -128,7 +129,7 @@ internal fun PlanViewer(
         ) {
             FloorPlanCanvas(
                 bitmap, floor, pending, perspectiveCorners, showLines, showMeasurements,
-                state.viewport.zoom, handles, draftOpening, onTap
+                state.viewport.zoom, handles, draftOpening, rooms, onTap
             )
         }
     }

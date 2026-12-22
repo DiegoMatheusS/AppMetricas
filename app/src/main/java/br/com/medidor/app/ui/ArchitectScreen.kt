@@ -43,7 +43,8 @@ import br.com.medidor.app.domain.FloorPlanMath
 import br.com.medidor.app.domain.PlanTool
 import br.com.medidor.app.domain.WallEditing
 
-private val MoreTools = listOf(PlanTool.PLAN, PlanTool.FLOORS, PlanTool.PROJECT)
+private val MoreTools = mapOf(PlanTool.PLAN to "Planta", PlanTool.SCALE to "Escala", PlanTool.FLOORS to "Andares",
+    PlanTool.PROJECT to "Projeto")
 
 /**
  * Plan editor laid out like the camera screens: the plan takes the space above and every control
@@ -99,9 +100,9 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (tool in MoreTools) Row(Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MoreTools.forEach { item ->
+                            MoreTools.forEach { (item, label) ->
                                 FilterChip(selected = tool == item, onClick = { editor.open(item) },
-                                    label = { Text(item.title) })
+                                    label = { Text(label) })
                             }
                         }
                         when (tool) {
@@ -110,6 +111,7 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit) {
                             PlanTool.OPENINGS -> OpeningPanel(floor, editor.walls.selected, opening,
                                 canUndo = editor.walls.history.canUndo,
                                 onUndo = { editor.edit(editor.walls.undo(floor)) }, onUpdate = { editor.edit(it) })
+                            PlanTool.ROOMS -> RoomPanel(editor)
                             PlanTool.SCALE -> ScalePanel(editor)
                             PlanTool.MODEL -> ModelPanel(editor, orbit, allFloors, { allFloors = it },
                                 showLines, { showLines = it })
@@ -138,11 +140,11 @@ private fun editorTools(editor: PlanEditorState, onBack: () -> Unit): List<Measu
         item("Paredes", MeasureIcon.EDIT, PlanTool.DRAW),
         item("Ajustar", MeasureIcon.MOVE, PlanTool.ADJUST),
         item("Portas", MeasureIcon.DOOR, PlanTool.OPENINGS),
-        item("Escala", MeasureIcon.SCALE, PlanTool.SCALE),
+        item("Áreas", MeasureIcon.PLAN, PlanTool.ROOMS),
         item("3D", MeasureIcon.MODEL, PlanTool.MODEL)
     )
     return listOf(MeasureAction("Voltar", icon = MeasureIcon.BACK, action = onBack)) + main +
-        MeasureAction("Mais", "Planta, andares e projeto", MeasureIcon.MORE, selected = main.none { it.selected }) {
+        MeasureAction("Mais", "Planta, escala, andares e projeto", MeasureIcon.MORE, selected = main.none { it.selected }) {
             editor.open(PlanTool.PLAN)
         }
 }
@@ -173,6 +175,9 @@ private fun EditorPlan(
     val session = editor.walls
     val marks = editor.marks
     val preview = drag.value?.preview
+    val found = editor.rooms
+    val room = editor.selectedRoom
+    val rooms = remember(found, room, tool) { if (tool == PlanTool.ROOMS) RoomLayer(floor, found, room) else null }
     val editsWalls = tool == PlanTool.DRAW || tool == PlanTool.ADJUST || tool == PlanTool.OPENINGS
     PlanViewer(
         bitmap = bitmap,
@@ -187,7 +192,7 @@ private fun EditorPlan(
         pending = if (tool == PlanTool.SCALE) marks.singleOrNull() else session.chainFrom,
         perspectiveCorners = if (tool == PlanTool.PERSPECTIVE) marks else emptyList(),
         // While a new scale is being marked, lengths of the old one would only confuse.
-        showMeasurements = showMeasurements && tool != PlanTool.RECOGNIZE && tool != PlanTool.PERSPECTIVE &&
+        showMeasurements = showMeasurements && tool != PlanTool.ROOMS && tool != PlanTool.RECOGNIZE && tool != PlanTool.PERSPECTIVE &&
             (tool != PlanTool.SCALE || marks.isEmpty()),
         handles = if (!editsWalls) null else wallHandles(floor, session, drag.value, draggable = tool == PlanTool.ADJUST,
             onDrag = { drag.value = it }, onDrop = {
@@ -196,6 +201,7 @@ private fun EditorPlan(
                 drag.value = null
             }),
         draftOpening = session.selected?.takeIf { tool == PlanTool.OPENINGS }?.let { opening.opening(floor, it) },
+        rooms = rooms,
         oneFingerPan = true,
         onTap = { touch ->
             when (tool) {
@@ -208,6 +214,7 @@ private fun EditorPlan(
                         opening.place(fraction, meters)
                     }
                 }
+                PlanTool.ROOMS -> editor.selectRoom(touch.point)
                 PlanTool.SCALE -> editor.mark(touch.point, limit = 2)
                 PlanTool.PERSPECTIVE -> if (marks.size < 4) editor.mark(touch.point, limit = 4)
                 PlanTool.FIRST_LANDMARK, PlanTool.SECOND_LANDMARK -> editor.setLandmark(touch.point)
@@ -262,6 +269,7 @@ private fun hint(
                 "Confira o tracejado na planta e toque em Adicionar. A distância é medida do canto com o quadrado."
             else -> "Não cabe aí. Confira as medidas, o pé-direito e as outras aberturas dessa parede."
         }
+        PlanTool.ROOMS -> roomHint(editor.rooms, editor.selectedRoom)
         PlanTool.SCALE -> when (marks) {
             0 -> if (floor.calibrated) "Escala marcada. Para refazer, toque nas duas pontas de outra medida conhecida."
                 else "Toque nas duas pontas de uma medida que você conhece, como a largura de um cômodo."
