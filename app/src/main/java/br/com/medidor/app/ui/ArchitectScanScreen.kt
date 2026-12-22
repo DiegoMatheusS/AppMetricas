@@ -58,7 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import br.com.medidor.app.data.ArchitectPlanStore
-import br.com.medidor.app.domain.Architect3dGeometry
+import br.com.medidor.app.domain.PlanModel
 import br.com.medidor.app.domain.PlanSheetGeometry
 import br.com.medidor.app.domain.SheetFormat
 import br.com.medidor.app.vision.PlanSheetDetector
@@ -115,8 +115,8 @@ fun ArchitectScanScreen(
     var sheetFormat by rememberSaveable { mutableStateOf(SheetFormat.A4) }
     var printedScale by rememberSaveable { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
-    val arReady = floor?.calibrated == true && floor.imageFile != null &&
-        Architect3dGeometry.model(plan, allFloors = true).isNotEmpty()
+    val hasModel = remember(plan) { PlanModel.exists(plan) }
+    val arReady = floor?.calibrated == true && floor.imageFile != null && hasModel
     val arMode = scanMode == "ar" && arReady
     val view = remember(context) {
         PreviewView(context).apply {

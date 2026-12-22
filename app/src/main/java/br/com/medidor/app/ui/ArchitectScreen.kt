@@ -38,7 +38,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.data.ArchitectProjectManager
-import br.com.medidor.app.domain.Architect3dGeometry
 import br.com.medidor.app.domain.FloorPlanMath
 import br.com.medidor.app.domain.PlanTool
 import br.com.medidor.app.domain.WallEditing
@@ -81,10 +80,7 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit) {
                     contentAlignment = Alignment.Center) {
                     when {
                         tool == PlanTool.MODEL -> {
-                            val faces = remember(editor.project, allFloors) {
-                                Architect3dGeometry.model(editor.project, allFloors)
-                            }
-                            MeshModelCanvas(faces, orbit, Modifier.fillMaxSize(), showLines)
+                            PlanModelCanvas(rememberPlanModel(editor.project, allFloors), orbit, Modifier.fillMaxSize(), showLines)
                         }
                         bitmap == null -> EmptyPlan(editor, onScan)
                         else -> EditorPlan(bitmap, editor, view, drag, opening, recognition, showMeasurements)

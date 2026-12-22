@@ -18,8 +18,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.domain.ArPlacementMath
-import br.com.medidor.app.domain.Architect3dGeometry
 import br.com.medidor.app.domain.PlanImageFeatures
+import br.com.medidor.app.domain.PlanModel
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.AugmentedImageDatabase
 import com.google.ar.core.Config
@@ -59,10 +59,10 @@ class ArchitectArActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val project = ArchitectPlanStore(applicationContext).load()
         val selected = project.floors.getOrNull(project.selectedFloor)
-        val faces = Architect3dGeometry.model(project, allFloors = true)
+        val model = PlanModel.of(project, allFloors = true)
         val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_TABLE
         val widthCm = intent.getFloatExtra(EXTRA_PAPER_WIDTH_CM, 21f)
-        if (faces.isEmpty() || selected == null || !selected.calibrated) {
+        if (model.isEmpty || selected == null || !selected.calibrated) {
             TextView(this).apply {
                 text = "Não há maquete calibrada para exibir. Volte e marque as paredes da planta."
                 textSize = 18f
@@ -97,7 +97,7 @@ class ArchitectArActivity : ComponentActivity() {
                 if (preview !== paperBitmap) preview.recycle()
             }
         }
-        renderer = ArchitectArRenderer(this, faces, mode, paperScale?.toFloat() ?: .05f) { message ->
+        renderer = ArchitectArRenderer(this, model, mode, paperScale?.toFloat() ?: .05f) { message ->
             showStatus(message)
         }
         surface = GLSurfaceView(this).apply {

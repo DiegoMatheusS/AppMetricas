@@ -21,7 +21,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.domain.ArPlacementMath
-import br.com.medidor.app.domain.Architect3dGeometry
+import br.com.medidor.app.domain.PlanModel
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.AugmentedImageDatabase
 import com.google.ar.core.Config
@@ -50,13 +50,13 @@ internal fun ArchitectPaperArPreview(
     val storage = remember(context) { ArchitectPlanStore(context.applicationContext) }
     val plan = remember(storage) { storage.load() }
     val floor = plan.floors.getOrNull(plan.selectedFloor)
-    val faces = remember(plan) { Architect3dGeometry.model(plan, allFloors = true) }
+    val project = remember(plan) { PlanModel.of(plan, allFloors = true) }
     val bitmap = remember(floor?.imageFile) { storage.readImage(floor?.imageFile) }
     val scale = if (floor != null && printedWidthCm > 0f && printedWidthCm.isFinite())
         ArPlacementMath.imageModelScale(printedWidthCm.toDouble() / 100.0, floor)
     else null
 
-    if (bitmap == null || floor?.calibrated != true || faces.isEmpty() ||
+    if (bitmap == null || floor?.calibrated != true || project.isEmpty ||
         scale == null || !scale.isFinite()) {
         Text("Para sobrepor a maquete, escaneie a planta, calibre a escala " +
             "e marque as paredes no editor 2D.")
@@ -65,7 +65,7 @@ internal fun ArchitectPaperArPreview(
 
     val renderer = remember(activity, plan, scale) {
         ArchitectArRenderer(
-            activity, faces, ArchitectArActivity.MODE_PAPER, scale.toFloat()
+            activity, project, ArchitectArActivity.MODE_PAPER, scale.toFloat()
         ) { status ->
             activity.runOnUiThread { latestStatus(status) }
         }.apply {

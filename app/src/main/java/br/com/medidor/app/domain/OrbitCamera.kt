@@ -24,11 +24,23 @@ internal class OrbitCamera(yaw: Double, elevation: Double, private val center: P
         val away = x * turnSin + y * turnCos
         return SeenPoint(x * turnCos - y * turnSin, -away * tiltSin - up * tiltCos, away * tiltCos - up * tiltSin)
     }
+
+    /** Horizontal direction from the model to the viewer. */
+    val toward: PlanPixel get() = PlanPixel(-turnSin, -turnCos)
+
+    /** Whether the viewer is on the side to which a face with this [normal] looks. */
+    fun faces(normal: Point3d): Boolean = (normal.x * toward.x + normal.y * toward.y) * tiltCos + normal.z * tiltSin > 1e-9
+
+    /** From 0 to 1, how much of a lamp above the left shoulder of the viewer falls on a face. */
+    fun light(normal: Point3d): Double {
+        val right = normal.x * turnCos - normal.y * turnSin
+        val near = normal.x * toward.x + normal.y * toward.y
+        return (-.48 * right + .36 * near + .8 * normal.z).coerceIn(0.0, 1.0)
+    }
 }
 
 /** The ball around a model. It takes the same room on the screen from every side, so turning does not resize it. */
-internal class ModelBounds(faces: List<ModelFace>) {
-    private val points = faces.flatMap { it.corners }
+internal class ModelBounds(private val points: List<Point3d>) {
     val center: Point3d
     val radius: Double
 

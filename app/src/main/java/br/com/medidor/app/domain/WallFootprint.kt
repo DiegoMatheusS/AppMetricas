@@ -4,7 +4,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** A door or window seen from above: the hole from face to face, and the stretch of the wall line that it takes. */
-internal class OpeningFootprint(val opening: PlanOpening, val corners: List<PlanPixel>, val axis: PixelSegment)
+internal class OpeningFootprint(val opening: PlanOpening, val corners: ConvexShape, val axis: PixelSegment)
 
 /**
  * The walls of a floor seen from above, with their thickness, closed at the corners and interrupted by the openings.
@@ -18,7 +18,7 @@ internal class WallFootprint(private val floor: PlanFloor, pixelsPerMeter: Doubl
     val openings: List<OpeningFootprint> = floor.openings.mapNotNull(::footprint)
 
     /** Convex pieces with four corners, which touch or overlap where walls meet. */
-    val pieces: List<List<PlanPixel>> = axes.indices.flatMap(::cut)
+    val pieces: List<ConvexShape> = axes.indices.flatMap(::cut)
 
     private val corners = pieces.flatten() + axes.flatMap { listOf(it.start, it.end) }
     val left = corners.minOf { it.x }
@@ -42,7 +42,7 @@ internal class WallFootprint(private val floor: PlanFloor, pixelsPerMeter: Doubl
         return point + side to point - side
     }
 
-    private fun cut(index: Int): List<List<PlanPixel>> {
+    private fun cut(index: Int): List<ConvexShape> {
         val wall = axes[index]
         val direction = wall.vector.unit() ?: return emptyList()
         fun along(point: PlanPixel) = (point - wall.start).dot(direction)
@@ -86,54 +86,11 @@ internal class WallFootprint(private val floor: PlanFloor, pixelsPerMeter: Doubl
     }
 
     /** The visible faces of the walls, without the lines hidden where walls meet. */
-    fun outline(): List<PixelSegment> = pieces.flatMapIndexed { index, piece ->
-        val center = center(piece)
-        sides(piece).flatMap { side ->
-            val normal = side.vector.unit()?.normal() ?: return@flatMap emptyList()
-            val outward = normal * (if (normal.dot(center - side.start) > 0) -SKIN else SKIN)
-            val hidden = pieces.flatMapIndexed { other, shape ->
-                if (other == index) emptyList()
-                else listOfNotNull(
-                    covered(PixelSegment(side.start + outward, side.end + outward), shape),
-                    // When two walls share a face, only the first one draws it.
-                    if (other < index) covered(PixelSegment(side.start - outward, side.end - outward), shape) else null
-                )
-            }
-            uncovered(side, hidden)
-        }
-    }
-
-    /** The part of a segment inside a convex shape, as fractions of its length. */
-    private fun covered(segment: PixelSegment, shape: List<PlanPixel>): ClosedFloatingPointRange<Double>? {
-        val center = center(shape)
-        var from = 0.0
-        var to = 1.0
-        for (side in sides(shape)) {
-            val normal = side.vector.normal().let { if (it.dot(center - side.start) < 0) it * -1.0 else it }
-            val a = (segment.start - side.start).dot(normal)
-            val b = (segment.end - side.start).dot(normal)
-            if (a <= 0 && b <= 0) return null
-            if (a < 0) from = max(from, a / (a - b)) else if (b < 0) to = min(to, a / (a - b))
-        }
-        return if (to > from) from..to else null
-    }
-
-    private fun uncovered(segment: PixelSegment, hidden: List<ClosedFloatingPointRange<Double>>): List<PixelSegment> {
-        val visible = mutableListOf<PixelSegment>()
-        var from = 0.0
-        for (range in hidden.sortedBy { it.start } + listOf(1.0..1.0)) {
-            val part = PixelSegment(segment.at(from), segment.at(min(range.start, 1.0)))
-            if (range.start > from && part.vector.length > SHORTEST) visible += part
-            from = max(from, range.endInclusive)
-        }
-        return visible
-    }
-
-    private fun sides(shape: List<PlanPixel>) = shape.indices.map { PixelSegment(shape[it], shape[(it + 1) % shape.size]) }
-    private fun center(shape: List<PlanPixel>) = shape.reduce(PlanPixel::plus) * (1.0 / shape.size)
+    fun outline(): List<PixelSegment> = pieces.visibleSides().flatten()
 
     companion object {
-        const val THICKNESS = Architect3dGeometry.WALL_THICKNESS
+        /** In meters. The app does not ask for it, so every wall has the thickness of common masonry with plaster. */
+        const val THICKNESS = .14
         private const val HALF = THICKNESS / 2
 
         /** Corners sharper than about 40 degrees would grow a spike. */
@@ -141,8 +98,5 @@ internal class WallFootprint(private val floor: PlanFloor, pixelsPerMeter: Doubl
 
         /** Pieces of a millimeter are leftovers of rounding. */
         private const val SHORTEST = .001
-
-        /** How far from a face to look when asking what is on each side of it. */
-        private const val SKIN = .0001
     }
 }

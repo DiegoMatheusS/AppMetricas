@@ -4,6 +4,7 @@ import java.io.Writer
 import java.util.Locale
 import kotlin.math.sqrt
 
+data class ModelFace(val corners: List<Point3d>)
 data class MeshTriangle(val a: Int, val b: Int, val c: Int)
 data class ReconstructedMesh(
     val vertices: List<Point3d>,
@@ -22,7 +23,7 @@ data class ReconstructedMesh(
     }
 
     fun faces(): List<ModelFace> = triangles.map { triangle ->
-        ModelFace(listOf(vertices[triangle.a], vertices[triangle.b], vertices[triangle.c]), 0, 2)
+        ModelFace(listOf(vertices[triangle.a], vertices[triangle.b], vertices[triangle.c]))
     }
 
     fun writeObj(writer: Writer) {
