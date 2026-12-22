@@ -30,7 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal enum class MeasureIcon { BACK, RULER, AREA, AUTO, PHOTO, MORE, POINT, GALLERY, OBJECT, UNDO, RESET, SAVE, EDGES, SCALE, HELP }
+internal enum class MeasureIcon { BACK, RULER, AREA, AUTO, PHOTO, MORE, POINT, GALLERY, OBJECT, UNDO, RESET, SAVE, EDGES, SCALE, HELP, PLAN, MODEL, EDIT }
 
 internal data class MeasureAction(
     val label: String,
@@ -44,13 +44,15 @@ internal data class MeasureAction(
 /**
  * Opaque, content-sized panel: camera pixels never sit behind the instructions.
  * The tool buttons can be hidden so the viewfinder takes most of the screen; the
- * choice is remembered between camera screens and app launches.
+ * choice is remembered between camera screens and app launches. [collapsedAction]
+ * keeps the main action of the screen within reach while the buttons are hidden.
  */
 @Composable
 internal fun MeasurementDock(
     title: String,
     message: String?,
     modifier: Modifier = Modifier,
+    collapsedAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val context = LocalContext.current
@@ -66,6 +68,10 @@ internal fun MeasurementDock(
                 Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp)
                 if (collapsed && !message.isNullOrBlank()) Text(message, color = Color.White.copy(alpha = .85f),
                     fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (collapsed && collapsedAction != null) {
+                collapsedAction()
+                Spacer(Modifier.width(8.dp))
             }
             ControlsToggle(collapsed) {
                 collapsed = !collapsed
@@ -160,6 +166,15 @@ private fun MeasurementIcon(icon: MeasureIcon, color: Color) {
             }
             MeasureIcon.SAVE -> { box(4f,3f,16f,18f); box(8f,3f,8f,6f); box(8f,14f,8f,7f) }
             MeasureIcon.SCALE -> { line(4f,18f,20f,6f); line(4f,14f,4f,20f); line(20f,4f,20f,10f); line(7f,17f,9f,20f); line(12f,13f,14f,16f) }
+            MeasureIcon.PLAN -> { box(3f,4f,18f,16f); line(11f,4f,11f,10f); line(11f,14f,11f,20f); line(11f,14f,21f,14f) }
+            MeasureIcon.MODEL -> {
+                line(12f,3f,20f,7f); line(20f,7f,12f,11f); line(12f,11f,4f,7f); line(4f,7f,12f,3f)
+                line(4f,7f,4f,17f); line(12f,11f,12f,21f); line(20f,7f,20f,17f)
+                line(4f,17f,12f,21f); line(12f,21f,20f,17f)
+            }
+            MeasureIcon.EDIT -> {
+                line(4f,20f,5f,15f); line(5f,15f,16f,4f); line(16f,4f,20f,8f); line(20f,8f,9f,19f); line(9f,19f,4f,20f)
+            }
             MeasureIcon.HELP -> { drawCircle(color,9*unit,Offset(12*unit,12*unit),style=Stroke(1.7f*unit)); line(12f,11f,12f,17f); drawCircle(color,unit,Offset(12*unit,7*unit)) }
         }
     }
