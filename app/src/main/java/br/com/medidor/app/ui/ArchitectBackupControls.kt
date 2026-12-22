@@ -21,19 +21,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import br.com.medidor.app.data.ArchitectBackupManager
-import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.domain.ArchitectPlan
-import br.com.medidor.app.domain.ObjModelExporter
-import br.com.medidor.app.domain.ReportContent
-import br.com.medidor.app.data.PdfReportExporter
-import br.com.medidor.app.data.ArchitectProjectManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.OutputStreamWriter
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /**
  * Document provider integration (SAF); no storage permission or cloud service.
@@ -43,7 +34,6 @@ import java.util.Locale
 internal fun ArchitectBackupControls(project: ArchitectPlan, onRestored: () -> Unit) {
     val context = LocalContext.current
     val backups = remember(context) { ArchitectBackupManager(context.applicationContext) }
-    val plans = remember(context) { ArchitectPlanStore(context.applicationContext) }
     val scope = rememberCoroutineScope()
     var importing by remember { mutableStateOf<Uri?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -72,53 +62,6 @@ internal fun ArchitectBackupControls(project: ArchitectPlan, onRestored: () -> U
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null && !busy) importing = uri
-    }
-    val saveProjectPdf = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/pdf")
-    ) { uri ->
-        if (uri != null && !busy) scope.launch {
-            busy = true
-            try {
-                val pageCount = withContext(Dispatchers.IO) {
-                    val project = plans.load()
-                    val manager = ArchitectProjectManager(context.applicationContext)
-                    val name = manager.list().first { it.id == manager.activeId() }.name
-                    val out = context.contentResolver.openOutputStream(uri)
-                        ?: error("Não foi possível escrever o relatório PDF.")
-                    val today = LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-                    PdfReportExporter.write(ReportContent.architect(name, project, today), out)
-                }
-                message = "PDF salvo com $pageCount ${if (pageCount == 1) "página" else "páginas"}."
-            } catch (e: Exception) {
-                message = "Falha na exportação PDF: ${e.localizedMessage}"
-            } finally {
-                busy = false
-            }
-        }
-    }
-    val saveObj = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri ->
-        if (uri != null && !busy) scope.launch {
-            busy = true
-            try {
-                val faces = withContext(Dispatchers.IO) {
-                    val project = plans.load()
-                    val output = context.contentResolver.openOutputStream(uri)
-                        ?: error("Não foi possível criar o arquivo OBJ.")
-                    output.use { stream ->
-                        OutputStreamWriter(stream, Charsets.UTF_8).use { writer ->
-                            ObjModelExporter.write(project, writer)
-                        }
-                    }
-                }
-                message = "Maquete exportada: $faces faces geométricas, dimensões em metros."
-            } catch (e: Exception) {
-                message = "Falha ao exportar maquete: ${e.localizedMessage}"
-            } finally {
-                busy = false
-            }
-        }
     }
 
     if (importing != null) {
@@ -159,7 +102,7 @@ internal fun ArchitectBackupControls(project: ArchitectPlan, onRestored: () -> U
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Backup e exportação", style = MaterialTheme.typography.titleMedium)
+        Text("Backup", style = MaterialTheme.typography.titleMedium)
         Text("Faça uma cópia dos projetos, plantas e medições em um ZIP no local escolhido. " +
             "O arquivo não é criptografado; guarde-o com segurança.",
             style = MaterialTheme.typography.bodySmall)
@@ -171,16 +114,7 @@ internal fun ArchitectBackupControls(project: ArchitectPlan, onRestored: () -> U
                 selectBackup.launch(arrayOf("application/zip", "application/octet-stream"))
             }) { Text("Restaurar ZIP") }
         }
-        OutlinedButton(enabled = !busy, onClick = {
-            saveObj.launch("maquete-medidor.obj")
-        }) { Text("Exportar maquete 3D (.obj)") }
-        OutlinedButton(enabled = !busy, onClick = {
-            saveProjectPdf.launch("medidor-planta.pdf")
-        }) { Text("Exportar plantas e áreas (PDF)") }
         UnreadableCopyControls(project, onMessage = { message = it })
-        Text("A exportação OBJ contém somente a geometria dos pavimentos do projeto atual. " +
-            "Ela não é um scanner 3D nem um modelo CAD certificado.",
-            style = MaterialTheme.typography.bodySmall)
         if (busy) Text("Processando arquivo local…", color = MaterialTheme.colorScheme.primary)
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }

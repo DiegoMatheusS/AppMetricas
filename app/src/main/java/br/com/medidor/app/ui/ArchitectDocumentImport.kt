@@ -10,6 +10,7 @@ import android.net.Uri
 import br.com.medidor.app.domain.DxfPreview
 import br.com.medidor.app.domain.DxfLine
 import br.com.medidor.app.domain.DxfDrawingLayout
+import br.com.medidor.app.domain.DxfDrawingUnit
 import br.com.medidor.app.domain.DxfWallImport
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
@@ -18,7 +19,9 @@ import kotlin.math.min
 /** Parsed drawing stays in memory until the user confirms layer/unit conversion. */
 internal data class ImportedDxf(
     val lines: List<DxfLine>,
-    val layout: DxfDrawingLayout
+    val layout: DxfDrawingLayout,
+    /** Unit declared by the file, when the size of the drawing makes sense in it. */
+    val unit: DxfDrawingUnit?
 )
 
 /** Safely turns a chosen PDF page or supported DXF lines into a plan bitmap. */
@@ -65,7 +68,8 @@ internal object ArchitectDocumentImport {
             data.toString(Charsets.UTF_8.name())
         }
         val lines = DxfPreview.parse(text)
-        return ImportedDxf(lines, DxfWallImport.layout(lines))
+        val layout = DxfWallImport.layout(lines)
+        return ImportedDxf(lines, layout, DxfWallImport.plausible(DxfPreview.declaredUnit(text), layout))
     }
 
     fun renderDxf(drawing: ImportedDxf): Bitmap {

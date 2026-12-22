@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import br.com.medidor.app.domain.DxfDrawingUnit
 import br.com.medidor.app.domain.DxfWallImport
+import br.com.medidor.app.domain.PlanDxf
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanTool
 import kotlinx.coroutines.CancellationException
@@ -162,9 +163,12 @@ private fun PdfPageDialog(pages: Int, onDismiss: () -> Unit, onChoose: (Int) -> 
 
 @Composable
 private fun DxfImportDialog(drawing: ImportedDxf, onDismiss: () -> Unit, onImport: (String?, DxfDrawingUnit?) -> Unit) {
-    val layers = remember(drawing) { DxfWallImport.layers(drawing.lines) }
-    var layer by remember { mutableStateOf<String?>(null) }
-    var unit by remember { mutableStateOf<DxfDrawingUnit?>(null) }
+    val layers = remember(drawing) {
+        DxfWallImport.layers(drawing.lines).toList().sortedByDescending { (name, _) -> name == PlanDxf.WALL_LINES }.toMap()
+    }
+    // A drawing exported by this app comes back ready to confirm.
+    var layer by remember { mutableStateOf(PlanDxf.WALL_LINES.takeIf { it in layers }) }
+    var unit by remember { mutableStateOf(drawing.unit) }
     val count = layer?.let { layers[it] } ?: 0
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -180,13 +184,15 @@ private fun DxfImportDialog(drawing: ImportedDxf, onDismiss: () -> Unit, onImpor
                     }
                 }
                 if (layer != null) {
-                    Text("Unidade usada no arquivo. As linhas sozinhas não permitem descobrir.",
+                    Text("Unidade usada no desenho. Confira se o tamanho faz sentido.",
                         style = MaterialTheme.typography.bodySmall)
-                    Row(Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         DxfDrawingUnit.entries.forEach { choice ->
                             FilterChip(selected = unit == choice, onClick = { unit = choice }, label = { Text(choice.label) })
                         }
+                    }
+                    unit?.let { drawing.layout.meters(it) }?.let { (width, height) ->
+                        Text("O desenho inteiro fica com ${formatMeters(width)} m de largura e ${formatMeters(height)} m de altura.")
                     }
                     if (count > DxfWallImport.MAX_WALLS) Text("Esta camada tem $count linhas e o limite é " +
                         "${DxfWallImport.MAX_WALLS} paredes. Escolha outra.", color = MaterialTheme.colorScheme.error)
