@@ -60,7 +60,7 @@ import kotlinx.coroutines.withContext
  * Guided acquisition, bounded offline reconstruction, preview and OBJ export.
  */
 @Composable
-fun ScannerCaptureScreen() {
+internal fun PhotoScannerScreen() {
     val context = LocalContext.current
     val store = remember(context) { ScannerSessionStore(context.applicationContext) }
     var sessions by remember { mutableStateOf(store.list()) }
@@ -287,8 +287,6 @@ fun ScannerCaptureScreen() {
         modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Scanner 3D", style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold)
         Text("Fotografe o objeto imóvel de vários ângulos para reconstruir sua superfície. " +
             "O modelo é proporcional e pode ficar incompleto quando faltam detalhes nas fotos.",
             color = MaterialTheme.colorScheme.onSurfaceVariant)

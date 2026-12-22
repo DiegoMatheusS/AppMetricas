@@ -24,7 +24,7 @@ A permissão de câmera é usada apenas enquanto você está numa ferramenta de 
 O app não vende nem compartilha os seus dados com terceiros. Os dados só saem do aparelho quando **você** decide, por exemplo ao:
 
 - compartilhar ou exportar um relatório (texto ou PDF);
-- exportar um modelo OBJ;
+- exportar um modelo OBJ ou os pontos 3D de um objeto (PLY);
 - exportar um backup ZIP do Modo Arquiteto ou uma sessão do Scanner 3D.
 
 Nesses casos, você escolhe o destino (outro app, pasta ou serviço), e o tratamento passa a seguir as regras desse destino. **Os arquivos ZIP de backup não são criptografados**; guarde-os em local seguro.
@@ -40,7 +40,7 @@ Nesses casos, você escolhe o destino (outro app, pasta ou serviço), e o tratam
 Os dados ficam no aparelho até que você os apague. Você pode:
 
 - excluir medições individuais ou todo o histórico na tela **Minhas medições**;
-- excluir projetos do Modo Arquiteto e sessões do Scanner 3D dentro de cada ferramenta;
+- excluir projetos do Modo Arquiteto e sessões ou objetos do Scanner 3D dentro de cada ferramenta;
 - apagar tudo em **Configurações do Android > Apps > Medidor > Armazenamento > Limpar dados**, ou desinstalando o app.
 
 Como o desenvolvedor não recebe os seus dados, não há cópia em servidor para apagar.

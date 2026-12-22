@@ -51,6 +51,14 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 
 **Limitação:** é uma função experimental, disponível apenas em aparelhos compatíveis com ARCore. A precisão da âncora, o reconhecimento da impressão e a estabilidade ainda precisam de validação em aparelho físico. A visualização não representa aferição de obra.
 
+### Scanner 3D ao vivo — objeto com tamanho real
+- Aponte para um objeto apoiado no chão ou na mesa e dê a volta nele. O app separa o objeto da superfície e dos vizinhos e mostra comprimento, largura e altura ao vivo, em centímetros inteiros.
+- Um anel mostra quais dos 12 lados já foram filmados. É possível concluir a partir de 6 lados.
+- Usa a profundidade bruta do ARCore, sem exigir LiDAR. Cada ponto só é aceito depois de ser visto de pelo menos três posições.
+- Até 30 objetos salvos no aparelho, com prévia 3D colorida e exportação dos pontos em **PLY**, em metros.
+
+**Limitações:** requer ARCore com suporte a profundidade. Objetos encostados em outros ou na parede são medidos juntos. Vidro, espelhos, metal brilhante, superfícies lisas e objetos com menos de 3 cm de altura falham. O resultado é uma nuvem de pontos, ainda sem superfície fechada. A precisão precisa ser validada em celulares físicos. O backup geral do Modo Arquiteto não inclui esses objetos.
+
 ### Scanner 3D — fotografias e reconstrução
 - Captura guiada de **20 posições** (12 fotografias horizontais e 8 elevadas) por objeto, com câmera ou galeria.
 - Até oito sessões locais; permite trocar fotografias, acompanhar o progresso e renomear ou excluir sessões.
