@@ -75,6 +75,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
 
     private lateinit var surface: GLSurfaceView
     private lateinit var renderer: ArMeasurementRenderer
+    /** Tanks have curved edges and are found by their contour. */
+    private var edges: ArEdgeWorker? = null
     private lateinit var overlay: ArMeasurementOverlay
     private lateinit var status: TextView
     private lateinit var distance: TextView
@@ -135,8 +137,9 @@ internal class ArMeasurementActivity : ComponentActivity() {
                 InputMode.AUTOMATIC -> Unit
             }
         }
+        edges = if (tankShape == null) ArEdgeWorker(applicationContext) else null
         renderer = ArMeasurementRenderer(
-            { display?.rotation ?: Surface.ROTATION_0 }, areaMode, tankShape, dimensions, overlay::publish
+            { display?.rotation ?: Surface.ROTATION_0 }, areaMode, tankShape, dimensions, edges, overlay::publish
         )
         inputMode = if (intent.getBooleanExtra(EXTRA_AUTOMATIC,true)) InputMode.AUTOMATIC else InputMode.POINTS
         renderer.setAutomatic(inputMode != InputMode.POINTS)
@@ -285,7 +288,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
                             "Tamanho do ponto" -> choosePointSize()
                             "Refazer medição" -> startOver()
                             else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle(if (tankShape == null) "Medição automática" else "Medir o tanque")
-                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. O app marca as pontas do objeto e liga com retas, que ficam presas nele enquanto a câmera se move. Em branco, a medida ainda não é conhecida; quando ela firma, as linhas ficam verdes, os centímetros aparecem e a medida se fixa sozinha, sem congelar a câmera. Medir fixa antes disso e Salvar guarda no histórico. Arraste uma ponta para corrigir. O X no canto tira a medida e o app já procura outro objeto; em Auto isso também acontece quando o objeto medido sai da tela. Objeto mede o que você tocar. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
+                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. O app marca as pontas do objeto e liga com retas, que ficam presas nele enquanto a câmera se move. Em branco, a medida ainda não é conhecida; quando ela firma, as linhas ficam verdes, os centímetros aparecem e a medida se fixa sozinha, sem congelar a câmera. Medir fixa antes disso e Salvar guarda no histórico. Arraste uma ponta para corrigir. O X no canto tira a medida e o app já procura outro objeto; em Auto isso também acontece quando o objeto medido sai da tela. Objeto mede o que você tocar. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano.\n\n${edges?.summary.orEmpty()}"
                                     else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar; Voltar retira o último ponto. O valor depois de ± é uma margem aproximada.\n\nVocê também pode voltar e digitar as dimensões.")
                                 .setPositiveButton("Entendi",null).show()
                         }
@@ -377,6 +380,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        edges?.close()
         session?.close()
         super.onDestroy()
     }

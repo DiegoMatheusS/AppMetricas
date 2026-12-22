@@ -40,6 +40,18 @@ internal object AutomaticContourGeometry {
         }
         return null
     }
+
+    fun contains(polygon: List<Pair<Double, Double>>, point: Pair<Double, Double>): Boolean {
+        var inside = false
+        var before = polygon.lastOrNull() ?: return false
+        for (corner in polygon) {
+            if ((corner.second > point.second) != (before.second > point.second) && point.first < corner.first +
+                (before.first - corner.first) * (point.second - corner.second) / (before.second - corner.second)) inside = !inside
+            before = corner
+        }
+        return inside
+    }
+
     fun centroid(polygon: List<Pair<Double, Double>>): Pair<Double, Double>? {
         if (polygon.size < 3 || polygon.any { !it.first.isFinite() || !it.second.isFinite() }) return null
         var twiceArea = 0.0

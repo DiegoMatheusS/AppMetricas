@@ -7,14 +7,21 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
 
-/**
- * How sure the segmentation is that each cell belongs to the object: positive inside, negative
- * outside. The grid covers the whole image, whatever its proportions.
- */
-internal class ObjectMask(val width: Int, val height: Int, val values: FloatArray) {
-    init { require(width >= 8 && height >= 8 && values.size == width * height) }
+/** Part of an image, in its pixels, covered by a mask; it may extend beyond the image. */
+internal class MaskRegion(val left: Double, val top: Double, val width: Double, val height: Double) {
+    init { require(width > 0 && height > 0) }
 
-    fun inside(x: Int, y: Int) = x in 0 until width && y in 0 until height && values[y * width + x] > 0
+    companion object {
+        fun whole(width: Int, height: Int) = MaskRegion(0.0, 0.0, width.toDouble(), height.toDouble())
+    }
+}
+
+/**
+ * How sure the segmentation is that each cell of a [region] belongs to the object: positive inside,
+ * negative outside. The cells need not be square.
+ */
+internal class ObjectMask(val width: Int, val height: Int, val values: FloatArray, val region: MaskRegion) {
+    init { require(width >= 8 && height >= 8 && values.size == width * height) }
 }
 
 /**
@@ -30,19 +37,24 @@ internal object MaskOutline {
     /** An edge that strays more than this part of a cell from a line is curved. */
     private const val STRAIGHT = .35
     private const val MIN_TURN = .3
+    /** An object closer than this to the border of the image, relative to its size, may continue outside. */
+    private const val BORDER = .006
 
     /** In pixels of the image. [trace] follows the visible edge point by point. */
     class Outline(val corners: List<Pair<Double, Double>>, val trace: List<Pair<Double, Double>>)
 
     /**
-     * Outline of the part of the [mask] under one of the [seeds], or of its largest part without
-     * seeds. Null when it reaches the border of the image, because its real edges are out of sight.
+     * Outline of the part of the [mask] under the [touch]. Null when it reaches the border of the
+     * image or of the mask, because its real edges are out of sight.
      */
-    fun find(mask: ObjectMask, imageWidth: Int, imageHeight: Int, seeds: List<NormalizedPoint> = emptyList()): Outline? {
-        val part = part(mask, seeds) ?: return null
-        val scaleX = imageWidth.toDouble() / mask.width
-        val scaleY = imageHeight.toDouble() / mask.height
-        val trace = trace(mask, part)?.map { (x, y) -> (x + .5) * scaleX to (y + .5) * scaleY } ?: return null
+    fun find(mask: ObjectMask, imageWidth: Int, imageHeight: Int, touch: Pair<Double, Double>): Outline? {
+        val region = mask.region
+        val scaleX = region.width / mask.width
+        val scaleY = region.height / mask.height
+        val part = part(mask, ((touch.first - region.left) / scaleX).toInt(), ((touch.second - region.top) / scaleY).toInt()) ?: return null
+        val trace = trace(mask, part)?.map { (x, y) -> region.left + (x + .5) * scaleX to region.top + (y + .5) * scaleY } ?: return null
+        val border = max(imageWidth, imageHeight) * BORDER
+        if (trace.any { (x, y) -> x < border || y < border || x > imageWidth - border || y > imageHeight - border }) return null
         val length = trace.indices.sumOf { distance(trace[it], trace[(it + 1) % trace.size]) }
         val corners = simplified(trace, length * SIMPLIFY)
         if (corners.size !in 3..12) return null
@@ -55,38 +67,29 @@ internal object MaskOutline {
         }, trace)
     }
 
-    /** Cells connected to each other, as a grid of the same size. */
-    private fun part(mask: ObjectMask, seeds: List<NormalizedPoint>): BooleanArray? {
-        val seen = BooleanArray(mask.values.size)
-        var best: List<Int>? = null
-        fun grow(start: Int): List<Int> {
-            val cells = mutableListOf(start)
-            seen[start] = true
-            var next = 0
-            while (next < cells.size) {
-                val x = cells[next] % mask.width
-                val y = cells[next++] / mask.width
-                for ((nx, ny) in listOf(x - 1 to y, x + 1 to y, x to y - 1, x to y + 1)) {
-                    val index = ny * mask.width + nx
-                    if (mask.inside(nx, ny) && !seen[index]) { seen[index] = true; cells += index }
-                }
-            }
-            return cells
-        }
-        val starts = if (seeds.isEmpty()) mask.values.indices.asSequence() else seeds.asSequence().map {
-            (it.y * mask.height).toInt().coerceIn(0, mask.height - 1) * mask.width + (it.x * mask.width).toInt().coerceIn(0, mask.width - 1)
-        }
-        for (start in starts) if (mask.values[start] > 0 && !seen[start]) {
-            val cells = grow(start)
-            if (cells.size > (best?.size ?: 0)) best = cells
-        }
-        val cells = best?.takeIf { it.size >= MIN_CELLS } ?: return null
+    /** Cells connected to the one at [column], [row], as a grid of the same size. */
+    private fun part(mask: ObjectMask, column: Int, row: Int): BooleanArray? {
+        val width = mask.width
+        val height = mask.height
+        if (column !in 0 until width || row !in 0 until height || mask.values[row * width + column] <= 0) return null
         val part = BooleanArray(mask.values.size)
-        for (index in cells) {
-            if (index % mask.width in setOf(0, mask.width - 1) || index / mask.width in setOf(0, mask.height - 1)) return null
+        val cells = IntArray(mask.values.size)
+        var count = 0
+        fun visit(index: Int) {
+            if (part[index] || mask.values[index] <= 0) return
             part[index] = true
+            cells[count++] = index
         }
-        return part
+        visit(row * width + column)
+        var next = 0
+        while (next < count) {
+            val index = cells[next++]
+            val x = index % width
+            val y = index / width
+            if (x == 0 || y == 0 || x == width - 1 || y == height - 1) return null
+            visit(index - 1); visit(index + 1); visit(index - width); visit(index + width)
+        }
+        return part.takeIf { count >= MIN_CELLS }
     }
 
     /** Walks around the outside of the [part]; holes inside it do not matter. */
