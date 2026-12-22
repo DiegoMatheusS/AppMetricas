@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,12 +29,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import br.com.medidor.app.data.RoomScan
+import br.com.medidor.app.data.RoomScanStore
+import br.com.medidor.app.data.SavedRoomScan
 import br.com.medidor.app.domain.DxfDrawingUnit
 import br.com.medidor.app.domain.DxfWallImport
 import br.com.medidor.app.domain.PlanDxf
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanTool
+import br.com.medidor.app.domain.ScanText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -66,6 +73,7 @@ internal fun PlanImportControls(editor: PlanEditorState, onScan: () -> Unit) {
     var waiting by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pdf by remember { mutableStateOf<PdfChoice?>(null) }
     var dxf by remember { mutableStateOf<ImportedDxf?>(null) }
+    var rooms by remember { mutableStateOf<List<SavedRoomScan>?>(null) }
 
     fun load(failure: String, work: suspend () -> Unit) {
         if (busy) return
@@ -116,6 +124,16 @@ internal fun PlanImportControls(editor: PlanEditorState, onScan: () -> Unit) {
             load("Não foi possível importar o DXF") { editor.importDxf(drawing, layer, unit) }
         }
     }
+    rooms?.let { saved ->
+        RoomChoiceDialog(saved, onDismiss = { rooms = null }) { scan ->
+            rooms = null
+            load("Não foi possível usar o cômodo") {
+                val current = editor.floor
+                val next = withContext(Dispatchers.IO) { ScannedRooms.floor(editor.storage, scan, current) }
+                if (editor.edit(next)) editor.open(PlanTool.starting(next))
+            }
+        }
+    }
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(enabled = !busy, onClick = onScan) { Text("Escanear") }
@@ -124,6 +142,13 @@ internal fun PlanImportControls(editor: PlanEditorState, onScan: () -> Unit) {
         SecondaryButton(enabled = !busy, onClick = {
             choose { openDxf.launch(arrayOf("application/dxf", "image/vnd.dxf", "application/octet-stream", "text/plain")) }
         }) { Text("DXF") }
+        SecondaryButton(enabled = !busy, onClick = {
+            choose {
+                load("Não foi possível abrir os cômodos") {
+                    rooms = withContext(Dispatchers.IO) { RoomScanStore(context.applicationContext).list() }
+                }
+            }
+        }) { Text("Cômodo 3D") }
     }
     if (busy) Text("Abrindo arquivo…", style = MaterialTheme.typography.bodySmall)
 }
@@ -206,5 +231,31 @@ private fun DxfImportDialog(drawing: ImportedDxf, onDismiss: () -> Unit, onImpor
                 onClick = { onImport(layer, unit) }) { Text("Importar desenho") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+/** Rooms measured in the 3D scanner, newest first. */
+@Composable
+private fun RoomChoiceDialog(rooms: List<SavedRoomScan>, onDismiss: () -> Unit, onChoose: (RoomScan) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Usar um cômodo escaneado") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (rooms.isEmpty()) "Nenhum cômodo salvo ainda. No início do app, abra Scanner 3D > Cômodo e marque os cantos."
+                    else "As paredes e o pé-direito vêm com as medidas da câmera.")
+                rooms.forEach { (id, scan) ->
+                    key(id) {
+                        SecondaryButton(onClick = { onChoose(scan) }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(scan.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(ScanText.summary(scan.shape), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(if (rooms.isEmpty()) "Entendi" else "Cancelar") } }
     )
 }

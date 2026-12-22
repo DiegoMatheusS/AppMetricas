@@ -230,7 +230,8 @@ private fun EmptyPlan(editor: PlanEditorState, onScan: () -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("Comece pela planta deste andar", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        Text(if (editor.floor.imageFile == null) "Escaneie a planta impressa ou traga um arquivo do celular."
+        Text(if (editor.floor.imageFile == null) "Escaneie a planta impressa, traga um arquivo do celular ou use um cômodo " +
+                "medido no Scanner 3D."
             else "A imagem da planta não pôde ser aberta. Traga-a de novo para continuar editando.",
             style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
         PlanImportControls(editor, onScan)

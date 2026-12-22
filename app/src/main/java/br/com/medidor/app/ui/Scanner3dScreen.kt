@@ -19,7 +19,7 @@ private enum class ScannerMode(val label: String) { OBJECT("Objeto"), ROOM("Côm
 
 /** Entry point of the 3D scanner: live object, live room, or an object rebuilt from photos. */
 @Composable
-fun ScannerCaptureScreen() {
+fun ScannerCaptureScreen(onEditPlan: () -> Unit) {
     var mode by rememberSaveable { mutableStateOf(ScannerMode.OBJECT) }
     var openScan by rememberSaveable { mutableStateOf<String?>(null) }
     Column {
@@ -32,7 +32,7 @@ fun ScannerCaptureScreen() {
         when (mode) {
             ScannerMode.OBJECT -> ObjectScanScreen(openScan, onOpen = { openScan = it },
                 onUsePhotos = { mode = ScannerMode.PHOTOS })
-            ScannerMode.ROOM -> RoomScanScreen(openScan, onOpen = { openScan = it })
+            ScannerMode.ROOM -> RoomScanScreen(openScan, onOpen = { openScan = it }, onEditPlan = onEditPlan)
             ScannerMode.PHOTOS -> PhotoScannerScreen()
         }
     }
