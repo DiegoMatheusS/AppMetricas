@@ -30,6 +30,7 @@ class PlanToolTest {
         redirected(PlanTool.RECOGNIZE, scanned, PlanTool.SCALE)
         redirected(PlanTool.ADJUST, scaled, PlanTool.DRAW)
         redirected(PlanTool.OPENINGS, scaled, PlanTool.DRAW)
+        redirected(PlanTool.ROOMS, scaled, PlanTool.DRAW)
         redirected(PlanTool.MODEL, scaled, PlanTool.DRAW)
     }
 

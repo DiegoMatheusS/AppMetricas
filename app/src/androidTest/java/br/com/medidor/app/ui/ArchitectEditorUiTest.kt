@@ -13,6 +13,7 @@ import br.com.medidor.app.data.MeasurementPreferences
 import br.com.medidor.app.domain.ArchitectPlan
 import br.com.medidor.app.domain.FloorPlanMath
 import br.com.medidor.app.domain.PlanFloor
+import br.com.medidor.app.domain.PlanRooms
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,8 +81,8 @@ class ArchitectEditorUiTest {
 
     @Test fun planStaysAboveTheButtonsAndGrowsWhenTheyAreHidden() {
         val area = screen.bounds("Área da planta")
-        listOf("Voltar", "Desenhar paredes", "Ajustar paredes", "Portas e janelas", "Escala da planta", "Maquete 3D",
-            "Planta, andares e projeto", "Alternar botões de medição").forEach {
+        listOf("Voltar", "Desenhar paredes", "Ajustar paredes", "Portas e janelas", "Áreas dos cômodos", "Maquete 3D",
+            "Planta, escala, andares e projeto", "Alternar botões de medição").forEach {
             assertTrue("$it abaixo da planta", screen.bounds(it).run { height() > 0 && top >= area.bottom })
         }
         open("Alternar botões de medição")
@@ -137,7 +138,26 @@ class ArchitectEditorUiTest {
         assertTrue(floor.openings.isEmpty())
         open("Maquete 3D")
         screen.node("Recentralizar")
-        open("Planta, andares e projeto")
-        screen.node("Imagem da planta")
+        open("Planta, escala, andares e projeto")
+        screen.node("Reconhecer paredes")
+        open("Escala")
+        screen.node("Distância real (m)")
+    }
+
+    @Test fun aClosedRoomShowsItsAreaAndReceivesAName() {
+        markScaleAndDrawRoom()
+        val area = PlanRooms.find(floor).all.single().areaM2
+        assertEquals("Largura vezes altura", length(0) * length(1), area, .01)
+        screen.node("Cômodo fechado: ${formatMeters(area)} m². Dê um nome em Áreas.")
+        open("Áreas dos cômodos")
+        screen.node("Sem nome · ${formatMeters(area)} m²")
+        tap(.5f, .4f)
+        open("Cozinha")
+        screen.node("Cozinha · ${formatMeters(area)} m²")
+        assertEquals("Cozinha", floor.roomNames.single().name)
+        screen.type("Copa")
+        open("Aplicar")
+        assertEquals("Trocar o nome não cria outro", listOf("Copa"), floor.roomNames.map { it.name })
+        assertEquals("Copa", PlanRooms.find(floor).all.single().name)
     }
 }

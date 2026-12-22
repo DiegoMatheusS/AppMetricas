@@ -100,4 +100,25 @@ class WallSessionTest {
         assertEquals(WallStep(WallSession(), empty), WallSession(selected = 3).deleteSelected(empty))
         assertEquals(WallStep(WallSession(), empty), WallSession(selected = 3).resize(empty, 2.0))
     }
+
+    @Test fun namesFollowTheirRoomsThroughAResizeAndItsUndo() {
+        // Two rooms side by side, 8 m and 1 m wide.
+        val drawn = taps(at(50, 100), at(850, 100), at(850, 500), at(50, 500), at(50, 100)).let {
+            taps(at(850, 100), at(950, 100), at(950, 500), at(850, 500), from = it)
+        }
+        val rooms = PlanRooms.find(drawn.floor).all
+        assertEquals(2, rooms.size)
+        val named = rooms.fold(drawn.floor) { floor, room ->
+            PlanRooms.rename(floor, room, if (room.areaM2 > 10) "Sala" else "Banheiro")
+        }
+        fun widths(floor: PlanFloor) = PlanRooms.find(floor).all.associate { it.name to it.areaM2 / 4 }
+        assertEquals(8.0, widths(named).getValue("Sala"), .01)
+        val resized = drawn.session.select(0).resize(named, 3.0)
+        assertEquals(3.0, widths(resized.floor).getValue("Sala"), .01)
+        assertEquals("O vizinho cresce sobre o ponto em que estava o nome da sala", 6.0,
+            widths(resized.floor).getValue("Banheiro"), .01)
+        val undone = resized.session.undo(resized.floor)
+        assertEquals(8.0, widths(undone.floor).getValue("Sala"), .01)
+        assertEquals(1.0, widths(undone.floor).getValue("Banheiro"), .01)
+    }
 }
