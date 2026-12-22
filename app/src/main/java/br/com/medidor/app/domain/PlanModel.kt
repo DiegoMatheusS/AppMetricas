@@ -36,6 +36,9 @@ internal class PlanModel(val storeys: List<ModelStorey>) {
         storey.grounds.flatMap { it.pieces() } + storey.blocks.flatMap { it.surfaces }
     }
 
+    /** Only for a model that is not empty. */
+    fun bounds() = ModelBounds(surfaces().flatMap { it.corners })
+
     companion object {
         /** Every floor with a scale and walls, or only the one being edited. */
         fun of(plan: ArchitectPlan, allFloors: Boolean): PlanModel {
@@ -46,8 +49,20 @@ internal class PlanModel(val storeys: List<ModelStorey>) {
             })
         }
 
+        /** The floor being edited exactly over its own printed sheet, with the storeys above it. */
+        fun onSheet(plan: ArchitectPlan): PlanModel {
+            val sheet = plan.floors.getOrNull(plan.selectedFloor) ?: return PlanModel(emptyList())
+            return of(ArchitectPlan(plan.floors.drop(plan.selectedFloor).map { PlanFloorPose.relativeTo(sheet, it) }), allFloors = true)
+        }
+
         /** Whether [of] would build anything, without building it. */
         fun exists(plan: ArchitectPlan): Boolean = plan.floors.any(StoreyBuilder::canBuild)
+
+        /** Whether [onSheet] would build anything and there is an image of the sheet to look for. */
+        fun hasSheet(plan: ArchitectPlan): Boolean {
+            val floor = plan.floors.getOrNull(plan.selectedFloor) ?: return false
+            return floor.calibrated && floor.imageFile != null && plan.floors.drop(plan.selectedFloor).any(StoreyBuilder::canBuild)
+        }
 
         private fun isLength(value: Double) = value.isFinite() && value > 0
     }
