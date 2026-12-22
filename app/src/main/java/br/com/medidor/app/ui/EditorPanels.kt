@@ -1,12 +1,12 @@
 package br.com.medidor.app.ui
 
-import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import br.com.medidor.app.domain.FloorPlanMath
 import br.com.medidor.app.domain.PlanLandmarkAlignment
+import br.com.medidor.app.domain.PlanModel
 import br.com.medidor.app.domain.PlanRectification
 import br.com.medidor.app.domain.PlanTool
 import br.com.medidor.app.domain.SheetSize
@@ -32,7 +33,7 @@ private const val MAX_FLOORS = 6
 
 /** A value with its own confirm button; [initial] is shown again whenever the saved value changes. */
 @Composable
-private fun MetersField(label: String, initial: String, action: String, enabled: (Double) -> Boolean = { true },
+internal fun MetersField(label: String, initial: String, action: String, enabled: (Double) -> Boolean = { true },
                         onApply: (Double) -> Unit) {
     var text by remember(initial) { mutableStateOf(initial) }
     val value = positiveNumber(text)
@@ -87,36 +88,16 @@ internal fun ModelPanel(
     allFloors: Boolean, onAllFloors: (Boolean) -> Unit, showLines: Boolean, onShowLines: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
-    val floor = editor.floor
-    var paperWidth by rememberSaveable(editor.projectId, editor.floorIndex, floor.imageFile) {
-        mutableStateOf((floor.sheetWidthCm ?: 21.0).toString().removeSuffix(".0").replace('.', ','))
-    }
-    fun openAr(mode: String, widthCm: Float? = null) {
-        context.startActivity(Intent(context, ArchitectArActivity::class.java).apply {
-            putExtra(ArchitectArActivity.EXTRA_MODE, mode)
-            widthCm?.let { putExtra(ArchitectArActivity.EXTRA_PAPER_WIDTH_CM, it) }
-        })
-    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = allFloors, onClick = { onAllFloors(!allFloors) }, label = { Text("Todos os andares") })
             FilterChip(selected = showLines, onClick = { onShowLines(!showLines) }, label = { Text("Linhas") })
             SecondaryButton(onClick = view::reset) { Text("Recentralizar") }
-            if (floor.calibrated) {
-                Button(onClick = { openAr(ArchitectArActivity.MODE_TABLE) }) { Text("AR na mesa") }
-            }
         }
-        if (floor.calibrated) {
-            val centimeters = positiveNumber(paperWidth)?.toFloat()
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Meters("Folha (cm)", paperWidth, Modifier.weight(1f)) { paperWidth = it }
-                Button(enabled = floor.imageFile != null && centimeters != null, onClick = {
-                    openAr(ArchitectArActivity.MODE_PAPER, centimeters)
-                }) { Text("AR no papel") }
-            }
-            Text("A realidade aumentada depende do ARCore no aparelho. No papel, use a folha impressa igual à " +
-                "imagem e informe a largura dela.", style = MaterialTheme.typography.bodySmall)
-        }
+        Button(enabled = PlanModel.exists(editor.project), onClick = { context.startActivity(ArchitectArActivity.intent(context)) },
+            modifier = Modifier.fillMaxWidth()) { Text("Ver na câmera (AR)") }
+        Text("Coloque a maquete na mesa, no chão ou sobre a folha impressa. Depende do ARCore no aparelho.",
+            style = MaterialTheme.typography.bodySmall)
     }
 }
 

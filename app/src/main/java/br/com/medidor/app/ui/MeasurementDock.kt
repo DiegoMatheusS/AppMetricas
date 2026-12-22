@@ -30,7 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal enum class MeasureIcon { BACK, RULER, AREA, AUTO, PHOTO, MORE, POINT, GALLERY, OBJECT, UNDO, RESET, SAVE, EDGES, SCALE, HELP, PLAN, MODEL, EDIT, MOVE, DOOR, REDO, DELETE, SWAP, DONE }
+internal enum class MeasureIcon { BACK, RULER, AREA, AUTO, PHOTO, MORE, POINT, GALLERY, OBJECT, UNDO, RESET, SAVE, EDGES, SCALE, HELP, PLAN, MODEL, EDIT, MOVE, DOOR, REDO, DELETE, SWAP, DONE, PLUS, MINUS, TURN }
 
 internal data class MeasureAction(
     val label: String,
@@ -192,6 +192,12 @@ private fun MeasurementIcon(icon: MeasureIcon, color: Color) {
             MeasureIcon.SWAP -> {
                 line(4f,8f,20f,8f); line(20f,8f,16f,4f); line(20f,8f,16f,12f)
                 line(20f,17f,4f,17f); line(4f,17f,8f,13f); line(4f,17f,8f,21f)
+            }
+            MeasureIcon.PLUS -> { line(12f,5f,12f,19f); line(5f,12f,19f,12f) }
+            MeasureIcon.MINUS -> line(5f,12f,19f,12f)
+            MeasureIcon.TURN -> {
+                drawArc(color,-60f,300f,false,Offset(4*unit,4*unit),Size(16*unit,16*unit),style=Stroke(1.7f*unit,cap=StrokeCap.Round))
+                line(16f,5.1f,16f,1f); line(16f,5.1f,11.9f,5.1f)
             }
             MeasureIcon.DONE -> { line(4f,13f,10f,19f); line(10f,19f,20f,6f) }
             MeasureIcon.HELP -> { drawCircle(color,9*unit,Offset(12*unit,12*unit),style=Stroke(1.7f*unit)); line(12f,11f,12f,17f); drawCircle(color,unit,Offset(12*unit,7*unit)) }

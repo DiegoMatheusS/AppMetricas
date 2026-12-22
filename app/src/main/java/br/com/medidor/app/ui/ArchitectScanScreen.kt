@@ -14,11 +14,9 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,17 +24,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +48,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -101,23 +96,16 @@ fun ArchitectScanScreen(
     }
     var busy by remember { mutableStateOf(false) }
     var confirmOverwrite by remember { mutableStateOf(false) }
-    var scanMode by rememberSaveable { mutableStateOf("capture") }
-    var arStatus by remember { mutableStateOf("Aponte para a folha impressa.") }
     var scanInfo by remember { mutableStateOf<String?>(null) }
     var plan by remember { mutableStateOf(storage.load()) }
-    val floor = plan.floors.getOrNull(plan.selectedFloor)
-    val sheetWidth = floor?.sheetWidthCm ?: 21.0
-    var paperWidthText by rememberSaveable(floor?.imageFile) {
-        mutableStateOf(sheetWidth.toString().removeSuffix(".0").replace('.', ','))
-    }
-    var appliedPaperWidth by rememberSaveable(floor?.imageFile) { mutableStateOf(sheetWidth.toFloat()) }
     var draft by remember { mutableStateOf<PlanSheetDraft?>(null) }
     var sheetFormat by rememberSaveable { mutableStateOf(SheetFormat.A4) }
     var printedScale by rememberSaveable { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
-    val hasModel = remember(plan) { PlanModel.exists(plan) }
-    val arReady = floor?.calibrated == true && floor.imageFile != null && hasModel
-    val arMode = scanMode == "ar" && arReady
+    // The model needs the camera for itself, so this screen gives it back before opening the other one.
+    var inAr by remember { mutableStateOf(false) }
+    val arLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { inAr = false }
+    LaunchedEffect(inAr) { if (inAr) arLauncher.launch(ArchitectArActivity.intent(context, onPaper = true)) }
     val view = remember(context) {
         PreviewView(context).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -126,10 +114,10 @@ fun ArchitectScanScreen(
     }
 
     val reviewing = draft != null
-    DisposableEffect(granted, owner, view, arMode, reviewing) {
+    DisposableEffect(granted, owner, view, inAr, reviewing) {
         var disposed = false
         var provider: ProcessCameraProvider? = null
-        if (granted && owner != null && !arMode && !reviewing) {
+        if (granted && owner != null && !inAr && !reviewing) {
             val future = ProcessCameraProvider.getInstance(context)
             future.addListener({
                 if (!disposed) try {
@@ -261,16 +249,6 @@ fun ArchitectScanScreen(
     }
     BackHandler(enabled = reviewing) { discardDraft() }
 
-    fun applyPaperWidth() {
-        val newWidth = paperWidthText.replace(',', '.').toFloatOrNull()
-        if (newWidth != null && newWidth.isFinite() && newWidth > 0f && newWidth <= 200f) {
-            appliedPaperWidth = newWidth
-            error = null
-        } else {
-            error = "Informe a largura impressa entre 0 e 200 cm."
-        }
-    }
-
     if (confirmOverwrite) {
         AlertDialog(
             onDismissRequest = { confirmOverwrite = false },
@@ -318,23 +296,17 @@ fun ArchitectScanScreen(
                 } else if (!granted) {
                     Button(onClick = { request.launch(Manifest.permission.CAMERA) },
                         colors = limeButton) { Text("Permitir câmera") }
-                } else if (arMode) {
-                    ArchitectPaperArPreview(
-                        printedWidthCm = appliedPaperWidth,
-                        onStatus = { arStatus = it }
-                    )
                 } else {
                     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().clipToBounds())
                     PaperFrame(lime)
                 }
             }
             MeasurementDock(
-                title = if (reviewing) "Confira a folha" else if (arMode) "Maquete no papel" else "Escanear planta",
+                title = if (reviewing) "Confira a folha" else "Escanear planta",
                 message = error ?: draft?.let {
                     if (it.detected) "Folha encontrada. Se precisar, arraste os cantos para ajustar."
                     else "Não encontrei a folha inteira. Arraste os cantos até os da folha ou refaça a foto."
-                } ?: if (arMode) arStatus
-                    else scanInfo ?: "Enquadre toda a folha dentro das marcas.",
+                } ?: scanInfo ?: "Enquadre toda a folha dentro das marcas.",
                 modifier = Modifier.heightIn(max = dockLimit).verticalScroll(rememberScrollState()),
                 collapsedAction = if (reviewing) {
                     {
@@ -343,7 +315,7 @@ fun ArchitectScanScreen(
                         ) { Text(if (busy) "Salvando..." else "Usar", fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold) }
                     }
-                } else if (arMode) null else {
+                } else {
                     {
                         Button(
                             enabled = canScan, onClick = { scanPlan() },
@@ -363,50 +335,20 @@ fun ArchitectScanScreen(
                         onRetake = ::discardDraft
                     )
                 } else {
-                    if (arMode) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = paperWidthText,
-                                onValueChange = { paperWidthText = it },
-                                label = { Text("Largura da folha (cm)") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
-                                    focusedLabelColor = lime,
-                                    unfocusedLabelColor = Color.White.copy(alpha = .75f),
-                                    focusedBorderColor = lime,
-                                    unfocusedBorderColor = Color.White.copy(alpha = .5f),
-                                    cursorColor = lime
-                                ),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                            )
-                            Button(onClick = { applyPaperWidth() }, colors = limeButton) { Text("Aplicar") }
-                        }
-                    } else {
-                        Button(
-                            enabled = canScan, onClick = { scanPlan() },
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
-                            shape = RoundedCornerShape(12.dp), colors = limeButton
-                        ) { Text(if (busy) "Salvando planta..." else "Escanear planta",
-                            fontWeight = FontWeight.SemiBold) }
-                    }
+                    Button(
+                        enabled = canScan, onClick = { scanPlan() },
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        shape = RoundedCornerShape(12.dp), colors = limeButton
+                    ) { Text(if (busy) "Salvando planta..." else "Escanear planta",
+                        fontWeight = FontWeight.SemiBold) }
                     MeasurementToolRow(listOf(
                         MeasureAction("Voltar", icon = MeasureIcon.BACK, action = onBack),
                         MeasureAction("Câmera", "Câmera para escanear a planta", MeasureIcon.PHOTO,
-                            selected = !arMode) {
-                            scanMode = "capture"
-                            error = null
-                        },
+                            selected = true) { error = null },
                         MeasureAction("AR no papel", "Sobrepor a maquete no papel em AR",
-                            MeasureIcon.MODEL, selected = arMode, enabled = !busy) {
-                            if (arReady) {
-                                scanMode = "ar"
+                            MeasureIcon.MODEL, enabled = !busy) {
+                            if (PlanModel.hasSheet(plan)) {
+                                inAr = true
                                 error = null
                             } else {
                                 error = "Para usar AR no papel, escaneie uma planta, " +

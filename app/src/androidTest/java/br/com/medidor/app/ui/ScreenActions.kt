@@ -37,10 +37,17 @@ internal class ScreenActions {
 
     fun bounds(text: String) = Rect().also { node(text).getBoundsInScreen(it) }
 
-    fun click(text: String) {
+    private fun button(text: String): AccessibilityNodeInfo {
         var target: AccessibilityNodeInfo? = node(text)
         while (target != null && !target.isClickable) target = target.parent
-        assertTrue("Botão: $text", target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        assertNotNull("Botão: $text", target)
+        return target!!
+    }
+
+    fun isEnabled(text: String) = button(text).isEnabled
+
+    fun click(text: String) {
+        assertTrue("Toque em $text", button(text).performAction(AccessibilityNodeInfo.ACTION_CLICK))
         instrumentation.waitForIdleSync()
     }
 

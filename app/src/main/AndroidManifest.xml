@@ -16,6 +16,7 @@
         <meta-data android:name="com.google.ar.core" android:value="optional" />
         <activity
             android:name=".ui.ArchitectArActivity"
+            android:configChanges="orientation|screenSize"
             android:exported="false" />
         <activity
             android:name=".ui.ArMeasurementActivity"
