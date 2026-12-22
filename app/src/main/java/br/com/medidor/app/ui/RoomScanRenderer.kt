@@ -13,7 +13,6 @@ import br.com.medidor.app.domain.RoomPoint
 import br.com.medidor.app.domain.RoomShape
 import br.com.medidor.app.domain.ScanText
 import com.google.ar.core.Anchor
-import com.google.ar.core.Camera
 import com.google.ar.core.Frame
 import com.google.ar.core.Plane
 import com.google.ar.core.Pose
