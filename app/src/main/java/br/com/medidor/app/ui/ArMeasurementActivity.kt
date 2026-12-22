@@ -1,6 +1,7 @@
 package br.com.medidor.app.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
@@ -17,6 +18,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
@@ -49,6 +51,9 @@ internal class ArMeasurementActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_AREA = "measure_area"
         private const val EXTRA_AUTOMATIC = "automatic_measurement"
+        private val LIME = Color.rgb(192,245,101)
+        private val INK = Color.rgb(20,37,31)
+        private val MUTED = Color.rgb(38,57,46)
         const val EXTRA_NOTICE = "measurement_notice"
         const val EXTRA_SHAPE = "tank_shape"
         const val EXTRA_DIMENSIONS = "tank_dimensions"
@@ -67,6 +72,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private lateinit var result: TextView
     private lateinit var confirm: Button
     private lateinit var undo: Button
+    private lateinit var mark: Button
     private lateinit var automatic: Button
     private lateinit var manual: Button
     private lateinit var objectSelection: Button
@@ -80,6 +86,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private var askedForInstall = false
     private var askedForPermission = false
     private var saved = false
+    /** A touch on the camera does not mark points; it reminds which button does. */
+    private var markHintUntil = 0L
     private var areaMode = false
     private var tankShape: TankShape? = null
     private var dimensions = emptyList<String>()
@@ -105,12 +113,11 @@ internal class ArMeasurementActivity : ComponentActivity() {
         pointPreferences = MeasurementPreferences(applicationContext)
         overlay = ArMeasurementOverlay(this, ::updateControls, onMove = { index,x,y ->
             if (running && !saved) cameraTouch(x,y)?.let { renderer.requestMove(index,it.first,it.second) }
-        }) { x, y, touchAge ->
-            if (running && !saved && inputMode != InputMode.AUTOMATIC) {
-                cameraTouch(x,y)?.let {
-                    renderer.requestPoint(it.first,it.second,selectObject = inputMode == InputMode.OBJECT,
-                        touchAgeMillis = touchAge)
-                }
+        }) { x, y ->
+            if (running && !saved) when (inputMode) {
+                InputMode.OBJECT -> cameraTouch(x,y)?.let { renderer.requestSelection(it.first,it.second) }
+                InputMode.POINTS -> markHintUntil = SystemClock.uptimeMillis() + 2500
+                InputMode.AUTOMATIC -> Unit
             }
         }
         renderer = ArMeasurementRenderer(
@@ -129,7 +136,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(20,37,31))
+            setBackgroundColor(INK)
         }
         val cameraFrame = FrameLayout(this).apply {
             contentDescription = "Visor livre da câmera"
@@ -141,7 +148,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
         val footer = panel().apply {
             contentDescription = "Controles inferiores de medição"
             setPadding(dp(10),dp(10),dp(10),dp(10))
-            val header = LinearLayout(context).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+            val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             header.addView(label(17f).apply {
                 text = when {
                     tankShape != null -> "Tanque no ambiente"
@@ -155,8 +162,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
                 textSize = 13f
                 minWidth = 0; minHeight = 0
                 setPadding(dp(14),dp(6),dp(14),dp(6))
-                backgroundTintList = ColorStateList.valueOf(Color.rgb(38,57,46))
-                setTextColor(Color.rgb(192,245,101))
+                backgroundTintList = ColorStateList.valueOf(MUTED)
+                setTextColor(LIME)
                 setOnClickListener { setControlsCollapsed(!controlsCollapsed, persist = true) }
             }
             header.addView(controlsToggle, LinearLayout.LayoutParams(WRAP_CONTENT, dp(40)))
@@ -171,6 +178,24 @@ internal class ArMeasurementActivity : ComponentActivity() {
             }
             addView(status)
             fun row() = LinearLayout(context).also { addView(it, LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT)) }
+            // These stay on screen when the tools are hidden: nothing is measured or corrected without them.
+            val main = row()
+            undo = mainAction(main, "Voltar", "Voltar um ponto", 1f)
+            undo.setOnClickListener { undoLast() }
+            mark = mainAction(main, "Marcar", "Marcar ponto na mira", 1.5f)
+            markOnClick(mark)
+            confirm = mainAction(main, if (tankShape == null) "Salvar" else "Confirmar",
+                if (tankShape == null) "Salvar medição" else "Confirmar medida", 1.5f)
+            confirm.setOnClickListener {
+                if (saved) startOver()
+                else {
+                    confirm.isEnabled = false
+                    surface.queueEvent { confirmMeasurement() }
+                }
+            }
+            showMain(undo, visible = false, enabled = false, primary = false)
+            showMain(mark, visible = false, enabled = false, primary = true)
+            showMain(confirm, visible = true, enabled = false, primary = true)
             fun action(row: LinearLayout, text: String, description: String, drawable: Int, run: () -> Unit): Button =
                 Button(context).apply {
                     this.text = text
@@ -180,10 +205,10 @@ internal class ArMeasurementActivity : ComponentActivity() {
                     maxLines = 1
                     minWidth = 0; minHeight = 0
                     setPadding(dp(2),dp(3),dp(2),dp(3))
-                    backgroundTintList = ColorStateList.valueOf(Color.rgb(38,57,46))
+                    backgroundTintList = ColorStateList.valueOf(MUTED)
                     setTextColor(Color.WHITE)
                     val icon = ContextCompat.getDrawable(context,drawable)?.mutate()?.apply {
-                        setTint(Color.rgb(192,245,101)); setBounds(0,0,dp(18),dp(18))
+                        setTint(LIME); setBounds(0,0,dp(18),dp(18))
                     }
                     setCompoundDrawables(null,icon,null,null)
                     compoundDrawablePadding = dp(2)
@@ -206,44 +231,20 @@ internal class ArMeasurementActivity : ComponentActivity() {
             action(modes,"Foto","Medir por foto com referência",android.R.drawable.ic_menu_camera) {
                 photoFallback("Modo Foto: capture uma imagem e defina uma referência conhecida.")
             }
-            val actions = row()
-            controlRows += actions
-            action(actions,"Voltar","Voltar à câmera",android.R.drawable.ic_media_previous) { finish() }
-            confirm = action(actions,if (tankShape == null) "Salvar" else "Confirmar", "Salvar medição",android.R.drawable.ic_menu_save) {
-                confirm.isEnabled = false
-                surface.queueEvent { confirmMeasurement() }
-            }
-            confirm.isEnabled = false
-            undo = action(actions,"Desfaz.","Desfazer",android.R.drawable.ic_menu_revert) {
-                saved = false
-                surface.queueEvent {
-                    if (inputMode == InputMode.POINTS) renderer.undo()
-                    else {
-                        if (tankShape != null) renderer.undo()
-                        renderer.setAutomatic(true)
-                    }
-                }
-            }
-            undo.isEnabled = false
-            action(actions,"Mais","Mais opções de medição",android.R.drawable.ic_menu_manage) {
+            action(modes,"Mais","Mais opções de medição",android.R.drawable.ic_menu_manage) {
                 AlertDialog.Builder(this@ArMeasurementActivity).setTitle("Opções")
                     .setItems(arrayOf("Tamanho do ponto","Refazer medição","Ajuda")) { _, index ->
                         when (index) {
                             0 -> choosePointSize()
-                            1 -> {
-                                saved = false
-                                surface.queueEvent {
-                                    if (tankShape != null) renderer.restartTankMeasurement()
-                                    renderer.setAutomatic(inputMode != InputMode.POINTS)
-                                }
-                            }
+                            1 -> startOver()
                             else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle(if (tankShape == null) "Medição automática" else "Medir o tanque")
-                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova a câmera devagar. Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Salvar guarda a medida do momento. Arrastar uma ponta fixa o contorno para corrigir; Desfaz. volta ao vivo. Em Pontos, mire com a cruz no centro e toque na tela: a medida acompanha a mira. Objeto escolhe por toque o que medir. A medida aparece nas linhas, sem pedir uma referência amarela. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
-                                    else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Desfaz. volta ao vivo. Em Pontos, mire com a cruz no centro e toque na tela. O valor depois de ± é uma margem aproximada.\n\nVocê também pode voltar e digitar as dimensões.")
+                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova a câmera devagar. Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Salvar guarda a medida do momento. Arrastar uma ponta fixa o contorno para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Objeto escolhe por toque o que medir. A medida aparece nas linhas, sem pedir uma referência amarela. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
+                                    else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar; Voltar retira o último ponto. O valor depois de ± é uma margem aproximada.\n\nVocê também pode voltar e digitar as dimensões.")
                                 .setPositiveButton("Entendi",null).show()
                         }
                     }.show()
             }
+            action(modes,"Sair","Sair da medição",android.R.drawable.ic_menu_close_clear_cancel) { finish() }
         }
         root.addView(footer,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT))
         setControlsCollapsed(runCatching { pointPreferences.controlsCollapsed }.getOrDefault(true), persist = false)
@@ -388,7 +389,11 @@ internal class ArMeasurementActivity : ComponentActivity() {
             dimension?.let { "${frame.dimensionIndex + 1}/${dimensions.size} • $it" },
             measurement
         ).joinToString(" · ")
-        val message = if (saved) "Medição salva neste aparelho." else frame.message
+        val message = when {
+            saved -> "Medição salva neste aparelho."
+            SystemClock.uptimeMillis() < markHintUntil -> "Mire com a cruz no centro e toque em Marcar."
+            else -> frame.message
+        }
         if (status.text != message) status.text = message
         if (result.text != caption) result.text = caption
         val visibility = if (caption.isEmpty()) View.GONE else View.VISIBLE
@@ -397,16 +402,99 @@ internal class ArMeasurementActivity : ComponentActivity() {
             if (button.isSelected == active && button.tag == true) return
             button.tag = true
             button.isSelected = active
-            val ink = Color.rgb(20,37,31)
-            button.backgroundTintList = ColorStateList.valueOf(if (active) Color.rgb(192,245,101) else Color.rgb(38,57,46))
-            button.setTextColor(if (active) ink else Color.WHITE)
-            button.compoundDrawables[1]?.setTint(if (active) ink else Color.rgb(192,245,101))
+            button.backgroundTintList = ColorStateList.valueOf(if (active) LIME else MUTED)
+            button.setTextColor(if (active) INK else Color.WHITE)
+            button.compoundDrawables[1]?.setTint(if (active) INK else LIME)
         }
         select(automatic,inputMode == InputMode.AUTOMATIC)
         select(objectSelection,inputMode == InputMode.OBJECT)
         select(manual,inputMode == InputMode.POINTS)
-        confirm.isEnabled = !saved && frame.canConfirm && measurement != null
-        undo.isEnabled = frame.points.isNotEmpty() || (tankShape != null && frame.dimensionIndex > 0)
+        val marking = inputMode == InputMode.POINTS && frame.aim != null
+        showMain(mark, marking, enabled = !saved, primary = true)
+        // Live outlines have no points to take back; the fixed ones and the confirmed dimensions do.
+        val undoable = !frame.live && frame.points.isNotEmpty() || tankShape != null && frame.dimensionIndex > 0
+        showMain(undo, inputMode == InputMode.POINTS || undoable, enabled = undoable, primary = false)
+        // A saved measurement made of fixed points stays on screen until another one is started.
+        val finished = saved && !frame.live
+        val action = when {
+            finished -> "Nova medida"
+            tankShape == null -> "Salvar"
+            else -> "Confirmar"
+        }
+        if (confirm.text != action) {
+            confirm.text = action
+            confirm.contentDescription = when {
+                finished -> action
+                tankShape == null -> "Salvar medição"
+                else -> "Confirmar medida"
+            }
+        }
+        showMain(confirm, !marking || finished || measurement != null,
+            enabled = finished || !saved && frame.canConfirm && measurement != null, primary = !marking || finished)
+    }
+
+    private fun mainAction(row: LinearLayout, text: String, description: String, weight: Float) = Button(this).apply {
+        this.text = text
+        contentDescription = description
+        isAllCaps = false
+        textSize = 16f
+        maxLines = 1
+        minWidth = 0; minHeight = 0
+        row.addView(this, LinearLayout.LayoutParams(0, dp(54), weight).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+    }
+
+    /** Pressing a button moves the phone a little, so the moment of the touch goes along with the request. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun markOnClick(button: Button) {
+        var touchedAt = 0L
+        button.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) touchedAt = event.eventTime
+            false
+        }
+        button.setOnClickListener {
+            val age = if (touchedAt == 0L) 0L else SystemClock.uptimeMillis() - touchedAt
+            touchedAt = 0L
+            markHintUntil = 0L
+            if (running && !saved) {
+                button.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                renderer.requestMark(age)
+            }
+        }
+    }
+
+    private fun startOver() {
+        saved = false
+        surface.queueEvent {
+            if (tankShape != null) renderer.restartTankMeasurement()
+            renderer.setAutomatic(inputMode != InputMode.POINTS)
+        }
+    }
+
+    private fun undoLast() {
+        saved = false
+        surface.queueEvent {
+            if (inputMode == InputMode.POINTS) renderer.undo()
+            else {
+                if (tankShape != null) renderer.undo()
+                renderer.setAutomatic(true)
+            }
+        }
+    }
+
+    /** Runs for every camera frame, so it only touches the view when something changed. */
+    private fun showMain(button: Button, visible: Boolean, enabled: Boolean, primary: Boolean) {
+        val visibility = if (visible) View.VISIBLE else View.GONE
+        if (button.visibility != visibility) button.visibility = visibility
+        if (button.isEnabled != enabled) button.isEnabled = enabled
+        val look = (if (primary) 1 else 0) + (if (enabled) 2 else 0)
+        if (button.tag == look) return
+        button.tag = look
+        button.backgroundTintList = ColorStateList.valueOf(if (primary && enabled) LIME else MUTED)
+        button.setTextColor(when {
+            !enabled -> Color.argb(110, 255, 255, 255)
+            primary -> INK
+            else -> LIME
+        })
     }
 
     private fun setInputMode(mode: InputMode) {
@@ -443,7 +531,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
 
     private fun panel() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(Color.rgb(20,37,31))
+        setBackgroundColor(INK)
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -498,7 +586,7 @@ private class ArMeasurementOverlay(
     context: Context,
     private val updateControls: (ArMeasurementFrame) -> Unit,
     private val onMove: (Int, Float, Float) -> Unit,
-    onPoint: (x: Float, y: Float, touchAgeMillis: Long) -> Unit
+    onTouch: (x: Float, y: Float) -> Unit
 ) : View(context) {
     var cameraView: View? = null
     var pointSize = MeasurementPointSize.NORMAL
@@ -535,7 +623,7 @@ private class ArMeasurementOverlay(
         }
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             performClick()
-            if (dragged == null) onPoint(e.x, e.y, SystemClock.uptimeMillis() - e.downTime)
+            if (dragged == null) onTouch(e.x, e.y)
             return true
         }
     })
