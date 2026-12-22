@@ -78,7 +78,7 @@ class ModelArUiTest {
 
     @Test fun theModelIsPlacedTurnedAndScaled() {
         show(ModelArFrame("Aponte para uma mesa."))
-        assertFalse("Sem superfície não há onde colocar", screen.node("Colocar").isEnabled)
+        assertFalse("Sem superfície não há onde colocar", screen.isEnabled("Colocar"))
         val view = screen.bounds(camera)
         screen.tap(view.exactCenterX(), view.exactCenterY())
         assertTrue("O toque também espera a superfície", asked.isEmpty())
