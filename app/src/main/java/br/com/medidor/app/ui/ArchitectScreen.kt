@@ -58,6 +58,8 @@ import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanPoint
 import br.com.medidor.app.domain.PlanWall
 import br.com.medidor.app.domain.PlanRectification
+import br.com.medidor.app.domain.PlanSheetGeometry
+import br.com.medidor.app.domain.SheetSize
 import br.com.medidor.app.domain.PlanLandmarkAlignment
 import br.com.medidor.app.domain.DxfWallImport
 import br.com.medidor.app.domain.DxfDrawingUnit
@@ -83,7 +85,6 @@ fun ArchitectScreen() {
     var showMeasurements by rememberSaveable { mutableStateOf(true) }
     var showAllFloors by rememberSaveable { mutableStateOf(true) }
     var preview3D by rememberSaveable { mutableStateOf(false) }
-    var paperWidthCm by rememberSaveable { mutableStateOf("21") }
     var confirmErase by remember { mutableStateOf(false) }
     var confirmRectify by remember { mutableStateOf(false) }
     var sheetWidth by rememberSaveable { mutableStateOf("21") }
@@ -100,6 +101,9 @@ fun ArchitectScreen() {
     val selected = project.selectedFloor
     val current = project.floors[selected]
     var referenceText by remember(activeProjectId, selected) { mutableStateOf(current.knownMeters.toString()) }
+    var paperWidthCm by rememberSaveable(activeProjectId, selected, current.imageFile) {
+        mutableStateOf((current.sheetWidthCm ?: 21.0).toString().removeSuffix(".0").replace('.', ','))
+    }
     var wallHeightText by remember(activeProjectId, selected) { mutableStateOf(current.wallHeightMeters.toString()) }
     var offsetXText by remember(activeProjectId, selected) { mutableStateOf(current.offsetXMeters.toString()) }
     var offsetYText by remember(activeProjectId, selected) { mutableStateOf(current.offsetYMeters.toString()) }
@@ -131,17 +135,7 @@ fun ArchitectScreen() {
             try {
                 val photo = SampledPhotos.fromUri(context.contentResolver, uri)
                 val name = repository.saveImage(photo)
-                editFloor(current.copy(
-                    imageFile = name,
-                    imageWidth = photo.width,
-                    imageHeight = photo.height,
-                    referenceStart = null,
-                    referenceEnd = null,
-                    walls = emptyList(),
-                    openings = emptyList(),
-                    alignmentPoint = null,
-                    secondAlignmentPoint = null
-                ))
+                editFloor(PlanSheetGeometry.replaceImage(current, name, photo.width, photo.height))
                 editingMode = "reference"
                 perspectiveCorners.clear()
                 pending = null
@@ -154,12 +148,7 @@ fun ArchitectScreen() {
     fun saveImportedDrawing(image: Bitmap) {
         try {
             val name = repository.saveImage(image)
-            editFloor(current.copy(
-                imageFile = name, imageWidth = image.width, imageHeight = image.height,
-                referenceStart = null, referenceEnd = null,
-                walls = emptyList(), openings = emptyList(),
-                alignmentPoint = null, secondAlignmentPoint = null
-            ))
+            editFloor(PlanSheetGeometry.replaceImage(current, name, image.width, image.height))
             editingMode = "reference"
             pending = null
             perspectiveCorners.clear()
@@ -272,7 +261,8 @@ fun ArchitectScreen() {
                                     walls = converted?.walls ?: emptyList(),
                                     openings = emptyList(),
                                     alignmentPoint = null,
-                                    secondAlignmentPoint = null
+                                    secondAlignmentPoint = null,
+                                    sheetWidthCm = null
                                 ))
                                 if (converted != null) {
                                     referenceText = converted.referenceMeters.toString()
@@ -350,17 +340,8 @@ fun ArchitectScreen() {
                 )
                 try {
                     val name = repository.saveImage(corrected)
-                    editFloor(current.copy(
-                        imageFile = name,
-                        imageWidth = corrected.width,
-                        imageHeight = corrected.height,
-                        referenceStart = null,
-                        referenceEnd = null,
-                        alignmentPoint = null,
-                        secondAlignmentPoint = null,
-                        walls = emptyList(),
-                        openings = emptyList()
-                    ))
+                    editFloor(PlanSheetGeometry.replaceImage(current, name, corrected.width, corrected.height,
+                        SheetSize(w, h)))
                     pending = null
                     perspectiveCorners.clear()
                     editingMode = "reference"

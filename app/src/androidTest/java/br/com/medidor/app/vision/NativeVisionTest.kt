@@ -70,6 +70,35 @@ class NativeVisionTest {
         } finally { bitmap.recycle() }
     }
 
+    @Test fun findsTheSheetAroundAPlanAndIgnoresDrawnFrames() {
+        val corners = floatArrayOf(105f,125f, 490f,90f, 545f,685f, 65f,725f)
+        val cutOff = floatArrayOf(105f,-60f, 490f,-80f, 545f,685f, 65f,725f)
+        fun photo(table: Int, corners: FloatArray): Bitmap = Bitmap.createBitmap(600, 800, Bitmap.Config.ARGB_8888).also { photo ->
+            val canvas = Canvas(photo)
+            canvas.drawColor(table)
+            val matrix = Matrix()
+            assertTrue(matrix.setPolyToPoly(floatArrayOf(0f,0f,210f,0f,210f,297f,0f,297f), 0, corners, 0, 4))
+            canvas.concat(matrix)
+            canvas.drawRect(0f, 0f, 210f, 297f, Paint().apply { color = Color.rgb(238, 238, 234) })
+            canvas.drawRect(25f, 40f, 185f, 250f, Paint().apply {
+                color = Color.rgb(20, 20, 20); strokeWidth = 4f; style = Paint.Style.STROKE
+            })
+        }
+        val dark = photo(Color.rgb(90, 70, 55), corners)
+        val white = photo(Color.rgb(238, 238, 234), corners)
+        val cut = photo(Color.rgb(90, 70, 55), cutOff)
+        try {
+            val found = PlanSheetDetector.detect(dark)
+            assertNotNull("Folha sobre a mesa", found)
+            found!!.forEachIndexed { index, point ->
+                assertEquals("Canto $index x", corners[index * 2] / 600, point.x, .012f)
+                assertEquals("Canto $index y", corners[index * 2 + 1] / 800, point.y, .012f)
+            }
+            assertNull("A moldura desenhada não é a folha", PlanSheetDetector.detect(white))
+            assertNull("Folha cortada pela foto", PlanSheetDetector.detect(cut))
+        } finally { dark.recycle(); white.recycle(); cut.recycle() }
+    }
+
     @Test fun recognizesWallsFromAScaledPlan() {
         val bitmap = Bitmap.createBitmap(600, 500, Bitmap.Config.ARGB_8888)
         val paint = Paint().apply { color = Color.BLACK; strokeWidth = 9f }

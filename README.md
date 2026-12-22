@@ -33,6 +33,7 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 **Limitação:** o percentual da altura não é igual ao percentual do volume em tanques horizontais ou esféricos. Os cálculos não representam arqueação certificada nem incorporam deformações, fundos irregulares, tubulações, volume morto ou variação de densidade.
 
 ### Modo Arquiteto
+- Escaneamento da planta impressa pela câmera: encontra a folha, recorta e corrige a perspectiva, com ajuste manual dos cantos. Se a escala impressa for informada, a planta já sai calibrada.
 - Importação de imagens e páginas de PDF como referência visual para traçar plantas.
 - Importação de **DXF ASCII** com entidades `LINE` e `LWPOLYLINE` de segmentos retos. Permite visualizar as camadas (layers) e escolher **uma camada** para transformá-la em paredes editáveis; também é possível usar o desenho apenas como imagem de referência.
 - Para converter linhas DXF em paredes, exige escolher explicitamente a unidade física: mm, cm, m, polegadas ou pés. Há limite de 300 paredes por importação. Polilinhas curvas com `bulge` não são suportadas.

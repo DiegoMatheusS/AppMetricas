@@ -65,7 +65,8 @@ class ArchitectPlanStore(private val context: Context) {
                 alignmentPoint = f.optJSONObject("alignmentPoint")?.let(::point),
                 secondAlignmentPoint = f.optJSONObject("secondAlignmentPoint")?.let(::point),
                 rotationDegrees = f.optDouble("rotationDegrees", 0.0)
-                    .takeIf { it.isFinite() && it in -180.0..180.0 } ?: 0.0
+                    .takeIf { it.isFinite() && it in -180.0..180.0 } ?: 0.0,
+                sheetWidthCm = f.optDouble("sheetWidthCm").takeIf { it.isFinite() && it in 1.0..200.0 }
             )
         }
         if (floors.isEmpty()) ArchitectPlan() else ArchitectPlan(
@@ -93,6 +94,7 @@ class ArchitectPlanStore(private val context: Context) {
                         put("offsetXMeters", f.offsetXMeters)
                         put("offsetYMeters", f.offsetYMeters)
                         put("rotationDegrees", f.rotationDegrees)
+                        if (f.sheetWidthCm != null) put("sheetWidthCm", f.sheetWidthCm)
                         if (f.secondAlignmentPoint != null) {
                             put("secondAlignmentPoint", pointJson(f.secondAlignmentPoint))
                         }
