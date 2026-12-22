@@ -81,7 +81,10 @@ data class WallSession(
     private fun restore(floor: PlanFloor, step: EditHistory.Step<WallLayout>?): WallStep {
         if (step == null) return WallStep(this, floor)
         val restored = floor.copy(walls = step.value.walls, openings = step.value.openings)
-        return WallStep(WallSession(history = step.history), restored)
+        // With the same walls the selection still points to the right one, ready for another try.
+        val same = restored.walls.size == floor.walls.size
+        return WallStep(WallSession(selected = selected.takeIf { same }, fixed = if (same) fixed else WallEnd.START,
+            history = step.history), restored)
     }
 
     private fun withSelected(floor: PlanFloor, edit: (Int) -> WallStep): WallStep =

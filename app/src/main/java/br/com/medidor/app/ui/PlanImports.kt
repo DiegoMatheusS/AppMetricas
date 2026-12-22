@@ -1,0 +1,204 @@
+package br.com.medidor.app.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import br.com.medidor.app.domain.DxfDrawingUnit
+import br.com.medidor.app.domain.DxfWallImport
+import br.com.medidor.app.domain.PlanFloor
+import br.com.medidor.app.domain.PlanTool
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Work that a new image would erase. */
+internal val PlanFloor.hasMarks: Boolean
+    get() = walls.isNotEmpty() || openings.isNotEmpty() || referenceStart != null || referenceEnd != null ||
+        alignmentPoint != null || secondAlignmentPoint != null
+
+@Composable
+internal fun ReplacePlanDialog(floor: PlanFloor, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Trocar a planta de ${floor.title}?") },
+        text = { Text("A escala, as paredes, as portas, as janelas e os pontos de alinhamento deste andar " +
+            "serão apagados, porque foram marcados sobre a imagem atual.") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Trocar e apagar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+private data class PdfChoice(val uri: Uri, val pages: Int)
+
+/** Brings the plan of the current floor from the camera or from a document on the phone. */
+@Composable
+internal fun PlanImportControls(editor: PlanEditorState, onScan: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var waiting by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pdf by remember { mutableStateOf<PdfChoice?>(null) }
+    var dxf by remember { mutableStateOf<ImportedDxf?>(null) }
+
+    fun load(failure: String, work: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try { work() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { editor.message = "$failure: ${e.localizedMessage}" }
+            finally { busy = false }
+        }
+    }
+    val openImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) load("Não foi possível importar a imagem") {
+            editor.replaceImage(withContext(Dispatchers.IO) { SampledPhotos.fromUri(context.contentResolver, uri) })
+        }
+    }
+    val openPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) load("Não foi possível abrir o PDF") {
+            val pages = withContext(Dispatchers.IO) { ArchitectDocumentImport.pageCount(context.contentResolver, uri) }
+            require(pages > 0) { "o arquivo não tem páginas." }
+            pdf = PdfChoice(uri, pages)
+        }
+    }
+    val openDxf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) load("Não foi possível abrir o DXF") {
+            dxf = withContext(Dispatchers.IO) { ArchitectDocumentImport.readDxf(context.contentResolver, uri) }
+        }
+    }
+    fun choose(action: () -> Unit) { if (editor.floor.hasMarks) waiting = action else action() }
+
+    waiting?.let { action ->
+        ReplacePlanDialog(editor.floor, onConfirm = { waiting = null; action() }, onDismiss = { waiting = null })
+    }
+    pdf?.let { choice ->
+        PdfPageDialog(choice.pages, onDismiss = { pdf = null }) { page ->
+            pdf = null
+            load("Não foi possível importar a página") {
+                val image = withContext(Dispatchers.IO) {
+                    ArchitectDocumentImport.pdfPage(context.contentResolver, choice.uri, page - 1)
+                }
+                try { editor.replaceImage(image) } finally { image.recycle() }
+            }
+        }
+    }
+    dxf?.let { drawing ->
+        DxfImportDialog(drawing, onDismiss = { dxf = null }) { layer, unit ->
+            dxf = null
+            load("Não foi possível importar o DXF") { editor.importDxf(drawing, layer, unit) }
+        }
+    }
+
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(enabled = !busy, onClick = onScan) { Text("Escanear") }
+        SecondaryButton(enabled = !busy, onClick = { choose { openImage.launch("image/*") } }) { Text("Imagem") }
+        SecondaryButton(enabled = !busy, onClick = { choose { openPdf.launch(arrayOf("application/pdf")) } }) { Text("PDF") }
+        SecondaryButton(enabled = !busy, onClick = {
+            choose { openDxf.launch(arrayOf("application/dxf", "image/vnd.dxf", "application/octet-stream", "text/plain")) }
+        }) { Text("DXF") }
+    }
+    if (busy) Text("Abrindo arquivo…", style = MaterialTheme.typography.bodySmall)
+}
+
+private fun PlanEditorState.importDxf(drawing: ImportedDxf, layer: String?, unit: DxfDrawingUnit?) {
+    val converted = layer?.let { DxfWallImport.convert(drawing.lines, drawing.layout, it, requireNotNull(unit)) }
+    val image = ArchitectDocumentImport.renderDxf(drawing)
+    try {
+        val name = storage.saveImage(image)
+        val next = floor.copy(
+            imageFile = name, imageWidth = image.width, imageHeight = image.height,
+            referenceStart = converted?.referenceStart, referenceEnd = converted?.referenceEnd,
+            knownMeters = converted?.referenceMeters ?: floor.knownMeters,
+            walls = converted?.walls ?: emptyList(), openings = emptyList(),
+            alignmentPoint = null, secondAlignmentPoint = null, sheetWidthCm = null
+        )
+        if (edit(next)) open(PlanTool.starting(next))
+    } finally { image.recycle() }
+}
+
+@Composable
+private fun PdfPageDialog(pages: Int, onDismiss: () -> Unit, onChoose: (Int) -> Unit) {
+    var text by remember { mutableStateOf("1") }
+    val page = text.toIntOrNull()?.takeIf { it in 1..pages }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Escolher página da planta") },
+        text = {
+            OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Página (1 a $pages)") },
+                isError = page == null, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        },
+        confirmButton = { TextButton(enabled = page != null, onClick = { page?.let(onChoose) }) { Text("Importar página") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun DxfImportDialog(drawing: ImportedDxf, onDismiss: () -> Unit, onImport: (String?, DxfDrawingUnit?) -> Unit) {
+    val layers = remember(drawing) { DxfWallImport.layers(drawing.lines) }
+    var layer by remember { mutableStateOf<String?>(null) }
+    var unit by remember { mutableStateOf<DxfDrawingUnit?>(null) }
+    val count = layer?.let { layers[it] } ?: 0
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Importar desenho DXF") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${drawing.lines.size} linhas no desenho. Escolha a camada que contém somente as paredes, " +
+                    "ou use o desenho apenas como imagem.")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = layer == null, onClick = { layer = null }, label = { Text("Só imagem") })
+                    layers.forEach { (name, lines) ->
+                        FilterChip(selected = layer == name, onClick = { layer = name }, label = { Text("$name ($lines)") })
+                    }
+                }
+                if (layer != null) {
+                    Text("Unidade usada no arquivo. As linhas sozinhas não permitem descobrir.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DxfDrawingUnit.entries.forEach { choice ->
+                            FilterChip(selected = unit == choice, onClick = { unit = choice }, label = { Text(choice.label) })
+                        }
+                    }
+                    if (count > DxfWallImport.MAX_WALLS) Text("Esta camada tem $count linhas e o limite é " +
+                        "${DxfWallImport.MAX_WALLS} paredes. Escolha outra.", color = MaterialTheme.colorScheme.error)
+                    else Text("Todas as $count linhas viram paredes. Cotas e móveis na mesma camada também.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = layer == null || unit != null && count in 1..DxfWallImport.MAX_WALLS,
+                onClick = { onImport(layer, unit) }) { Text("Importar desenho") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}

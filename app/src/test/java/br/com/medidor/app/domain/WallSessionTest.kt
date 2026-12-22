@@ -66,6 +66,15 @@ class WallSessionTest {
         assertEquals(1, undone.floor.walls.size)
     }
 
+    @Test fun undoingAnAdjustmentKeepsTheWallSelected() {
+        val drawn = taps(at(100, 100), at(600, 100), at(600, 500))
+        val sized = drawn.session.select(1).swapFixedEnd().resize(drawn.floor, 2.0)
+        val undone = sized.session.undo(sized.floor)
+        assertEquals(drawn.floor, undone.floor)
+        assertEquals(1, undone.session.selected)
+        assertEquals(WallEnd.END, undone.session.fixed)
+    }
+
     @Test fun undoKeepsWhatIsNotAWall() {
         val drawn = taps(at(100, 100), at(600, 100))
         val taller = drawn.floor.copy(wallHeightMeters = 3.1)

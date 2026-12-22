@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
 internal fun UnreadableProjectWarning(storage: ArchitectPlanStore, project: ArchitectPlan) {
     val intact = remember(storage, project) { storage.isIntact() }
     if (!intact) Text("Parte do projeto salvo não pôde ser lida. Antes da próxima alteração, o app guarda " +
-        "uma cópia dos dados originais, que pode ser exportada no Editor, em Backup e exportação.",
+        "uma cópia dos dados originais, que pode ser exportada no Editor, em Mais > Projeto.",
         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
 }
 
