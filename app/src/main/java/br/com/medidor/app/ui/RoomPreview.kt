@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -32,7 +33,9 @@ import androidx.compose.ui.unit.dp
 import br.com.medidor.app.domain.RoomPoint
 import br.com.medidor.app.domain.RoomShape
 import br.com.medidor.app.domain.ScanText
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 private fun path(points: List<Offset>) = Path().apply {
@@ -98,7 +101,8 @@ internal fun RoomModel(room: RoomShape) {
             val centerX = (room.corners.minOf { it.x } + room.corners.maxOf { it.x }) / 2
             val centerZ = (room.corners.minOf { it.z } + room.corners.maxOf { it.z }) / 2
             val reach = room.corners.maxOf { it.distanceTo(RoomPoint(centerX, centerZ)) }
-            val scale = minOf(size.width, size.height) * .46 / maxOf(reach, room.height / 2) * zoom
+            // Radius of the ball around the room: it fits from every angle.
+            val scale = minOf(size.width, size.height) * .47 / hypot(reach, room.height / 2) * zoom
             fun toward(point: RoomPoint) = (point.x - centerX) * turnSin + (point.z - centerZ) * turnCos
             fun place(point: RoomPoint, height: Double): Offset {
                 val right = (point.x - centerX) * turnCos - (point.z - centerZ) * turnSin
@@ -111,8 +115,12 @@ internal fun RoomModel(room: RoomShape) {
             room.walls.sortedBy { (a, b) -> toward(a) + toward(b) }.forEach { wall ->
                 val (a, b) = wall
                 val face = path(listOf(place(a, 0.0), place(b, 0.0), place(b, room.height), place(a, room.height)))
-                if (room.innerFaceVisible(wall, turnSin, turnCos)) drawPath(face, colors.surface)
-                drawPath(face, colors.onSurface, style = line)
+                if (room.innerFaceVisible(wall, turnSin, turnCos)) {
+                    // A little shade on the walls seen from the side separates them at the corners.
+                    val shade = .10f * abs((b.x - a.x) * turnSin + (b.z - a.z) * turnCos).toFloat() / a.distanceTo(b).toFloat()
+                    drawPath(face, lerp(colors.surface, colors.onSurface, shade))
+                    drawPath(face, colors.onSurface, style = line)
+                } else drawPath(face, colors.onSurface.copy(alpha = .3f), style = line)
             }
         }
         ScanNote("Arraste para girar e use dois dedos para aproximar.")

@@ -76,9 +76,9 @@ private fun RoomScanDetail(saved: SavedRoomScan, store: RoomScanStore, onChanged
             FilterChip(selected = solid, onClick = { solid = true }, label = { Text("3D") })
         }
         if (solid) RoomModel(room) else RoomPlan(room)
-        Text("Perímetro: ${ScanText.length(room.perimeter)}\n" +
-            "Área das paredes: ${ScanText.area(room.wallArea)}\n" +
-            "Volume: ${ScanText.volume(room.volume)}")
+        ScanFacts("Perímetro" to ScanText.length(room.perimeter),
+            "Área das paredes" to ScanText.area(room.wallArea),
+            "Volume" to ScanText.volume(room.volume))
         ScanNote("Medidas estimadas. Ao voltar ao primeiro canto, a diferença foi de ${ScanText.length(scan.closingGap)}. " +
             "A área das paredes inclui portas e janelas.")
     }

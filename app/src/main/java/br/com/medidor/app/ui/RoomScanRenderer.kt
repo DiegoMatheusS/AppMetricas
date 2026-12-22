@@ -91,7 +91,7 @@ internal class RoomScanRenderer(
         val marked = corners
         val first = marked.first()
         val shape = runCatching {
-            RoomShape(marked.map { RoomPoint(it.x - first.x, it.z - first.z) }, checkNotNull(roomHeight))
+            RoomShape(marked.map { RoomPoint(it.x - first.x, it.z - first.z) }, checkNotNull(roomHeight)).straightened()
         }.getOrNull() ?: return null
         closed = true
         return FinishedRoom(shape, returned.distanceTo(first))

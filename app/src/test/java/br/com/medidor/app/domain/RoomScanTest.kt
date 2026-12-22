@@ -1,5 +1,7 @@
 package br.com.medidor.app.domain
 
+import kotlin.math.cos
+import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -102,5 +104,17 @@ class RoomScanTest {
 
     @Test fun formatsRoomInBrazilianUnits() {
         assertEquals("Piso 12,0 m² · Altura 2,70 m", ScanText.summary(RoomShape(rectangle, 2.7)))
+    }
+
+    @Test fun straightenedPlanKeepsTheRoomAndLinesUpTheLongestWall() {
+        val angle = .4
+        val turned = RoomShape(listOf(0.0 to 0.0, 5.0 to 0.0, 5.0 to 3.0, 0.0 to 3.0).map { (x, z) ->
+            RoomPoint(x * cos(angle) - z * sin(angle), x * sin(angle) + z * cos(angle))
+        }, 2.6)
+        val straight = turned.straightened()
+        assertEquals(turned.floorArea, straight.floorArea, 1e-9)
+        assertEquals(5.0, straight.corners[1].x, 1e-9)
+        assertEquals(0.0, straight.corners[1].z, 1e-9)
+        assertEquals(3.0, straight.corners[2].z, 1e-9)
     }
 }

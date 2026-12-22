@@ -1,7 +1,11 @@
 package br.com.medidor.app.domain
 
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 /** Position on the floor, in metres. */
 data class RoomPoint(val x: Double, val z: Double) {
@@ -32,6 +36,16 @@ data class RoomShape(val corners: List<RoomPoint>, val height: Double) {
             val b = corners[(it + 1) % corners.size]
             a.x * b.z - b.x * a.z
         } / 2
+
+    /** Turned as little as possible so that the longest wall follows the page, as in a drawn plan. */
+    fun straightened(): RoomShape {
+        val (a, b) = walls.maxBy { (a, b) -> a.distanceTo(b) }
+        val angle = atan2(b.z - a.z, b.x - a.x)
+        val turn = Math.round(angle / (PI / 2)) * (PI / 2) - angle
+        return copy(corners = corners.map {
+            RoomPoint(it.x * cos(turn) - it.z * sin(turn), it.x * sin(turn) + it.z * cos(turn))
+        })
+    }
 
     /** True when the inner face of the wall is turned to a viewer in the given direction. */
     fun innerFaceVisible(wall: Pair<RoomPoint, RoomPoint>, towardX: Double, towardZ: Double): Boolean {

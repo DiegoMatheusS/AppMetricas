@@ -100,7 +100,14 @@ internal fun ScanList(
         }
         if (items.isEmpty()) {
             Text("Para uma boa medida", style = MaterialTheme.typography.titleMedium)
-            Text(tips.joinToString("\n") { "• $it" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                tips.forEach { tip ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tip, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
         } else {
             Text(savedTitle, style = MaterialTheme.typography.titleMedium)
             items.forEach { ScanRow(it) { onOpen(it.id) } }
@@ -205,6 +212,19 @@ internal fun ScanMeasure(label: String, value: String, modifier: Modifier) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 12.dp)) {
             Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+}
+
+/** Secondary measures, one per line, with the values aligned on the right. */
+@Composable
+internal fun ScanFacts(vararg facts: Pair<String, String>) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        facts.forEach { (label, value) ->
+            Row(Modifier.fillMaxWidth()) {
+                Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(value, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
