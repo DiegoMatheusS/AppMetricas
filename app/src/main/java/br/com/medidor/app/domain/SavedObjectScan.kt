@@ -2,8 +2,6 @@ package br.com.medidor.app.domain
 
 import java.io.DataInputStream
 import java.io.DataOutputStream
-import java.text.NumberFormat
-import java.util.Locale
 
 data class ObjectScanInfo(
     val name: String, val createdAt: Long, val box: ObjectBox,
@@ -52,17 +50,4 @@ object ObjectScanCodec {
         require(xyz.all { it.isFinite() }) { "Pontos inválidos." }
         return info to ScanPoints(xyz, IntArray(count) { input.readInt() })
     }
-}
-
-/** Whole centimetres: depth from motion does not support a finer reading. */
-object ObjectScanText {
-    private val locale = Locale.forLanguageTag("pt-BR")
-
-    fun length(meters: Double): String =
-        if (meters >= 1) "${NumberFormat.getNumberInstance(locale).apply {
-            minimumFractionDigits = 2; maximumFractionDigits = 2
-        }.format(meters)} m" else "${Math.round(meters * 100)} cm"
-
-    fun summary(box: ObjectBox): String =
-        "${length(box.length)} × ${length(box.width)} × ${length(box.height)}"
 }
