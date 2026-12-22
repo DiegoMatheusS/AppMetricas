@@ -14,13 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clipToBounds
@@ -28,6 +30,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanPoint
@@ -48,36 +52,38 @@ internal fun ZoomablePlanCanvas(
     perspectiveCorners: List<PlanPoint>,
     showLines: Boolean,
     showMeasurements: Boolean,
-    onTap: (PlanPoint) -> Unit
+    viewport: MutableState<PlanViewport> = remember(bitmap) { mutableStateOf(PlanViewport()) },
+    handles: WallHandles? = null,
+    onTap: (PlanTouch) -> Unit
 ) {
-    var viewport by remember(bitmap) { mutableStateOf(PlanViewport()) }
+    var view by viewport
+    var area by remember { mutableStateOf(IntSize.Zero) }
+    fun zoom(factor: Float) {
+        view = PlanViewportMath.zoom(view, area.width.toFloat(), area.height.toFloat(), factor)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(
-                enabled = viewport.zoom > 1.01f,
-                onClick = {
-                    val next = (viewport.zoom / 1.5f).coerceAtLeast(1f)
-                    viewport = PlanViewport(next)
-                }
+            SecondaryButton(
+                enabled = view.zoom > 1.01f,
+                onClick = { zoom(1 / 1.5f) }
             ) { Text("−") }
-            Text("Zoom: ${(viewport.zoom * 100).toInt()}%")
-            OutlinedButton(
-                enabled = viewport.zoom < 5.99f,
-                onClick = {
-                    viewport = PlanViewport((viewport.zoom * 1.5f).coerceAtMost(6f))
-                }
+            Text("${(view.zoom * 100).toInt()}%")
+            SecondaryButton(
+                enabled = view.zoom < 5.99f,
+                onClick = { zoom(1.5f) }
             ) { Text("+") }
-            OutlinedButton(
-                enabled = viewport.zoom > 1.01f,
-                onClick = { viewport = PlanViewport() }
+            SecondaryButton(
+                enabled = view.zoom > 1.01f,
+                onClick = { view = PlanViewport() }
             ) { Text("Centralizar") }
         }
-        Text("Toque para marcar. Use dois dedos para ampliar e mover a planta.")
+        Text("Use dois dedos para ampliar e mover a planta.", style = MaterialTheme.typography.bodySmall)
         Box(
-            Modifier.fillMaxWidth().height(350.dp).clipToBounds()
+            Modifier.fillMaxWidth().height(350.dp).clipToBounds().onSizeChanged { area = it }
                 .pointerInput(bitmap) {
                     awaitEachGesture {
                         do {
@@ -86,8 +92,8 @@ internal fun ZoomablePlanCanvas(
                                 val centroid = event.calculateCentroid(useCurrent = true)
                                 val zoom = event.calculateZoom()
                                 val pan = event.calculatePan()
-                                if (centroid != Offset.Unspecified) viewport = PlanViewportMath.change(
-                                    viewport,
+                                if (centroid != Offset.Unspecified) view = PlanViewportMath.change(
+                                    view,
                                     size.width.toFloat(),
                                     size.height.toFloat(),
                                     centroid.x, centroid.y, zoom, pan.x, pan.y
@@ -101,15 +107,15 @@ internal fun ZoomablePlanCanvas(
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
                     transformOrigin = TransformOrigin.Center
-                    scaleX = viewport.zoom
-                    scaleY = viewport.zoom
-                    translationX = viewport.panX
-                    translationY = viewport.panY
+                    scaleX = view.zoom
+                    scaleY = view.zoom
+                    translationX = view.panX
+                    translationY = view.panY
                 }
             ) {
                 FloorPlanCanvas(
                     bitmap, floor, pending, perspectiveCorners,
-                    showLines, showMeasurements, onTap
+                    showLines, showMeasurements, view.zoom, handles, onTap
                 )
             }
         }

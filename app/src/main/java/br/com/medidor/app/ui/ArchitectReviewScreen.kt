@@ -128,7 +128,7 @@ fun ArchitectReviewScreen(onBack: () -> Unit, onEdit: () -> Unit, onScan: () -> 
                             perspectiveCorners = emptyList(),
                             showLines = true,
                             showMeasurements = true,
-                            onTap = { point ->
+                            onTap = { (point) ->
                                 if (pending == null) pending = point
                                 else {
                                     updateFloor(floor.copy(

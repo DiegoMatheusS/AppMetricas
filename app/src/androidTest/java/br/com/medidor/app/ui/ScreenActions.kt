@@ -1,0 +1,69 @@
+package br.com.medidor.app.ui
+
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+
+/** Finds controls by what the person sees and touches the screen with real motion events. */
+internal class ScreenActions {
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+
+    fun find(text: String): AccessibilityNodeInfo? {
+        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return null
+        val pending = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+        while (pending.isNotEmpty()) {
+            val current = pending.removeFirst()
+            if (current.text?.toString() == text || current.contentDescription?.toString() == text) return current
+            repeat(current.childCount) { current.getChild(it)?.let(pending::addLast) }
+        }
+        return null
+    }
+
+    fun node(text: String): AccessibilityNodeInfo {
+        val deadline = SystemClock.elapsedRealtime() + 10_000
+        while (find(text) == null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100)
+        val found = find(text)
+        assertNotNull("Controle esperado: $text", found)
+        return found!!.apply { refresh() }
+    }
+
+    fun bounds(text: String) = Rect().also { node(text).getBoundsInScreen(it) }
+
+    fun click(text: String) {
+        var target: AccessibilityNodeInfo? = node(text)
+        while (target != null && !target.isClickable) target = target.parent
+        assertTrue("Botão: $text", target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        instrumentation.waitForIdleSync()
+    }
+
+    fun tap(x: Float, y: Float) {
+        val start = SystemClock.uptimeMillis()
+        touch(start, MotionEvent.ACTION_DOWN, x, y)
+        SystemClock.sleep(30)
+        touch(start, MotionEvent.ACTION_UP, x, y)
+        instrumentation.waitForIdleSync()
+    }
+
+    fun drag(x: Float, y: Float, dx: Float, dy: Float) {
+        val start = SystemClock.uptimeMillis()
+        touch(start, MotionEvent.ACTION_DOWN, x, y)
+        for (step in 1..11) {
+            SystemClock.sleep(20)
+            touch(start, MotionEvent.ACTION_MOVE, x + dx * step / 11, y + dy * step / 11)
+        }
+        SystemClock.sleep(20)
+        touch(start, MotionEvent.ACTION_UP, x + dx, y + dy)
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun touch(start: Long, action: Int, x: Float, y: Float) {
+        val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+    }
+}

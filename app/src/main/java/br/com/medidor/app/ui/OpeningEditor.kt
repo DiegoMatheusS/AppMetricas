@@ -9,7 +9,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,10 +27,11 @@ import br.com.medidor.app.domain.PlanOpening
 
 /** Manual openings editor: no automatic detection and no unvalidated geometry. */
 @Composable
-fun OpeningEditor(floor: PlanFloor, onUpdate: (PlanFloor) -> Unit) {
+fun OpeningEditor(
+    floor: PlanFloor, selectedWall: Int?, onSelectWall: (Int) -> Unit, onUpdate: (PlanFloor) -> Unit
+) {
     if (floor.walls.isEmpty()) return
-    var selectedWall by remember(floor.title) { mutableStateOf(0) }
-    val index = selectedWall.coerceIn(floor.walls.indices)
+    val index = (selectedWall ?: 0).coerceIn(floor.walls.indices)
     var type by remember(floor.title) { mutableStateOf(OpeningType.DOOR) }
     var width by remember(floor.title) { mutableStateOf("0,90") }
     var height by remember(floor.title) { mutableStateOf("2,10") }
@@ -65,16 +65,16 @@ fun OpeningEditor(floor: PlanFloor, onUpdate: (PlanFloor) -> Unit) {
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            floor.walls.forEachIndexed { wallIndex, wall ->
+            repeat(floor.walls.size) { wallIndex ->
                 FilterChip(
                     selected = index == wallIndex,
-                    onClick = { selectedWall = wallIndex },
+                    onClick = { onSelectWall(wallIndex) },
                     label = { Text("Parede ${wallIndex + 1}") }
                 )
             }
         }
         val length = FloorPlanMath.wallLengthMeters(floor, floor.walls[index])
-        Text("Parede ${index + 1}: ${length?.let { String.format("%.2f", it) } ?: "sem escala"} m")
+        Text("Parede ${index + 1}: ${length?.let { formatMeters(it) } ?: "sem escala"} m")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OpeningType.entries.forEach { choice ->
                 FilterChip(
@@ -119,7 +119,7 @@ fun OpeningEditor(floor: PlanFloor, onUpdate: (PlanFloor) -> Unit) {
                         "${opening.widthMeters} × ${opening.heightMeters} m",
                     modifier = Modifier.weight(1f)
                 )
-                OutlinedButton(onClick = {
+                SecondaryButton(onClick = {
                     onUpdate(floor.copy(openings = floor.openings.filterIndexed { i, _ -> i != openingIndex }))
                 }) { Text("Remover") }
             }

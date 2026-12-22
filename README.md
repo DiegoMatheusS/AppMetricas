@@ -39,6 +39,7 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 - Importação de **DXF ASCII** com entidades `LINE` e `LWPOLYLINE` de segmentos retos. Permite visualizar as camadas (layers) e escolher **uma camada** para transformá-la em paredes editáveis; também é possível usar o desenho apenas como imagem de referência.
 - Para converter linhas DXF em paredes, exige escolher explicitamente a unidade física: mm, cm, m, polegadas ou pés. Há limite de 300 paredes por importação. Polilinhas curvas com `bulge` não são suportadas.
 - Calibração da escala, reconhecimento assistido de paredes horizontais, verticais e inclinadas com compensação de iluminação; portas e janelas nas paredes alinhadas aos eixos. Revisão das sugestões sobre a imagem e edição manual das marcações. Até seis pavimentos por projeto.
+- Editor de paredes com encaixe automático em cantos e paredes, alinhamento reto, pontas arrastáveis, medida exata digitada (as paredes ligadas acompanham), exclusão de qualquer parede e desfazer/refazer.
 - Zoom de precisão de até 6×, deslocamento da planta com dois dedos, correção manual de perspectiva para folhas planas e alinhamento entre andares por um ou dois pontos de referência.
 - Maquete geométrica **3D interativa**, com rotação e zoom. Exportação de geometria no formato **OBJ**, sem texturas ou propriedades BIM.
 - Até 20 projetos locais, com criação, duplicação, renomeação, seleção e exclusão confirmada.

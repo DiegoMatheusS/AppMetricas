@@ -44,4 +44,14 @@ class PlanViewportMathTest {
             original, 300f, 400f, 100f, 100f, Float.NaN, 0f, 0f
         ))
     }
+
+    @Test fun zoomButtonsKeepTheMiddleOfTheScreenAndStayInsideThePlan() {
+        val moved = PlanViewport(2f, 100f, -50f)
+        val closer = PlanViewportMath.zoom(moved, 400f, 400f, 1.5f)
+        assertEquals(PlanViewport(3f, 150f, -75f), closer)
+        val away = PlanViewportMath.zoom(closer, 400f, 400f, .1f)
+        assertEquals(1f, away.zoom, .001f)
+        assertEquals(0f, away.panX, .001f)
+        assertEquals("Antes de a tela ser medida nada muda", moved, PlanViewportMath.zoom(moved, 0f, 0f, 2f))
+    }
 }
