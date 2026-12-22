@@ -62,6 +62,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
         private val MUTED = Color.rgb(38,57,46)
         const val EXTRA_NOTICE = "measurement_notice"
         const val EXTRA_SHAPE = "tank_shape"
+        private const val NO_DISTANCE = "Distância do celular: —"
         const val EXTRA_DIMENSIONS = "tank_dimensions"
 
         fun intent(context: Context, area: Boolean = false, shape: TankShape? = null, automatic: Boolean = true) =
@@ -75,6 +76,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private lateinit var renderer: ArMeasurementRenderer
     private lateinit var overlay: ArMeasurementOverlay
     private lateinit var status: TextView
+    private lateinit var distance: TextView
+    private var distanceShownAt = 0L
     private lateinit var result: TextView
     private lateinit var confirm: Button
     private lateinit var undo: Button
@@ -158,14 +161,19 @@ internal class ArMeasurementActivity : ComponentActivity() {
             contentDescription = "Controles inferiores de medição"
             setPadding(dp(10),dp(10),dp(10),dp(10))
             val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-            header.addView(label(17f).apply {
+            val titles = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            titles.addView(label(17f).apply {
                 text = when {
                     tankShape != null -> "Tanque no ambiente"
                     areaMode -> "Área no ambiente"
                     else -> "Régua no ambiente"
                 }
                 typeface = Typeface.DEFAULT_BOLD
-            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            })
+            // Always there, so the camera view does not change size when the distance appears.
+            distance = label(12f).apply { text = NO_DISTANCE }
+            titles.addView(distance)
+            header.addView(titles, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             controlsToggle = Button(context).apply {
                 isAllCaps = false
                 textSize = 13f
@@ -420,6 +428,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
             else -> frame.message
         }
         if (status.text != message) status.text = message
+        showDistance(frame.away)
         if (result.text != caption) result.text = caption
         val visibility = if (caption.isEmpty()) View.GONE else View.VISIBLE
         if (result.visibility != visibility) result.visibility = visibility
@@ -465,6 +474,16 @@ internal class ArMeasurementActivity : ComponentActivity() {
         }
         showMain(confirm, !marking || finished || measurement != null,
             enabled = finished || !saved && frame.canConfirm && measurement != null, primary = !marking && !holding || finished)
+    }
+
+    /** A few times per second: a number that changes on every frame cannot be read. */
+    private fun showDistance(away: Double?) {
+        val now = SystemClock.uptimeMillis()
+        if (now - distanceShownAt < 300) return
+        distanceShownAt = now
+        val text = if (away == null) NO_DISTANCE
+            else "Distância do celular: ${if (away < 1) "${arWhole.format(away * 100)} cm" else "${arNumber.format(away)} m"}"
+        if (distance.text != text) distance.text = text
     }
 
     private fun mainAction(row: LinearLayout, text: String, description: String, weight: Float) = Button(this).apply {

@@ -61,6 +61,8 @@ internal data class ArMeasurementFrame(
     val suggestReference: Boolean = false,
     /** The outline follows the camera; nothing was fixed in the environment. */
     val live: Boolean = false,
+    /** From the phone to the middle of what is being measured or, while aiming, to the crosshair. */
+    val away: Double? = null,
     /** Crosshair of the Pontos mode and the distance from the last point to it. */
     val aim: PointF? = null,
     val aimOnSurface: Boolean = false,
@@ -905,11 +907,18 @@ internal class ArMeasurementRenderer(
             referenceOutline = referenceOutline(now),
             suggestReference = tankShape == null && sheet == null && !hasDepthSensor && unknownSince != 0L &&
                 now - unknownSince >= SUGGESTION_DELAY_MILLIS,
+            away = if (aiming) aimed?.let { MeshGeometry.distance(it, cameraPosition) } else distanceTo(worldPoints.map(::point3d)),
             aim = if (aiming) center() else null, aimOnSurface = aimed != null,
             aimLength = aimed?.let { target -> worldPoints.lastOrNull()?.let { distance(it, floatPoint(target)) } },
             margin = sides.maxOrNull()?.let { MeasurementMargin.length(it, markedDistance, 0.0, markedFromDepth, markedError) },
             areaMargin = area?.let { MeasurementMargin.area(it, markedDistance, 0.0, markedFromDepth, markedError) })
         publish(latest)
+    }
+
+    private fun distanceTo(points: List<Point3d>): Double? {
+        if (points.isEmpty()) return null
+        val middle = Point3d(points.sumOf { it.x } / points.size, points.sumOf { it.y } / points.size, points.sumOf { it.z } / points.size)
+        return MeshGeometry.distance(middle, cameraPosition)
     }
 
     /** The outline lives in world coordinates, so the lines stay on the object between analyses. */
@@ -939,7 +948,7 @@ internal class ArMeasurementRenderer(
         val highlighted = if (selectedView == null || points.any { it == null }) emptyList() else points.filterNotNull()
         latest = ArMeasurementFrame(points, sides, area, message, measuredDimensions.size, automatic, canConfirm,
             viewportWidth, viewportHeight, highlighted, selectionSerial, live = true,
-            referenceOutline = referenceOutline(SystemClock.elapsedRealtime()),
+            referenceOutline = referenceOutline(SystemClock.elapsedRealtime()), away = distanceTo(outline),
             margin = sides.maxOrNull()?.let { MeasurementMargin.length(it, away, live.spread, fromDepth, liveError) },
             areaMargin = area?.let { MeasurementMargin.area(it, away, live.spread, fromDepth, liveError) })
         publish(latest)
