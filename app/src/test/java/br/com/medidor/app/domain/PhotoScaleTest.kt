@@ -59,6 +59,17 @@ class PhotoScaleTest {
         assertEquals(210.0 * 297.0, scale.area(corners)!!, 100.0)
     }
 
+    @Test fun marginGrowsAwayFromTheSheet() {
+        val corners = a4(30.0)
+        fun margin(x: Double, y: Double): Double = PhotoScale.sheetMargin(corners, ReferenceSheet.A4, width, height, false,
+            listOf(photo(x, y, 30.0), photo(x + 100, y, 30.0))) { scale, (a, b) -> scale.distance(a, b) }!!
+        assertTrue(margin(-50.0, 0.0) in .1..2.0)
+        assertTrue(margin(250.0, 0.0) > margin(-50.0, 0.0) * 1.5)
+        val border = listOf(NormalizedPoint(0f, 0f), NormalizedPoint(1f, 1f))
+        assertNotNull(PhotoScale.sheetMargin(a4(0.0), ReferenceSheet.A4, width, height, false, border) { scale, (a, b) -> scale.distance(a, b) })
+        assertNull(PhotoScale.sheetMargin(corners.take(3), ReferenceSheet.A4, width, height, false, corners) { scale, m -> scale.area(m) })
+    }
+
     @Test fun invalidReferencesAreRejected() {
         val p = NormalizedPoint(.5f, .5f)
         assertNull(PhotoScale.sheet(listOf(p, p, p, p), ReferenceSheet.CARD, width, height))

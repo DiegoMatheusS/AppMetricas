@@ -39,6 +39,16 @@ internal class LiveShapeTracker(
         }
     }
 
+    /** Largest typical disagreement, in meters, between the shown sides and the recent readings. */
+    val spread: Double get() {
+        val current = shape ?: return 0.0
+        return sides(current).maxOf { index ->
+            val next = (index + 1) % current.size
+            val expected = MeshGeometry.distance(current[index], current[next])
+            median(samples.map { abs(MeshGeometry.distance(it[index], it[next]) - expected) })
+        }
+    }
+
     fun reset() {
         samples.clear()
         candidate = null

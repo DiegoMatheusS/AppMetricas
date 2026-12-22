@@ -65,8 +65,18 @@ internal fun PointPhotoMeasurementScreen(
     val validOutline = if (!areaMode) null else automaticArea?.trace
         ?: points.toList().takeIf { PointMeasurementGeometry.polygonAreaPixels2(it, photo.width, photo.height) != null }
     val area = validOutline?.let { scale?.area(it) }
-    val result = distance?.let { "Distância: ${length(it)}" } ?: area?.let {
-        "Área: " + if (it >= 1_000_000) "${number.format(it / 1_000_000)} m²" else "${number.format(it / 100)} cm²"
+    // A single line cannot tell whether the photograph is inclined, so only a sheet has a margin.
+    val margin = sheet?.takeIf { sheetReady && (distance != null || area != null) }?.let { chosen ->
+        val marks = if (area != null) automaticArea?.corners ?: points.toList() else points.toList()
+        PhotoScale.sheetMargin(reference.toList(), chosen, photo.width, photo.height, sheetTurned, marks) { used, moved ->
+            if (areaMode) used.area(moved) else used.distance(moved[0], moved[1])
+        }
+    }
+    fun surface(mm2: Double, shownWith: Double = mm2) =
+        if (shownWith >= 1_000_000) "${number.format(mm2 / 1_000_000)} m²" else "${number.format(mm2 / 100)} cm²"
+    val result = distance?.let { "Distância: ${length(it)}" } ?: area?.let { "Área: ${surface(it)}" }
+    val resultWithMargin = result?.let { text ->
+        text + margin?.let { " ± " + if (area != null) surface(it, shownWith = area) else length(it) }.orEmpty()
     }
     val instruction = when {
         !calibrated && !referencePicking -> "Foto: toque inativo. Ative Escala ou Objeto; Auto mede no ambiente sem referência."
@@ -79,12 +89,13 @@ internal fun PointPhotoMeasurementScreen(
         areaMode && points.size < 3 -> "3. Toque em pelo menos três cantos, na ordem, para calcular a área."
         areaMode && area == null -> "As linhas se cruzam. Desfaça o último canto."
         !areaMode && points.size < 2 -> "3. Toque no início e no fim da distância."
+        sheet == null -> "Medida fixada, válida para foto tirada de frente. Se estiver inclinada, use Folha A4 ou Cartão em Escala."
         else -> "Medida fixada. Arraste as pontas para ajustar ou salve."
     }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         InteractiveMeasurementPhoto(
             photo,reference,points,calibrated,areaMode,pointSize,
-            title = result ?: if (areaMode) "Foto · Área" else "Foto · Régua",
+            title = resultWithMargin ?: if (areaMode) "Foto · Área" else "Foto · Régua",
             message = notice ?: instruction,
             referencePicking = referencePicking,
             resetKey = resetKey,
@@ -101,8 +112,8 @@ internal fun PointPhotoMeasurementScreen(
                 MeasureAction("Escala", "Definir escala da foto", MeasureIcon.SCALE,
                     action = { if (sheet == null && reference.size == 2) scaleDialog = true else farHelp = true }),
                 MeasureAction(if (saved) "Salvo" else "Salvar", icon = MeasureIcon.SAVE,
-                    enabled = result != null && !saved, action = { result?.let {
-                        onSave(if (areaMode) "Área por pontos" else "Régua por pontos", "$it (estimativa por foto calibrada)")
+                    enabled = result != null && !saved, action = { if (result != null) {
+                        onSave(if (areaMode) "Área por pontos" else "Régua por pontos", "$resultWithMargin (estimativa por foto calibrada)")
                         saved = true
                     } })
             ),
