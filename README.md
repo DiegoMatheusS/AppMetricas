@@ -53,9 +53,10 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 **Limitações:** o reconhecimento de paredes e aberturas usa contraste, linhas retas e intervalos na planta calibrada. As sugestões precisam ser revisadas. Converter DXF depende da seleção correta da camada e das unidades; outras linhas da camada escolhida também poderão virar paredes. Não há suporte nativo para DWG, IFC ou RVT. A maquete é esquemática, não um projeto executivo nem um modelo BIM certificado. O backup é manual, não criptografado e não possui sincronização em nuvem.
 
 ### Realidade aumentada (ARCore)
-- **AR na mesa:** posiciona a maquete em uma superfície horizontal detectada.
-- **AR sobre papel:** tenta reconhecer a planta impressa e ancorar nela uma maquete em escala de apresentação, a partir da largura física informada da folha.
-- Exibe informações sobre rastreamento e avisa quando a imagem de referência tem poucos detalhes.
+- A câmera ocupa a parte de cima, sem nada na frente. Os botões ficam embaixo e podem ser escondidos.
+- **Mesa ou chão:** a maquete acompanha o centro da tela até ser colocada em uma superfície horizontal. Depois, um dedo gira e dois dedos mudam a escala, sempre em escalas de arquitetura (1:100, 1:50… até o tamanho real, 1:1).
+- **Folha impressa:** tenta reconhecer a planta impressa e mostrar a maquete exatamente sobre o desenho do andar aberto, com os andares de cima, a partir da largura informada da folha.
+- Diz o que falta para a câmera reconhecer o lugar e avisa quando a imagem da planta tem poucos detalhes.
 
 **Limitação:** é uma função experimental, disponível apenas em aparelhos compatíveis com ARCore. A precisão da âncora, o reconhecimento da impressão e a estabilidade ainda precisam de validação em aparelho físico. A visualização não representa aferição de obra.
 

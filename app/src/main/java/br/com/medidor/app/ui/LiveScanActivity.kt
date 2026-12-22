@@ -1,16 +1,12 @@
 package br.com.medidor.app.ui
 
-import android.Manifest
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.opengl.GLSurfaceView
 import android.os.Bundle
-import android.view.Surface
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -18,17 +14,11 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.activity.ComponentActivity
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
-import com.google.ar.core.ArCoreApk
 import com.google.ar.core.Config
 import com.google.ar.core.Session
-import com.google.ar.core.exceptions.UnavailableException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -38,15 +28,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Full-screen live capture: camera on top, message and buttons below. Owns the permission, the
- * ARCore session and the saving. Returns the id of the saved scan, or why the device cannot scan.
+ * Full-screen live capture: camera on top, message and buttons below. Owns the saving. Returns the
+ * id of the saved scan, or why the device cannot scan.
  */
-internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer> : ComponentActivity() {
+internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer> : ArCameraActivity<R>() {
     companion object {
         const val EXTRA_SCAN_ID = "live_scan_id"
         const val EXTRA_PROBLEM = "live_scan_problem"
-        private const val ASKED_INSTALL = "asked_install"
-        private const val ASKED_PERMISSION = "asked_permission"
     }
 
     protected abstract val cameraDescription: String
@@ -63,44 +51,25 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
     private val ink = Color.rgb(20, 37, 31)
     private val muted = Color.rgb(38, 57, 46)
 
-    private lateinit var surface: GLSurfaceView
-    private lateinit var renderer: R
     private lateinit var guide: LiveScanOverlay<F>
     private lateinit var measures: TextView
     private lateinit var status: TextView
     private lateinit var secondary: Button
     private lateinit var primary: Button
-    private var session: Session? = null
-    private var running = false
     private var saving = false
-    private var askedForInstall = false
-    private var askedForPermission = false
-
-    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (it) startSession() else showPermissionMessage()
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        askedForInstall = savedInstanceState?.getBoolean(ASKED_INSTALL) == true
-        askedForPermission = savedInstanceState?.getBoolean(ASKED_PERMISSION) == true
         guide = createOverlay()
-        renderer = createRenderer({ display?.rotation ?: Surface.ROTATION_0 }) { frame ->
+        createCamera(cameraDescription, createRenderer(::displayRotation) { frame ->
             runOnUiThread { if (running) show(frame) }
-        }
-        surface = GLSurfaceView(this).apply {
-            setEGLContextClientVersion(2)
-            setPreserveEGLContextOnPause(true)
-            setRenderer(this@LiveScanActivity.renderer)
-            keepScreenOn = true
-            contentDescription = cameraDescription
-        }
+        })
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(ink)
         }
         root.addView(FrameLayout(this).apply {
-            addView(surface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(camera, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(guide, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         root.addView(footer(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -110,10 +79,7 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
             insets
         }
         setContentView(root)
-        WindowCompat.getInsetsController(window, root).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
+        useDarkBars(root)
     }
 
     private fun footer() = LinearLayout(this).apply {
@@ -160,8 +126,6 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-
-    protected fun onRenderer(action: R.() -> Unit) = surface.queueEvent { renderer.action() }
 
     private fun show(frame: F) {
         guide.frame = frame
@@ -212,88 +176,22 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
     protected fun scanName(kind: String): String =
         "$kind " + SimpleDateFormat("dd/MM HH:mm", Locale.forLanguageTag("pt-BR")).format(Date())
 
-    override fun onResume() {
-        super.onResume()
-        when {
-            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED -> startSession()
-            !askedForPermission -> {
-                askedForPermission = true
-                cameraPermission.launch(Manifest.permission.CAMERA)
-            }
-            else -> showPermissionMessage()
-        }
-    }
+    override fun explain(message: String) { status.text = message }
 
-    private fun showPermissionMessage() {
-        status.text = "Permita o acesso à câmera nos ajustes do Android para escanear."
-    }
+    override fun onUnsupported() = leave("Este aparelho não tem suporte ao ARCore. $alternative")
 
-    private fun startSession() {
-        if (running || isFinishing) return
-        try {
-            val current = session ?: createSession() ?: return
-            session = current
-            current.resume()
-            renderer.session = current
-            running = true
-            surface.onResume()
-        } catch (_: UnavailableException) {
-            leave("Este aparelho não tem suporte ao ARCore. $alternative")
-        } catch (_: Exception) {
-            status.text = "Não foi possível abrir a câmera. Feche outros apps que a estejam usando e tente de novo."
+    override fun configure(session: Session, config: Config): Boolean {
+        if (!needsDepth) return true
+        if (!session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
+            leave("Este aparelho não calcula profundidade. $alternative")
+            return false
         }
-    }
-
-    /** Null while ARCore is being installed or when the device cannot estimate depth. */
-    private fun createSession(): Session? {
-        if (ArCoreApk.getInstance().requestInstall(this, !askedForInstall) == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
-            askedForInstall = true
-            status.text = "Instale ou atualize os Serviços do Google Play para RA."
-            return null
-        }
-        val created = Session(this)
-        try {
-            if (needsDepth && !created.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
-                created.close()
-                leave("Este aparelho não calcula profundidade. $alternative")
-                return null
-            }
-            created.configure(Config(created).apply {
-                focusMode = Config.FocusMode.AUTO
-                planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
-                if (needsDepth) depthMode = Config.DepthMode.AUTOMATIC
-            })
-            return created
-        } catch (e: Exception) {
-            created.close()
-            throw e
-        }
+        config.depthMode = Config.DepthMode.AUTOMATIC
+        return true
     }
 
     private fun leave(problem: String) {
         setResult(RESULT_CANCELED, Intent().putExtra(EXTRA_PROBLEM, problem))
         finish()
-    }
-
-    override fun onPause() {
-        if (running) {
-            running = false
-            surface.onPause()
-            renderer.session = null
-            session?.pause()
-        }
-        super.onPause()
-    }
-
-    override fun onDestroy() {
-        renderer.release()
-        session?.close()
-        super.onDestroy()
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean(ASKED_INSTALL, askedForInstall)
-        outState.putBoolean(ASKED_PERMISSION, askedForPermission)
-        super.onSaveInstanceState(outState)
     }
 }

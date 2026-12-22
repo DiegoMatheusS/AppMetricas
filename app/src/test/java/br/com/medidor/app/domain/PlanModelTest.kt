@@ -3,9 +3,11 @@ package br.com.medidor.app.domain
 import java.io.StringWriter
 import java.util.Random
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -111,6 +113,37 @@ class PlanModelTest {
         val alone = PlanModel.of(ArchitectPlan(listOf(lower, upper), selectedFloor = 1), allFloors = false)
         assertEquals(listOf(1), alone.storeys.map { it.floorIndex })
         assertEquals("Sozinho, o andar fica no chão", 0.0, alone.surfaces().flatMap { it.corners }.minOf { it.z }, 1e-9)
+    }
+
+    @Test fun onItsSheetTheFloorStaysWhereItWasDrawn() {
+        val ground = plan(wall(1.0, 1.0, 9.0, 1.0)).copy(offsetXMeters = 3.0, offsetYMeters = 1.0, rotationDegrees = 30.0)
+        val upper = plan(*room).copy(title = "2º", imageFile = "planta.jpg", offsetXMeters = 5.0, offsetYMeters = -2.0, rotationDegrees = 90.0)
+        val roof = upper.copy(title = "3º")
+        val project = ArchitectPlan(listOf(ground, upper, roof), selectedFloor = 1)
+        fun ends(storey: ModelStorey) = storey.blocks.flatMap { it.surfaces }.flatMap { it.corners }
+            .map { listOf(it.x, it.y, it.z) }.reduce { a, b -> a.zip(b, ::min) }
+        val sheet = PlanModel.onSheet(project)
+        assertEquals("O andar de baixo não atravessa a mesa", 2, sheet.storeys.size)
+        val alone = ends(model(plan(*room)).storeys.single())
+        ends(sheet.storeys[0]).zip(alone).forEach { (found, drawn) -> assertEquals(drawn, found, 1e-6) }
+        ends(sheet.storeys[1]).zip(alone).forEachIndexed { axis, (found, drawn) ->
+            assertEquals(if (axis == 2) 2.7 else drawn, found, 1e-6)
+        }
+        assertTrue(PlanModel.hasSheet(project))
+        assertFalse("Sem imagem não há folha", PlanModel.hasSheet(project.copy(selectedFloor = 0)))
+        assertFalse("Nada desenhado", PlanModel.hasSheet(ArchitectPlan(listOf(upper.copy(walls = emptyList())))))
+    }
+
+    @Test fun floorsKeepTheirRelativePositionOnTheSheet() {
+        val base = plan(*room).copy(offsetXMeters = 2.0, offsetYMeters = -1.0, rotationDegrees = 40.0)
+        val upper = plan(*room).copy(offsetXMeters = 4.0, offsetYMeters = 3.0, rotationDegrees = -20.0)
+        fun distances(model: PlanModel): List<Double> {
+            val (a, b) = model.storeys.map { storey -> storey.blocks.flatMap { it.surfaces }.flatMap { it.corners } }
+            return a.zip(b) { p, q -> hypot(p.x - q.x, p.y - q.y) }
+        }
+        distances(model(base, upper)).zip(distances(PlanModel.onSheet(ArchitectPlan(listOf(base, upper))))).forEach { (project, sheet) ->
+            assertEquals(project, sheet, 1e-6)
+        }
     }
 
     @Test fun nothingIsBuiltWithoutScaleOrWalls() {

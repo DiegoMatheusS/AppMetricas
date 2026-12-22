@@ -1,255 +1,159 @@
 package br.com.medidor.app.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.Typeface
-import android.opengl.GLSurfaceView
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.activity.ComponentActivity
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.lifecycleScope
 import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.domain.ArPlacementMath
+import br.com.medidor.app.domain.ArchitectPlan
+import br.com.medidor.app.domain.ModelScale
+import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanImageFeatures
 import br.com.medidor.app.domain.PlanModel
-import com.google.ar.core.ArCoreApk
 import com.google.ar.core.AugmentedImageDatabase
 import com.google.ar.core.Config
 import com.google.ar.core.Session
-import com.google.ar.core.exceptions.UnavailableException
 import com.google.ar.core.exceptions.ImageInsufficientQualityException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Optional ARCore experience. In paper mode the imported 2D plan is the tracked marker;
- * fallback mode anchors to a horizontal plane after the user taps.
- * No background upload, face capture or network API.
+ * The model of the saved project in the camera, on a surface or on its printed sheet. The image of the sheet never
+ * leaves the device: ARCore looks for it in the camera by itself.
  */
-class ArchitectArActivity : ComponentActivity() {
+internal class ArchitectArActivity : ArCameraActivity<ArchitectArRenderer>() {
     companion object {
-        const val EXTRA_MODE = "placement_mode"
-        const val EXTRA_PAPER_WIDTH_CM = "printed_sheet_width_cm"
-        const val MODE_PAPER = "paper"
-        const val MODE_TABLE = "table"
+        private const val EXTRA_ON_PAPER = "on_paper"
+
+        /** [onPaper] only counts when [PlanModel.hasSheet]. */
+        fun intent(context: Context, onPaper: Boolean = false): Intent =
+            Intent(context, ArchitectArActivity::class.java).putExtra(EXTRA_ON_PAPER, onPaper)
     }
 
-    private lateinit var surface: GLSurfaceView
-    private lateinit var renderer: ArchitectArRenderer
-    private lateinit var status: TextView
-    private var surfaceRunning = false
-    private var installationAsked = false
-    private var permissionAsked = false
-    private var lastStatus = ""
-    private var referenceLooksSparse = false
-    @Volatile private var activeSession: Session? = null
-
-    private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (it) initializeSession()
-        else showStatus("Permissão de câmera necessária para usar a realidade aumentada.")
-    }
+    private lateinit var plan: ArchitectPlan
+    private lateinit var state: ModelArState
+    private val floor: PlanFloor get() = plan.floors[plan.selectedFloor]
+    private val sheetImage by lazy { ArchitectPlanStore(applicationContext).readImage(floor.imageFile) }
+    private val sheetIsSparse by lazy { sheetImage?.let(::isSparse) == true }
+    private var building: Job? = null
+    /** Chosen by the person; until then the model gets the scale that fits on a table. */
+    private var scaleChosen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val project = ArchitectPlanStore(applicationContext).load()
-        val selected = project.floors.getOrNull(project.selectedFloor)
-        val model = PlanModel.of(project, allFloors = true)
-        val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_TABLE
-        val widthCm = intent.getFloatExtra(EXTRA_PAPER_WIDTH_CM, 21f)
-        if (model.isEmpty || selected == null || !selected.calibrated) {
-            TextView(this).apply {
-                text = "Não há maquete calibrada para exibir. Volte e marque as paredes da planta."
-                textSize = 18f
-                setPadding(40, 70, 40, 40)
-                setContentView(this)
-            }
-            return
-        }
-        val paperBitmap = if (mode == MODE_PAPER)
-            ArchitectPlanStore(applicationContext).readImage(selected.imageFile) else null
-        val paperScale = ArPlacementMath.imageModelScale(widthCm / 100.0, selected)
-        if (mode == MODE_PAPER && (paperBitmap == null || paperScale == null || widthCm <= 0f)) {
-            TextView(this).apply {
-                text = "Importe e calibre a planta e informe a largura impressa para ancorá-la no papel."
-                textSize = 18f
-                setPadding(40, 70, 40, 40)
-                setContentView(this)
-            }
-            return
-        }
-
-        // Local heuristic; ARCore is responsible for validating real image tracking.
-        if (mode == MODE_PAPER && paperBitmap != null) {
-            val preview = android.graphics.Bitmap.createScaledBitmap(paperBitmap, 96, 96, true)
-            try {
-                val pixels = IntArray(preview.width * preview.height)
-                preview.getPixels(pixels, 0, preview.width, 0, 0, preview.width, preview.height)
-                referenceLooksSparse = PlanImageFeatures.edgeFraction(
-                    pixels, preview.width, preview.height
-                ) < .012
-            } finally {
-                if (preview !== paperBitmap) preview.recycle()
-            }
-        }
-        renderer = ArchitectArRenderer(this, model, mode, paperScale?.toFloat() ?: .05f) { message ->
-            showStatus(message)
-        }
-        surface = GLSurfaceView(this).apply {
-            setEGLContextClientVersion(2)
-            setPreserveEGLContextOnPause(true)
-            setEGLConfigChooser(8, 8, 8, 8, 16, 0)
-            setRenderer(renderer)
-            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-            setOnTouchListener { _, event ->
-                if (mode == MODE_TABLE && event.actionMasked == MotionEvent.ACTION_UP) {
-                    renderer.requestPlacement(event.x, event.y)
+        plan = ArchitectPlanStore(applicationContext).load()
+        val hasSheet = PlanModel.hasSheet(plan)
+        state = ModelArState(hasSheet && intent.getBooleanExtra(EXTRA_ON_PAPER, false), floor.sheetWidthCm ?: A4_WIDTH_CM)
+        createCamera("Câmera da maquete em AR", ArchitectArRenderer(::displayRotation) { frame ->
+            runOnUiThread { if (running) state.frame = if (state.onPaper && !frame.placed && sheetIsSparse) frame.copy(
+                message = frame.message + " A planta tem poucos traços e pode demorar a ser reconhecida.") else frame }
+        })
+        useDarkBars(window.decorView)
+        val actions = ModelArActions(
+            onBack = ::finish,
+            onMode = { onPaper ->
+                if (state.onPaper != onPaper) {
+                    state.onPaper = onPaper
+                    restart()
                 }
-                true
+            },
+            onPaperWidth = {
+                state.paperWidthCm = it
+                restart()
+            },
+            onPlace = { onRenderer { place() } },
+            onPickUp = { onRenderer { release() } },
+            onTurn = { degrees -> onRenderer { turn(degrees) } },
+            onScale = {
+                state.denominator = it
+                scaleChosen = true
+                resize()
+            }
+        )
+        setContent {
+            MedidorTheme {
+                ModelArScreen(state, hasSheet, actions) {
+                    AndroidView(factory = { camera }, modifier = Modifier.fillMaxSize())
+                }
             }
         }
-        val root = FrameLayout(this)
-        root.addView(surface, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-        ))
-        val overlay = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(16, 18, 16, 12)
-            setBackgroundColor(Color.argb(175, 10, 24, 29))
-        }
-        status = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            typeface = Typeface.DEFAULT_BOLD
-            text = if (mode == MODE_PAPER)
-                "Aponte para a planta impressa e mova devagar o celular." +
-                    (if (referenceLooksSparse) " A imagem tem poucos detalhes; o reconhecimento pode falhar." else "")
-            else "Mova a câmera até detectar a mesa. Toque para posicionar a maquete."
-        }
-        overlay.addView(status)
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun addButton(label: String, action: () -> Unit) {
-            buttons.addView(Button(this).apply {
-                text = label
-                textSize = 12f
-                setOnClickListener { action() }
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        addButton("Sair") { finish() }
-        if (mode == MODE_TABLE) {
-            addButton("Recolocar") {
-                surface.queueEvent { renderer.clearAnchor() }
-                showStatus("Toque na superfície novamente.")
+        build()
+    }
+
+    private fun restart() {
+        state.problem = null
+        reconfigure()
+        build()
+    }
+
+    /** Large projects take a moment, so the camera opens before the model is ready. */
+    private fun build() {
+        val onPaper = state.onPaper
+        building?.cancel()
+        building = lifecycleScope.launch {
+            val model = withContext(Dispatchers.Default) {
+                if (onPaper) PlanModel.onSheet(plan) else PlanModel.of(plan, allFloors = true)
             }
-            addButton("–") { renderer.modelSize = (renderer.modelSize * .8f).coerceAtLeast(.005f) }
-            addButton("+") { renderer.modelSize = (renderer.modelSize * 1.25f).coerceAtMost(.5f) }
-        } else {
-            addButton("Menor") { renderer.modelSize = (renderer.modelSize * .85f).coerceAtLeast(.005f) }
-            addButton("Maior") { renderer.modelSize = (renderer.modelSize * 1.15f).coerceAtMost(.5f) }
-        }
-        overlay.addView(buttons)
-        root.addView(overlay, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP
-        ))
-        setContentView(root)
-        if (mode == MODE_PAPER && paperBitmap != null) {
-            renderer.referenceBitmap = paperBitmap
-            renderer.paperWidthMeters = widthCm / 100f
+            if (model.isEmpty) {
+                state.problem = "Marque a escala e as paredes da planta para ver a maquete."
+                return@launch
+            }
+            if (!onPaper && !scaleChosen) state.denominator = ModelScale.forTable(model.bounds().groundSide)
+            onRenderer { show(model, onPaper) }
+            resize()
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        if (!::renderer.isInitialized) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
-            PackageManager.PERMISSION_GRANTED) {
-            if (!permissionAsked) {
-                permissionAsked = true
-                askCamera.launch(Manifest.permission.CAMERA)
-            }
-            return
-        }
-        initializeSession()
+    private fun resize() {
+        val size = if (state.onPaper) ArPlacementMath.imageModelScale(state.paperWidthCm / 100, floor) ?: return
+            else 1.0 / state.denominator
+        onRenderer { resize(size.toFloat()) }
     }
 
-    private fun initializeSession() {
-        if (!::renderer.isInitialized || isFinishing || activeSession != null) return
+    override fun configure(session: Session, config: Config): Boolean {
+        if (!state.onPaper) return true
+        val image = sheetImage
+        if (image == null) state.problem = "Não encontrei a imagem da planta. Escaneie a folha de novo."
+        else try {
+            config.augmentedImageDatabase = AugmentedImageDatabase(session).apply { addSheet(image) }
+        } catch (_: ImageInsufficientQualityException) {
+            state.problem = "A planta tem poucos traços para ser reconhecida pela câmera. Use Mesa ou chão."
+        }
+        return true
+    }
+
+    private fun AugmentedImageDatabase.addSheet(image: Bitmap) {
+        val pixels = image.copy(Bitmap.Config.ARGB_8888, false)
         try {
-            when (ArCoreApk.getInstance().requestInstall(this, !installationAsked)) {
-                ArCoreApk.InstallStatus.INSTALL_REQUESTED -> {
-                    installationAsked = true
-                    showStatus("Instale ou atualize os Serviços do Google Play para RA.")
-                    return
-                }
-                ArCoreApk.InstallStatus.INSTALLED -> Unit
-            }
-            val newSession = Session(this)
-            try {
-                val config = Config(newSession).apply {
-                    focusMode = Config.FocusMode.AUTO
-                    planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
-                }
-                if (renderer.mode == MODE_PAPER) {
-                    val bitmap = renderer.referenceBitmap ?: error("Planta não encontrada.")
-                    val database = AugmentedImageDatabase(newSession)
-                    val argb = bitmap.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
-                    try {
-                        database.addImage("planta", argb, renderer.paperWidthMeters)
-                    } finally {
-                        argb.recycle()
-                    }
-                    config.augmentedImageDatabase = database
-                }
-                newSession.configure(config)
-                newSession.resume()
-                activeSession = newSession
-                renderer.session = newSession
-                if (!surfaceRunning) {
-                    surface.onResume()
-                    surfaceRunning = true
-                }
-                showStatus(if (renderer.mode == MODE_PAPER)
-                    "Enquadre a planta impressa ocupando ao menos 25% da imagem. " +
-                        (if (referenceLooksSparse) "Imagem pouco detalhada; experimente uma planta mais nítida." else "")
-                else "Mova devagar o aparelho e toque na mesa para posicionar.")
-            } catch (e: Exception) {
-                newSession.close()
-                throw e
-            }
-        } catch (e: ImageInsufficientQualityException) {
-            showStatus("O ARCore rejeitou a imagem por falta de detalhes. " +
-                "Importe uma planta mais nítida ou use AR na mesa.")
-        } catch (e: UnavailableException) {
-            showStatus("Realidade aumentada indisponível neste aparelho: ${e.localizedMessage}")
-        } catch (e: Exception) {
-            showStatus("Não foi possível iniciar AR: ${e.localizedMessage}. Verifique a planta e o suporte ARCore.")
+            addImage("planta", pixels, (state.paperWidthCm / 100).toFloat())
+        } finally {
+            pixels.recycle()
         }
     }
 
-    override fun onPause() {
-        if (::surface.isInitialized && surfaceRunning) {
-            surface.onPause()
-            surfaceRunning = false
-        }
-        val s = activeSession
-        if (::renderer.isInitialized) renderer.session = null
-        activeSession = null
-        try { s?.pause() } catch (_: Exception) { }
-        s?.close()
-        super.onPause()
+    /** A local guess; ARCore has the last word about the image. */
+    private fun isSparse(image: Bitmap): Boolean {
+        val side = 96
+        val preview = Bitmap.createScaledBitmap(image, side, side, true)
+        val pixels = IntArray(side * side)
+        preview.getPixels(pixels, 0, side, 0, 0, side, side)
+        if (preview !== image) preview.recycle()
+        return PlanImageFeatures.edgeFraction(pixels, side, side) < .012
     }
 
-    private fun showStatus(message: String) {
-        if (message == lastStatus) return
-        lastStatus = message
-        runOnUiThread {
-            if (::status.isInitialized && !isFinishing) status.text = message
-        }
+    override fun explain(message: String) { state.frame = ModelArFrame(message) }
+
+    override fun onUnsupported() {
+        state.problem = "Este aparelho não tem suporte ao ARCore. Veja a maquete em Maquete 3D, no editor."
     }
 }
+
+private const val A4_WIDTH_CM = 21.0

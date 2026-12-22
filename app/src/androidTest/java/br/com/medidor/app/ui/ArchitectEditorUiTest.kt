@@ -138,6 +138,7 @@ class ArchitectEditorUiTest {
         assertTrue(floor.openings.isEmpty())
         open("Maquete 3D")
         screen.node("Recentralizar")
+        assertTrue("A maquete pode ir para a câmera", screen.node("Ver na câmera (AR)").isEnabled)
         open("Planta, escala, andares e projeto")
         screen.node("Reconhecer paredes")
         open("Escala")

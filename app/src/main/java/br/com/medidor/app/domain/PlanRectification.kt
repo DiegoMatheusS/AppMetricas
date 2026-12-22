@@ -66,6 +66,13 @@ object PlanFloorPose {
         return (x * c - y * s) to (x * s + y * c)
     }
 
+    /** [floor] in the position it has as seen from [base], which stays where its own sheet is. */
+    fun relativeTo(base: PlanFloor, floor: PlanFloor): PlanFloor {
+        val (x, y) = rotate(floor.offsetXMeters - base.offsetXMeters, floor.offsetYMeters - base.offsetYMeters, -base.rotationDegrees)
+        return floor.copy(offsetXMeters = x, offsetYMeters = y,
+            rotationDegrees = normalizeDegrees(floor.rotationDegrees - base.rotationDegrees))
+    }
+
     fun normalizeDegrees(degrees: Double): Double {
         require(degrees.isFinite())
         val result = (degrees + 180.0) % 360.0
