@@ -398,6 +398,7 @@ fun ArchitectScreen() {
             "O projeto é salvo offline. AR é experimental. PDF e DXF podem ser usados como referência para modelagem manual.",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+        UnreadableProjectWarning(repository, project)
         ArchitectProjectControls(
             manager = manager,
             onChanged = {
@@ -409,7 +410,7 @@ fun ArchitectScreen() {
             },
             onError = { error = it }
         )
-        ArchitectBackupControls(onRestored = {
+        ArchitectBackupControls(project, onRestored = {
             activeProjectId = manager.activeId()
             project = repository.load()
             pending = null

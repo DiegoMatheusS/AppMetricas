@@ -94,13 +94,16 @@ fun ArchitectScanScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted = it }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val storage = remember(context) { ArchitectPlanStore(context.applicationContext) }
+    var error by remember {
+        mutableStateOf(if (storage.isIntact()) null
+            else "Parte do projeto salvo não pôde ser lida. Veja como proceder no Editor.")
+    }
     var busy by remember { mutableStateOf(false) }
     var confirmOverwrite by remember { mutableStateOf(false) }
     var scanMode by rememberSaveable { mutableStateOf("capture") }
     var arStatus by remember { mutableStateOf("Aponte para a folha impressa.") }
     var scanInfo by remember { mutableStateOf<String?>(null) }
-    val storage = remember(context) { ArchitectPlanStore(context.applicationContext) }
     var plan by remember { mutableStateOf(storage.load()) }
     val floor = plan.floors.getOrNull(plan.selectedFloor)
     val sheetWidth = floor?.sheetWidthCm ?: 21.0
