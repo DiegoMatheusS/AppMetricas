@@ -9,7 +9,9 @@ import android.content.res.ColorStateList
 import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -238,7 +240,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
                             0 -> choosePointSize()
                             1 -> startOver()
                             else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle(if (tankShape == null) "Medição automática" else "Medir o tanque")
-                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova a câmera devagar. Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Salvar guarda a medida do momento. Arrastar uma ponta fixa o contorno para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Objeto escolhe por toque o que medir. A medida aparece nas linhas, sem pedir uma referência amarela. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
+                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. Enquanto ela não é conhecida, as bordas aparecem tracejadas e sem valor. Depois, Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Salvar guarda a medida do momento. Arrastar uma ponta fixa o contorno para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Objeto escolhe por toque o que medir. A medida aparece nas linhas, sem pedir uma referência amarela. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
                                     else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar; Voltar retira o último ponto. O valor depois de ± é uma margem aproximada.\n\nVocê também pode voltar e digitar as dimensões.")
                                 .setPositiveButton("Entendi",null).show()
                         }
@@ -598,6 +600,11 @@ private class ArMeasurementOverlay(
     private val lime = Color.rgb(192, 245, 101)
     private val density = resources.displayMetrics.density
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = lime; strokeWidth = 3 * density }
+    private val pending = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 2 * density; color = Color.WHITE
+        pathEffect = DashPathEffect(floatArrayOf(8 * density, 6 * density), 0f)
+    }
+    private val outline = Path()
     private val aimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2 * density }
     private val aimBacking = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 5 * density; color = Color.argb(150, 20, 37, 31)
@@ -665,6 +672,7 @@ private class ArMeasurementOverlay(
             ObjectSelectionEffect.draw(canvas,selection,RectF(0f,0f,width.toFloat(),height.toFloat()),progress,density)
             if (progress < 1) postInvalidateOnAnimation()
         }
+        drawPending(canvas, current.pendingOutline.mapNotNull(::map))
         val visible = points.filterNotNull()
         current.sides.indices.forEach { index ->
             val start = points[index] ?: return@forEach
@@ -679,6 +687,15 @@ private class ArMeasurementOverlay(
         val aim = current.aim?.let(::map)
         if (aim != null) drawAim(canvas, aim, current, points.lastOrNull())
         drawCaptions(canvas, current, points, visible, aim)
+    }
+
+    /** Dashed edges without a value: the object was found and its distance is still being measured. */
+    private fun drawPending(canvas: Canvas, edges: List<PointF>) {
+        if (edges.size < 3) return
+        outline.rewind()
+        edges.forEachIndexed { index, point -> if (index == 0) outline.moveTo(point.x, point.y) else outline.lineTo(point.x, point.y) }
+        outline.close()
+        canvas.drawPath(outline, pending)
     }
 
     /** Crosshair of the Pontos mode, with a live line from the last marked point. */

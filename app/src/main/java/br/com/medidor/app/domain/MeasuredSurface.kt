@@ -116,6 +116,18 @@ internal object MeasuredSurface {
         return refine(plane, points.filter { abs(plane.height(it)) <= tolerance })
     }
 
+    /** Plane that best follows a few [corners], however uneven they are. */
+    fun through(corners: List<Point3d>): SurfacePlane? {
+        var widest: SurfacePlane? = null
+        var size = 0.0
+        for (i in corners.indices) for (j in i + 1 until corners.size) for (k in j + 1 until corners.size) {
+            val normal = cross(minus(corners[j], corners[i]), minus(corners[k], corners[i]))
+            val area = dot(normal, normal)
+            if (area > size) through(corners[i], corners[j], corners[k])?.let { widest = it; size = area }
+        }
+        return widest?.let { refine(it, corners) }
+    }
+
     private fun through(a: Point3d, b: Point3d, c: Point3d): SurfacePlane? {
         val normal = cross(minus(b, a), minus(c, a))
         val size = sqrt(dot(normal, normal))

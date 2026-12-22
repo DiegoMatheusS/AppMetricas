@@ -49,6 +49,14 @@ object LiveContourTracking {
             current.widthFraction * current.heightFraction - intersection)
     }
 
+    /**
+     * True for the same outline a moment later. The size matters more than the place: the camera
+     * shifts the object, while a drawing inside it stays in place but is clearly smaller.
+     */
+    internal fun sameObject(previous: PlanarContourResult, current: PlanarContourResult): Boolean =
+        current.widthFraction / previous.widthFraction in .8..1.25 &&
+            current.heightFraction / previous.heightFraction in .8..1.25 && overlap(previous, current) >= .35
+
     fun check(previous: PlanarContourResult?, current: PlanarContourResult?): LiveContourState {
         if (current == null) return LiveContourState(null, "Região não encontrada; toque novamente no objeto.")
         val areaFraction = current.pixelsInside.toDouble() / (current.width * current.height)

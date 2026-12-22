@@ -1,8 +1,10 @@
 package br.com.medidor.app.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiveContourTrackingTest {
@@ -26,6 +28,13 @@ class LiveContourTrackingTest {
         val seed=LiveContourTracking.followSeed(prior,next,from)!!
         assertEquals(.48f,seed.x,.0001f)
         assertEquals(.47f,seed.y,.0001f)
+    }
+
+    @Test fun chosenObjectIsFollowedWhenTheCameraMovesButNotReplacedByItsDrawing() {
+        val sheet = contour(50, 30, 40, 50)
+        assertTrue(LiveContourTracking.sameObject(sheet, contour(58, 34, 42, 49)))
+        assertFalse(LiveContourTracking.sameObject(sheet, contour(54, 35, 30, 40)))
+        assertFalse(LiveContourTracking.sameObject(sheet, contour(95, 30, 40, 50)))
     }
 
     @Test fun refusesToFollowLostObject() {
