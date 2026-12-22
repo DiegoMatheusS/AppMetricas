@@ -31,7 +31,7 @@ internal class ArMeasurementStability(private val requiredSamples: Int = 3) {
         }
         if (observedAtMillis < lastObservedAt || observedAtMillis - lastObservedAt > 1600) samples.clear()
         val reference = samples.firstOrNull()
-        val aligned = if (reference?.size == points.size) align(points, reference, closed) else points.toList()
+        val aligned = if (reference?.size == points.size) CornerAlignment.align(points, reference, closed) else points.toList()
         if (reference == null || reference.size != aligned.size || !consistent(reference, aligned, closed))
             samples.clear()
         if (samples.isNotEmpty() && observedAtMillis - lastObservedAt < 150) return null
@@ -43,17 +43,6 @@ internal class ArMeasurementStability(private val requiredSamples: Int = 3) {
             Point3d(samples.sumOf { it[index].x } / samples.size,
                 samples.sumOf { it[index].y } / samples.size,
                 samples.sumOf { it[index].z } / samples.size)
-        }
-    }
-
-    private fun align(points: List<Point3d>, reference: List<Point3d>, closed: Boolean): List<Point3d> {
-        val candidates = if (closed) {
-            listOf(points, points.reversed()).flatMap { order ->
-                order.indices.map { shift -> List(order.size) { order[(it + shift) % order.size] } }
-            }
-        } else listOf(points, points.reversed())
-        return candidates.minBy { candidate ->
-            reference.indices.sumOf { MeshGeometry.distance(reference[it], candidate[it]) }
         }
     }
 

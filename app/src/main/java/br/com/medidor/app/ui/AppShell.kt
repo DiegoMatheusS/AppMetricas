@@ -2,6 +2,7 @@ package br.com.medidor.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -92,9 +93,15 @@ fun AppShell() {
         destination == Destination.COUNT ||
         destination == Destination.PHOTO
 
+    val requiresPro = destination in setOf(Destination.SCANNER, Destination.ARCHITECT,
+        Destination.ARCHITECT_SCAN, Destination.ARCHITECT_REVIEW, Destination.COUNT, Destination.TANK_CAMERA)
+    // The offer has its own back button, so the top bar would repeat it.
+    val showsProOffer = destination == Destination.PRO ||
+        requiresPro && billingState.configured && !billingState.owned
+
     Scaffold(
         topBar = {
-            if (destination != Destination.HOME && !liveCamera && destination != Destination.MORE) {
+            if (destination != Destination.HOME && !liveCamera && !showsProOffer && destination != Destination.MORE) {
                 TopAppBar(
                     title = {
                         Text(destination.label, style = MaterialTheme.typography.titleMedium)
@@ -108,11 +115,9 @@ fun AppShell() {
             }
         }
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             screenState.SaveableStateProvider(destination.name) {
-            val requiresPro = destination in setOf(Destination.SCANNER, Destination.ARCHITECT,
-                Destination.ARCHITECT_SCAN, Destination.ARCHITECT_REVIEW, Destination.COUNT, Destination.TANK_CAMERA)
-            if (requiresPro && billingState.configured && !billingState.owned) ProScreen(billing, ::goBack)
+            if (showsProOffer) ProScreen(billing, ::goBack)
             else
             when (destination) {
                 Destination.HOME -> HomeScreen(onOpen = ::navigate, records = records,
@@ -156,12 +161,13 @@ fun AppShell() {
                     onDeleteAll = { store.clear(); records = emptyList() },
                     onDeleteOne = { index -> records = store.deleteAt(index) }
                 )
-                Destination.PRO -> ProScreen(billing)
+                Destination.PRO -> ProScreen(billing, ::goBack)
                 Destination.ARCHITECT -> ArchitectScreen()
                 Destination.ARCHITECT_SCAN -> ArchitectScanScreen(
                     onBack = ::goBack,
                     onCaptured = { /* Remain in the live camera after scanning. */ },
-                    onReview = { navigate(Destination.ARCHITECT_REVIEW) }
+                    onReview = { navigate(Destination.ARCHITECT_REVIEW) },
+                    onEdit = { navigate(Destination.ARCHITECT) }
                 )
                 Destination.SCANNER -> ScannerCaptureScreen()
                 Destination.ARCHITECT_REVIEW -> ArchitectReviewScreen(

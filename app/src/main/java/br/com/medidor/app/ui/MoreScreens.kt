@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
@@ -25,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -34,8 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import br.com.medidor.app.data.MeasurementRecord
-import br.com.medidor.app.data.ProBilling
-import android.app.Activity
 
 @Composable
 fun HistoryScreen(
@@ -124,35 +120,5 @@ fun HistoryScreen(
         }
         if (exportingPdf) Text("Criando relatório PDF…")
         pdfFeedback?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    }
-}
-
-@Composable
-internal fun ProScreen(billing: ProBilling, onBack: (() -> Unit)? = null) {
-    val state = billing.state
-    val activity = LocalContext.current as? Activity
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        onBack?.let { TextButton(onClick = it) { Text("‹ Voltar") } }
-        Text("Pro Completo", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        ResultCard(if (state.owned) "Pro ativado" else "Compra única, sem mensalidade",
-            if (state.owned) "Disponível nesta conta da Google Play" else state.price ?: "Preço disponível pela Google Play")
-        Text("Ferramentas incluídas:", style = MaterialTheme.typography.titleMedium)
-        listOf(
-            "Scanner 3D com exportação OBJ",
-            "Modo Arquiteto com AR e vários andares",
-            "Contagem assistida de peças pela câmera",
-            "Tanques pela câmera"
-        ).forEach { Text("• $it") }
-        HorizontalDivider()
-        if (!state.owned) Button(enabled = state.configured && state.canBuy && !state.busy && activity != null,
-            onClick = { activity?.let(billing::buy) }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (state.pending) "Aguardando pagamento" else state.price?.let { "Comprar por $it" } ?: "Comprar pela Google Play")
-        }
-        OutlinedButton(enabled = state.configured && !state.busy, onClick = { billing.refresh(true) },
-            modifier = Modifier.fillMaxWidth()) { Text("Restaurar compra") }
-        if (state.busy) Text("Conferindo a Google Play…")
-        state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        Text("Use a mesma conta da Google Play para restaurar. Pagamentos pendentes só liberam o Pro após confirmação.",
-            style = MaterialTheme.typography.bodySmall)
     }
 }
