@@ -80,4 +80,22 @@ class ContourEdgeRefinementTest {
         val border = listOf(0.0 to 0.0, 640.0 to 0.0, 640.0 to 480.0, 0.0 to 480.0)
         assertEquals(border, refine(image, border))
     }
+
+    @Test fun oneEndOfACurvedContourMovesOntoTheEdge() {
+        val circle = List(60) { i -> Math.toRadians(i * 6.0).let { (320.4 + 150 * cos(it)) to (240.2 + 150 * sin(it)) } }
+        for ((inside, outside) in listOf(60 to 190, 200 to 80)) {
+            val image = render(circle, inside, outside, noise = 8.0)
+            val radius = ContourEdgeRefinement.searchRadius(640, 192)
+            fun end(x: Double, outwards: Double) = ContourEdgeRefinement.refinePoint(x to 240.2, outwards to 0.0,
+                width, height, radius) { px, py -> image[py * width + px] }
+            assertEquals(170.4, end(166.0, -1.0).first, .35)
+            assertEquals(470.4, end(475.0, 1.0).first, .35)
+        }
+    }
+
+    @Test fun anEndWithoutContrastStaysWhereItWas() {
+        val point = 166.0 to 240.0
+        assertEquals(point, ContourEdgeRefinement.refinePoint(point, -1.0 to 0.0, width, height, 8.0) { _, _ -> 128 })
+        assertEquals(point, ContourEdgeRefinement.refinePoint(point, 0.0 to 0.0, width, height, 8.0) { x, _ -> x % 255 })
+    }
 }

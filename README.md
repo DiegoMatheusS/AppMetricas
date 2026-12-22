@@ -26,7 +26,7 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 ### Tanques e produtos armazenados
 - Tanques cilíndricos verticais, horizontais e esféricos, modelados como sólidos geométricos ideais.
 - Calcula capacidade total, volume ocupado e volume livre em metros cúbicos e litros.
-- **Tanques em AR:** selecione o formato e marque dois extremos para cada dimensão solicitada na mesma sessão. A opção automática procura as seções centrais do contorno para cada dimensão. A câmera pode se deslocar entre as medidas. A ferramenta requer profundidade ARCore e preenche a calculadora com as medidas confirmadas. Dimensões externas produzem uma estimativa geométrica.
+- **Tanques pela câmera (ao vivo):** selecione o formato e enquadre o tanque inteiro, visto de lado. O app mede uma dimensão por vez, ao vivo, sem foto e sem congelar a imagem; **Confirmar** usa o valor do momento e passa para a próxima. Como as bordas visíveis de um tanque redondo ficam mais próximas que o diâmetro real, o diâmetro é calculado pela curvatura e pela distância até a frente do tanque. Na altura, a borda de trás vista de cima é descontada. Arrastar uma ponta fixa a medida para corrigir; **Desfaz.** volta ao vivo. **Pontos** permite marcar dois extremos manualmente. A ferramenta requer profundidade ARCore; em outros aparelhos, digite as dimensões. Dimensões externas produzem uma estimativa geométrica.
 - Nível do líquido ou produto medido a partir do fundo, com entrada em **metros, centímetros ou percentual da altura interna**.
 - Massa estimada opcional, mediante densidade aparente informada em kg/m³.
 
