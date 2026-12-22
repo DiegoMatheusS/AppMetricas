@@ -231,15 +231,13 @@ fun TankCalculatorScreen(
                 onClick = { arLauncher.launch(ArMeasurementActivity.intent(context, shape = selected)) },
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(containerColor = lime, contentColor = ink)
-            ) { Text("Medir pela câmera") }
+            ) { Text("Medir em AR") }
             Button(
                 onClick = onCamera,
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE7EAE4), contentColor = ink)
             ) { Text("Ver contorno") }
         }
-        Text("Meça pela câmera ou digite as dimensões abaixo.", style = MaterialTheme.typography.bodySmall,
-            color = Color(0xFF737C73))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Unidade de medida", style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFF737C73))

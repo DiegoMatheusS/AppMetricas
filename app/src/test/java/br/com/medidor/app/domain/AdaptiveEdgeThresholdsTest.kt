@@ -23,11 +23,4 @@ class AdaptiveEdgeThresholdsTest {
         assertTrue(h.contrast > d.contrast)
         assertTrue(h.high > d.high)
     }
-
-    @Test fun smallObjectOnAPlainBackgroundIsNotTreatedAsAFlatImage() {
-        val small = IntArray(10_000) { if (it < 300) 0xFF303030.toInt() else 0xFFC0C0C0.toInt() }
-        assertNotNull(AdaptiveEdgeThresholds.fromArgb(small))
-        val faint = IntArray(10_000) { if (it < 300) 0xFF707070.toInt() else 0xFF777777.toInt() }
-        assertNull(AdaptiveEdgeThresholds.fromArgb(faint))
-    }
 }

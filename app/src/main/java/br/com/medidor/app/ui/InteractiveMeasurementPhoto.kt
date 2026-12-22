@@ -59,14 +59,12 @@ internal fun InteractiveMeasurementPhoto(
     onReferenceModeChange: (Boolean) -> Unit,
     automaticAvailable: Boolean,
     referenceCaption: String?,
-    edgeCaption: (NormalizedPoint, NormalizedPoint) -> String?,
+    edgeCaption: (Double) -> String?,
     areaCaption: String?,
     initialSeed: NormalizedPoint?,
     onReferenceComplete: () -> Unit,
     onChanged: () -> Unit,
-    onAutomaticArea: (ObjectOutline?) -> Unit,
-    /** Two ends of a known line or the four corners of a known sheet. */
-    referencePoints: Int = 2,
+    onAutomaticArea: (Double?) -> Unit,
     onNotice: (String?) -> Unit,
     onPointOptions: () -> Unit,
     modifier: Modifier = Modifier
@@ -101,7 +99,7 @@ internal fun InteractiveMeasurementPhoto(
             points.clear()
             points.addAll(if (areaMode) outline.corners else ObjectSelectionGeometry.ruler(outline, photo.width, photo.height))
             onChanged()
-            onAutomaticArea(outline.takeIf { areaMode && ObjectSelectionGeometry.areaPixels(it, photo.width, photo.height) != null })
+            onAutomaticArea(if (areaMode) ObjectSelectionGeometry.areaPixels(outline, photo.width, photo.height) else null)
             onNotice("Objeto selecionado")
         } else onNotice("Objeto selecionado sem escala. Auto mede no ambiente; Escala calibra a foto.")
     }
@@ -167,7 +165,7 @@ internal fun InteractiveMeasurementPhoto(
                     else -> "Toque desativado · ${points.size} pontos"
                 }
             }
-            .pointerInput(photo,calibrated,areaMode,pointSize,referencePicking,referencePoints) {
+            .pointerInput(photo,calibrated,areaMode,pointSize,referencePicking) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
@@ -231,13 +229,13 @@ internal fun InteractiveMeasurementPhoto(
                                     } else {
                                         val markingReference = !calibrated && referencePicking
                                         val destination = if (markingReference) reference else points
-                                        val limit = if (markingReference) referencePoints else if (!areaMode) 2 else 12
+                                        val limit = if (markingReference || !areaMode) 2 else 12
                                         if (destination.size < limit && destination.none {
                                             PhotoCalibration.distancePixels(it,mapped,photo.width,photo.height) < 2
                                         }) {
                                             if (!markingReference) { selected = null; pendingObject = null; matches = emptyList(); onAutomaticArea(null) }
                                             destination.add(mapped); onChanged(); onNotice(null)
-                                            if (markingReference && reference.size == referencePoints) onReferenceComplete()
+                                            if (markingReference && reference.size == 2) onReferenceComplete()
                                         } else onNotice("Arraste uma ponta ou toque em outro objeto.")
                                     }
                                 }
@@ -290,15 +288,11 @@ internal fun InteractiveMeasurementPhoto(
                 drawLine(color,start,end,2.5.dp.toPx())
                 caption?.let { label(it,(start+end)/2f) }
             }
-            if (referencePoints == 2) {
-                if (reference.size == 2) edge(reference[0],reference[1],amber,referenceCaption ?: "Referência")
-            } else repeat(if (reference.size == referencePoints) reference.size else (reference.size-1).coerceAtLeast(0)) { index ->
-                edge(reference[index],reference[(index+1)%reference.size],amber,referenceCaption.takeIf { index == 0 })
-            }
+            if (reference.size == 2) edge(reference[0],reference[1],amber,referenceCaption ?: "Referência")
             val count = if (areaMode && points.size >= 3) points.size else (points.size-1).coerceAtLeast(0)
             repeat(count) { index ->
                 val a = points[index]; val b = points[(index+1)%points.size]
-                edge(a,b,lime,edgeCaption(a,b))
+                edge(a,b,lime,edgeCaption(PhotoCalibration.distancePixels(a,b,photo.width,photo.height)))
             }
             if (!calibrated && points.size >= 2) {
                 val center = Offset(points.map { position(it).x }.average().toFloat(),points.map { position(it).y }.average().toFloat())
@@ -328,7 +322,6 @@ internal fun InteractiveMeasurementPhoto(
         }
         val activeMessage = when {
             scanning -> "Escaneando arestas…"
-            !calibrated && referencePicking && referencePoints > 2 -> message
             !calibrated && referencePicking -> "Referência ativa: marque as duas pontas de um tamanho conhecido."
             !calibrated && pointMode -> "Pontos ativo. Auto mede em centímetros; Escala calibra esta foto."
             else -> message
