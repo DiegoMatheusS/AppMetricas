@@ -30,4 +30,9 @@ object PlanViewportMath {
         val panY = (old.panY + (cy - old.panY) * (1f - ratio) + dragY).coerceIn(-maxY, maxY)
         return PlanViewport(newZoom, panX, panY)
     }
+
+    /** Zoom buttons keep the middle of the screen in place. */
+    fun zoom(old: PlanViewport, viewportWidth: Float, viewportHeight: Float, factor: Float): PlanViewport =
+        if (viewportWidth <= 0f || viewportHeight <= 0f) old
+        else change(old, viewportWidth, viewportHeight, viewportWidth / 2f, viewportHeight / 2f, factor, 0f, 0f)
 }
