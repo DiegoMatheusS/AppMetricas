@@ -40,7 +40,7 @@ Nesses casos, você escolhe o destino (outro app, pasta ou serviço), e o tratam
 Os dados ficam no aparelho até que você os apague. Você pode:
 
 - excluir medições individuais ou todo o histórico na tela **Minhas medições**;
-- excluir projetos do Modo Arquiteto e sessões ou objetos do Scanner 3D dentro de cada ferramenta;
+- excluir projetos do Modo Arquiteto e sessões, objetos ou cômodos do Scanner 3D dentro de cada ferramenta;
 - apagar a cópia de segurança que o app guarda quando um projeto salvo não pôde ser lido, em **Modo Arquiteto > Editor > Mais > Projeto**;
 - apagar tudo em **Configurações do Android > Apps > Medidor > Armazenamento > Limpar dados**, ou desinstalando o app.
 
