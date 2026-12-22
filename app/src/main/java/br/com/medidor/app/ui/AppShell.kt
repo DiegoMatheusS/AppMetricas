@@ -85,10 +85,12 @@ fun AppShell() {
         records = store.save(title, details)
     }
 
-    val liveCamera = destination == Destination.RULER ||
+    // Camera screens and the plan editor use the whole height and have their own back button.
+    val fullHeight = destination == Destination.RULER ||
         destination == Destination.AREA ||
         destination == Destination.TANK_CAMERA ||
         destination == Destination.ARCHITECT_SCAN ||
+        destination == Destination.ARCHITECT ||
         destination == Destination.ARCHITECT_REVIEW ||
         destination == Destination.COUNT ||
         destination == Destination.PHOTO
@@ -101,7 +103,7 @@ fun AppShell() {
 
     Scaffold(
         topBar = {
-            if (destination != Destination.HOME && !liveCamera && !showsProOffer && destination != Destination.MORE) {
+            if (destination != Destination.HOME && !fullHeight && !showsProOffer && destination != Destination.MORE) {
                 TopAppBar(
                     title = {
                         Text(destination.label, style = MaterialTheme.typography.titleMedium)
@@ -162,7 +164,10 @@ fun AppShell() {
                     onDeleteOne = { index -> records = store.deleteAt(index) }
                 )
                 Destination.PRO -> ProScreen(billing, ::goBack)
-                Destination.ARCHITECT -> ArchitectScreen()
+                Destination.ARCHITECT -> ArchitectScreen(
+                    onBack = ::goBack,
+                    onScan = { navigate(Destination.ARCHITECT_SCAN) }
+                )
                 Destination.ARCHITECT_SCAN -> ArchitectScanScreen(
                     onBack = ::goBack,
                     onCaptured = { /* Remain in the live camera after scanning. */ },

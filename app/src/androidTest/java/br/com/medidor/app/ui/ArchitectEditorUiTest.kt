@@ -1,0 +1,143 @@
+package br.com.medidor.app.ui
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import br.com.medidor.app.MainActivity
+import br.com.medidor.app.data.ArchitectPlanStore
+import br.com.medidor.app.data.MeasurementPreferences
+import br.com.medidor.app.domain.ArchitectPlan
+import br.com.medidor.app.domain.FloorPlanMath
+import br.com.medidor.app.domain.PlanFloor
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Walks through the editor with real touches and checks what was saved, not only what is shown. */
+@RunWith(AndroidJUnit4::class)
+class ArchitectEditorUiTest {
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val screen = ScreenActions()
+    private val storage by lazy { ArchitectPlanStore(instrumentation.targetContext) }
+    private val floor get() = storage.load().floors.single()
+    private lateinit var previous: ArchitectPlan
+    private lateinit var activity: ComponentActivity
+
+    @Before fun openEditorWithAPlanThatHasNoScale() {
+        MeasurementPreferences(instrumentation.targetContext).controlsCollapsed = false
+        previous = storage.load()
+        val image = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        storage.save(ArchitectPlan(listOf(PlanFloor("Térreo", storage.saveImage(image), 1000, 1000))))
+        activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as ComponentActivity
+        instrumentation.runOnMainSync { activity.setContent { MedidorTheme { ArchitectScreen({}, {}) } } }
+        screen.node("Área da planta")
+    }
+
+    @After fun restoreProject() {
+        instrumentation.runOnMainSync { activity.finish() }
+        storage.save(previous)
+    }
+
+    /** Position on screen of a fraction of the square plan, which is centered in its area. */
+    private fun at(x: Float, y: Float): Pair<Float, Float> {
+        val area = screen.bounds("Planta original importada")
+        val side = minOf(area.width(), area.height())
+        return area.exactCenterX() + (x - .5f) * side to area.exactCenterY() + (y - .5f) * side
+    }
+
+    private fun tap(x: Float, y: Float) = at(x, y).let { (px, py) -> screen.tap(px, py); screen.settle() }
+
+    private fun drag(fromX: Float, fromY: Float, toX: Float, toY: Float) {
+        val (ax, ay) = at(fromX, fromY)
+        val (bx, by) = at(toX, toY)
+        screen.drag(ax, ay, bx - ax, by - ay)
+        screen.settle()
+    }
+
+    private fun open(tool: String) { screen.click(tool); screen.settle() }
+
+    private fun length(wall: Int) = FloorPlanMath.wallLengthMeters(floor, floor.walls[wall])!!
+
+    /** A 7 x 5 m room, touched a little off. */
+    private fun markScaleAndDrawRoom() {
+        tap(.1f, .1f); tap(.9f, .1f)
+        assertFalse("Sem a distância digitada não há escala", floor.calibrated)
+        screen.type("8")
+        open("Aplicar")
+        assertTrue("Escala salva", floor.calibrated)
+        listOf(.15f to .2f, .85f to .21f, .84f to .7f, .16f to .69f, .16f to .21f).forEach { (x, y) -> tap(x, y) }
+        assertEquals("Cinco toques fecham quatro paredes", 4, floor.walls.size)
+    }
+
+    @Test fun planStaysAboveTheButtonsAndGrowsWhenTheyAreHidden() {
+        val area = screen.bounds("Área da planta")
+        listOf("Voltar", "Desenhar paredes", "Ajustar paredes", "Portas e janelas", "Escala da planta", "Maquete 3D",
+            "Planta, andares e projeto", "Alternar botões de medição").forEach {
+            assertTrue("$it abaixo da planta", screen.bounds(it).run { height() > 0 && top >= area.bottom })
+        }
+        open("Alternar botões de medição")
+        assertTrue("Esconder os botões amplia a planta", screen.bounds("Área da planta").height() > area.height() + 80)
+        open("Alternar botões de medição")
+        open("Desenhar paredes")
+        screen.node("Marque a escala primeiro: toque nas duas pontas de uma medida que você conhece.")
+    }
+
+    @Test fun roughTouchesDrawASquareRoomThatCanBeAdjusted() {
+        markScaleAndDrawRoom()
+        val drawn = floor.walls
+        val (top, right, bottom, left) = drawn
+        assertEquals("Parede reta", top.start.y, top.end.y, .001f)
+        assertEquals("Parede reta", right.start.x, right.end.x, .001f)
+        assertEquals("Parede reta", bottom.start.y, bottom.end.y, .001f)
+        assertEquals("O cômodo fecha no mesmo ponto", top.start, left.end)
+
+        open("Ajustar paredes")
+        tap(.5f, top.start.y)
+        drag(top.end.x, top.end.y, top.end.x - .2f, top.end.y + .015f)
+        val moved = floor.walls[0].end
+        assertEquals("A ponta acompanha o dedo", top.end.x - .2f, moved.x, .03f)
+        assertEquals("e continua reta", top.start.y, moved.y, .001f)
+        assertEquals("A parede vizinha vem junto", moved, floor.walls[1].start)
+        open("Desfazer")
+        assertEquals(drawn, floor.walls)
+        open("Refazer")
+        assertEquals(moved, floor.walls[0].end)
+        open("Desfazer")
+
+        // The measure has to reach the wall selected last, not the one the button was first shown for.
+        tap(right.start.x, .45f)
+        screen.type("4")
+        open("Aplicar")
+        assertEquals("Medida exata na parede escolhida", 4.0, length(1), .001)
+        assertEquals("A parede de cima não muda", top, floor.walls[0])
+        assertEquals("O cômodo continua retangular", 4.0, length(3), .001)
+
+        open("Excluir parede")
+        assertEquals(3, floor.walls.size)
+    }
+
+    @Test fun aTouchPlacesADoorThatAppearsInTheModel() {
+        markScaleAndDrawRoom()
+        open("Portas e janelas")
+        tap(.5f, floor.walls[0].start.y)
+        open("Adicionar porta")
+        val door = floor.openings.single()
+        assertEquals("Na parede tocada", 0, door.wallIndex)
+        assertEquals("No lugar tocado", .5, door.centerFraction, .03)
+        open("Desfazer")
+        assertTrue(floor.openings.isEmpty())
+        open("Maquete 3D")
+        screen.node("Recentralizar")
+        open("Planta, andares e projeto")
+        screen.node("Imagem da planta")
+    }
+}

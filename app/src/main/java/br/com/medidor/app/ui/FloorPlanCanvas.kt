@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import br.com.medidor.app.domain.FloorPlanMath
 import br.com.medidor.app.domain.OpeningType
 import br.com.medidor.app.domain.PlanFloor
+import br.com.medidor.app.domain.PlanOpening
 import br.com.medidor.app.domain.PlanPoint
 import br.com.medidor.app.domain.WallEnd
 import br.com.medidor.app.domain.at
@@ -82,6 +83,7 @@ private val Ink = Color(0xFF14251F)
 private val Lime = Color(0xFFC0F565)
 private val WallColor = Color(0xFF14AD9C)
 private val ScaleColor = Color(0xFFFF9800)
+private val DoorColor = Color(0xFFE65100)
 private val WindowColor = Color(0xFF7C4DFF)
 private val PerspectiveColor = Color(0xFFFFC107)
 private val GuideColor = Color(0xFFD81B60)
@@ -99,6 +101,7 @@ internal fun FloorPlanCanvas(
     showMeasurements: Boolean,
     zoom: Float,
     handles: WallHandles?,
+    draftOpening: PlanOpening?,
     onTap: (PlanTouch) -> Unit
 ) {
     val image = remember(bitmap) { bitmap.asImageBitmap() }
@@ -167,15 +170,16 @@ internal fun FloorPlanCanvas(
                 line(Lime, edited.start, edited.end, 4f)
             }
             if (showLines) {
-                floor.openings.forEach { opening ->
-                    val wall = floor.walls.getOrNull(opening.wallIndex) ?: return@forEach
-                    if (FloorPlanMath.openingRange(floor, opening) == null) return@forEach
-                    val fraction = opening.centerFraction.toFloat()
-                    dot(if (opening.type == OpeningType.DOOR) ScaleColor else WindowColor,
-                        PlanPoint(wall.start.x + (wall.end.x - wall.start.x) * fraction,
-                            wall.start.y + (wall.end.y - wall.start.y) * fraction), 6f)
-                }
+                floor.openings.forEach { opening -> span(floor, opening)?.let { (a, b) ->
+                    line(Color.White, a, b, 8f)
+                    line(openingColor(opening), a, b, 5f)
+                } }
             }
+            // Not added yet: a dashed outline shows where it would be.
+            draftOpening?.let { opening -> span(floor, opening)?.let { (a, b) ->
+                line(Color.White, a, b, 12f)
+                line(openingColor(opening), a, b, 6f, PathEffect.dashPathEffect(floatArrayOf(5 * unit, 9 * unit)))
+            } }
             perspectiveCorners.forEachIndexed { index, point ->
                 dot(PerspectiveColor, point)
                 if (index > 0) line(PerspectiveColor, perspectiveCorners[index - 1], point, 2f)
@@ -209,6 +213,21 @@ internal fun FloorPlanCanvas(
             pending?.let { dot(Color.White, it, 9f); dot(Color(0xFFF44336), it) }
         }
     }
+}
+
+private fun openingColor(opening: PlanOpening) = if (opening.type == OpeningType.DOOR) DoorColor else WindowColor
+
+/** Both ends of an opening on the plan, or null when it does not fit its wall. */
+private fun span(floor: PlanFloor, opening: PlanOpening): Pair<PlanPoint, PlanPoint>? {
+    val range = FloorPlanMath.openingRange(floor, opening) ?: return null
+    val wall = floor.walls[opening.wallIndex]
+    val length = FloorPlanMath.wallLengthMeters(floor, wall) ?: return null
+    fun at(meters: Double): PlanPoint {
+        val fraction = (meters / length).toFloat().coerceIn(0f, 1f)
+        return PlanPoint(wall.start.x + (wall.end.x - wall.start.x) * fraction,
+            wall.start.y + (wall.end.y - wall.start.y) * fraction)
+    }
+    return at(range.start) to at(range.endInclusive)
 }
 
 /** Along the wall and beside it, like a dimension in a technical drawing, so labels of crossing walls stay apart. */
