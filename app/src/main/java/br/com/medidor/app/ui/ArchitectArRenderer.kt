@@ -21,7 +21,7 @@ import javax.microedition.khronos.opengles.GL10
 /**
  * Minimal ARCore + GLES2 renderer. Uses ARCore camera preview texture and draws
  * opaque calibrated wall faces at a tracked image or a tapped horizontal plane.
- * AR model coordinates: X to right, Y up, Z toward image-top.
+ * AR model coordinates: X to the right of the plan, Y up, Z toward its bottom, as in the pose of an augmented image.
  */
 internal class ArchitectArRenderer(
     private val activity: ComponentActivity,

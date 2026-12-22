@@ -24,11 +24,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import br.com.medidor.app.domain.Architect3dGeometry
 import br.com.medidor.app.domain.ArchitectPlan
+import br.com.medidor.app.domain.ModelBounds
 import br.com.medidor.app.domain.ModelFace
-import br.com.medidor.app.domain.Point3d
-import kotlin.math.cos
+import br.com.medidor.app.domain.OrbitCamera
 import kotlin.math.min
-import kotlin.math.sin
 
 /**
  * Interactive orthographic 3D wall model, rendered entirely offline in Compose.
@@ -61,9 +60,10 @@ internal class OrbitView {
     var elevation by mutableStateOf(.65f); private set
     var zoom by mutableStateOf(1f); private set
 
-    fun turn(pan: Offset, scale: Float, rotation: Float) {
-        yaw += rotation + pan.x * .007f
-        elevation = (elevation - pan.y * .004f).coerceIn(.12f, 1.48f)
+    /** The near side of the model follows the finger. A twist of two fingers, in degrees, turns it by the same angle. */
+    fun turn(pan: Offset, scale: Float, twist: Float) {
+        yaw += pan.x * .007f - Math.toRadians(twist.toDouble()).toFloat()
+        elevation = (elevation + pan.y * .004f).coerceIn(.12f, 1.48f)
         zoom = (zoom * scale).coerceIn(.35f, 5f)
     }
 
@@ -72,45 +72,17 @@ internal class OrbitView {
 
 @Composable
 internal fun MeshModelCanvas(faces: List<ModelFace>, view: OrbitView, modifier: Modifier, showLines: Boolean = true) {
+    val bounds = remember(faces) { if (faces.isEmpty()) null else ModelBounds(faces) }
     Canvas(
         modifier.clipToBounds().background(Color(0xFFEDF1E8))
             .pointerInput(view) {
-                detectTransformGestures { _, pan, scale, rotation -> view.turn(pan, scale, rotation) }
+                detectTransformGestures { _, pan, scale, twist -> view.turn(pan, scale, twist) }
             }
     ) {
-        if (faces.isNotEmpty()) {
-            val cosYaw = cos(view.yaw.toDouble())
-            val sinYaw = sin(view.yaw.toDouble())
-            val cosEl = cos(view.elevation.toDouble())
-            val sinEl = sin(view.elevation.toDouble())
-            fun transform(p: Point3d): Triple<Float, Float, Float> {
-                val xx = p.x * cosYaw - p.y * sinYaw
-                val yy = p.x * sinYaw + p.y * cosYaw
-                return Triple(xx.toFloat(),
-                    (yy * sinEl - p.z * cosEl).toFloat(),
-                    (yy * cosEl + p.z * sinEl).toFloat())
-            }
-            data class TransformedFace(
-                val polygon: List<Triple<Float, Float, Float>>,
-                val shape: ModelFace,
-                val depth: Float
-            )
-            val transformed = faces.map { face ->
-                val points = face.corners.map(::transform)
-                TransformedFace(points, face, points.map { it.third }.average().toFloat())
-            }
-            val all = transformed.flatMap { it.polygon }
-            val minX = all.minOf { it.first }
-            val maxX = all.maxOf { it.first }
-            val minY = all.minOf { it.second }
-            val maxY = all.maxOf { it.second }
-            val fit = min(
-                (size.width * .86f) / (maxX - minX).coerceAtLeast(.1f),
-                (size.height * .86f) / (maxY - minY).coerceAtLeast(.1f)
-            ).coerceAtMost(160f)
-            val scale = fit * view.zoom
-            val midX = (minX + maxX) / 2
-            val midY = (minY + maxY) / 2
+        if (bounds != null) {
+            val camera = OrbitCamera(view.yaw.toDouble(), view.elevation.toDouble(), bounds.center)
+            val scale = min(size.width, size.height) * .48 / bounds.radius.coerceAtLeast(.1) * view.zoom
+            val seen = faces.map { face -> face to face.corners.map(camera::see) }
             val firstFloor = listOf(
                 Color(0xFFC5D1BC), Color(0xFFA9BAA0), Color(0xFFD9E2D2),
                 Color(0xFF93A58B), Color(0xFFE3EADA), Color(0xFF879C7F)
@@ -120,16 +92,16 @@ internal fun MeshModelCanvas(faces: List<ModelFace>, view: OrbitView, modifier: 
                 Color(0xFF678D78), Color(0xFFBCD5C0), Color(0xFF587A6B)
             )
             // Painter ordering: back surfaces first for a translucent-free preview.
-            transformed.sortedByDescending { it.depth }.forEach { entry ->
+            seen.sortedByDescending { (_, corners) -> corners.sumOf { it.distance } / corners.size }.forEach { (face, corners) ->
                 val path = Path()
-                entry.polygon.forEachIndexed { i, point ->
-                    val x = size.width / 2 + (point.first - midX) * scale
-                    val y = size.height / 2 + (point.second - midY) * scale
+                corners.forEachIndexed { i, point ->
+                    val x = (size.width / 2 + point.right * scale).toFloat()
+                    val y = (size.height / 2 + point.down * scale).toFloat()
                     if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
                 path.close()
-                val palette = if (entry.shape.floorIndex % 2 == 0) firstFloor else secondFloor
-                drawPath(path, palette[entry.shape.shade % palette.size])
+                val palette = if (face.floorIndex % 2 == 0) firstFloor else secondFloor
+                drawPath(path, palette[face.shade % palette.size])
                 if (showLines) {
                     drawPath(path, Color(0xFF234653), style = androidx.compose.ui.graphics.drawscope.Stroke(
                         width = 1.15.dp.toPx()

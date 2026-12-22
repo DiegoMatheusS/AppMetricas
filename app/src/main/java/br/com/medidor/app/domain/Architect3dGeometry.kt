@@ -54,6 +54,9 @@ object Architect3dGeometry {
     /**
      * Creates 6 faces for each wall solid, with physical 14cm preview thickness.
      * A separate origin is used for each floor to center imported image coordinates.
+     *
+     * In meters, with x to the right of the plan, y to its top and z up. The plan counts y downwards, and keeping
+     * that here would build the mirror image of the project. Corners turn counterclockwise as seen from outside.
      */
     fun model(plan: ArchitectPlan, allFloors: Boolean): List<ModelFace> {
         val result = mutableListOf<ModelFace>()
@@ -84,7 +87,7 @@ object Architect3dGeometry {
                     val localX = a.first - origin.first + ux * distance + perpendicularX * side
                     val localY = a.second - origin.second + uy * distance + perpendicularY * side
                     val rotated = PlanFloorPose.rotate(localX, localY, rotation)
-                    return Point3d(rotated.first + offsetX, rotated.second + offsetY, zBase + z)
+                    return Point3d(rotated.first + offsetX, -(rotated.second + offsetY), zBase + z)
                 }
 
                 for (piece in wallPieces(floor, wallIndex)) {
@@ -100,12 +103,12 @@ object Architect3dGeometry {
                     val q1 = corner(t, 1.0, low)
                     val q2 = corner(t, 1.0, high)
                     val q3 = corner(f, 1.0, high)
-                    result += ModelFace(listOf(p0, p1, p2, p3), index, 0)
-                    result += ModelFace(listOf(q1, q0, q3, q2), index, 1)
-                    result += ModelFace(listOf(q0, p0, p3, q3), index, 2)
-                    result += ModelFace(listOf(p1, q1, q2, p2), index, 3)
-                    result += ModelFace(listOf(p3, p2, q2, q3), index, 4)
-                    result += ModelFace(listOf(q0, q1, p1, p0), index, 5)
+                    result += ModelFace(listOf(p1, p0, p3, p2), index, 0)
+                    result += ModelFace(listOf(q0, q1, q2, q3), index, 1)
+                    result += ModelFace(listOf(p0, q0, q3, p3), index, 2)
+                    result += ModelFace(listOf(q1, p1, p2, q2), index, 3)
+                    result += ModelFace(listOf(p2, p3, q3, q2), index, 4)
+                    result += ModelFace(listOf(q1, q0, p0, p1), index, 5)
                 }
             }
         }
