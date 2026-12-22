@@ -13,10 +13,12 @@ object RoomFloor {
 
     /** Small rooms do not need more than half a centimeter for each pixel. */
     private const val FINEST = 200.0
+    private const val ROUNDING = .001
 
     /**
      * Replaces the plan of [floor], keeping its title and position. The scanned corners become the lines of the walls, so every
-     * length and the area stay as they were measured. The image still has to be drawn and set.
+     * length and the area stay as they were measured, with the doors and windows in their places. The image still has to be
+     * drawn and set.
      */
     fun convert(room: RoomShape, name: String, floor: PlanFloor): PlanFloor {
         val left = room.corners.minOf { it.x } - MARGIN_METERS
@@ -38,7 +40,20 @@ object RoomFloor {
             wallHeightMeters = (room.height * 100).roundToInt() / 100.0,
             walls = room.walls.map { (a, b) -> PlanWall(place(a), place(b)) }
         )
-        return PlanRooms.find(drawn).all.maxByOrNull { it.areaM2 }?.let { PlanRooms.rename(drawn, it, name) } ?: drawn
+        val named = PlanRooms.find(drawn).all.maxByOrNull { it.areaM2 }?.let { PlanRooms.rename(drawn, it, name) } ?: drawn
+        return room.openings.fold(named) { plan, opening ->
+            val next = placed(plan, room.wallLengths[opening.wall], opening)
+            // The plan has no place for one window above another.
+            if (FloorPlanMath.canAddOpening(plan, next)) plan.copy(openings = plan.openings + next) else plan
+        }
+    }
+
+    /** The walls of the plan are rounded, so an opening from side to side or up to the ceiling has to shrink a little. */
+    private fun placed(plan: PlanFloor, wallLength: Double, opening: RoomOpening): PlanOpening {
+        val start = opening.start.coerceAtLeast(ROUNDING)
+        val end = opening.end.coerceAtMost(wallLength - ROUNDING)
+        return PlanOpening(opening.wall, opening.type, (start + end) / 2 / wallLength, end - start, opening.sill,
+            opening.height.coerceAtMost(plan.wallHeightMeters - opening.sill))
     }
 
     /** Where to draw the lines of the squares, in pixels: first the vertical ones, then the horizontal ones. */

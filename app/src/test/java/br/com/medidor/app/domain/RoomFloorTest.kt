@@ -23,6 +23,30 @@ class RoomFloorTest {
         assertEquals(PlanTool.ADJUST, PlanTool.starting(floor.copy(imageFile = "a.jpg")))
     }
 
+    @Test fun doorsAndWindowsStayWhereTheyWereMarked() {
+        val door = RoomOpening(0, OpeningType.DOOR, .5, .8, 0.0, 2.1)
+        val window = RoomOpening(5, OpeningType.WINDOW, 1.0, 1.5, .9, 1.2)
+        val floor = RoomFloor.convert(corner.copy(openings = listOf(door, window)), "Sala", PlanFloor("Térreo"))
+        assertEquals(listOf(OpeningType.DOOR to 0, OpeningType.WINDOW to 5), floor.openings.map { it.type to it.wallIndex })
+        listOf(door, window).zip(floor.openings).forEach { (marked, drawn) ->
+            val range = FloorPlanMath.openingRange(floor, drawn)!!
+            assertEquals(marked.start, range.start, .002)
+            assertEquals(marked.end, range.endInclusive, .002)
+            assertEquals(marked.sill, drawn.sillMeters, 1e-9)
+            assertEquals(marked.height, drawn.heightMeters, 1e-9)
+        }
+        assertEquals("Sala", floor.roomNames.single().name)
+    }
+
+    @Test fun anOpeningOfTheWholeWallFitsAndOneAboveAnotherIsLeftOut() {
+        val whole = RoomOpening(1, OpeningType.DOOR, 0.0, 2.0, 0.0, 2.684)
+        val low = RoomOpening(0, OpeningType.WINDOW, 1.0, 1.0, .3, .5)
+        val floor = RoomFloor.convert(corner.copy(openings = listOf(whole, low, low.copy(sill = 1.5))), "Sala", PlanFloor("Térreo"))
+        assertEquals(listOf(1, 0), floor.openings.map { it.wallIndex })
+        assertEquals(2.0, floor.openings.first().widthMeters, .003)
+        assertEquals(.3, floor.openings.last().sillMeters, 0.0)
+    }
+
     @Test fun cornersKeepTheirPlaceSeenFromAbove() {
         val floor = RoomFloor.convert(corner, "", PlanFloor("Térreo"))
         // One meter of space around: the first corner is the upper-left one of the sheet of 7 by 6 m.

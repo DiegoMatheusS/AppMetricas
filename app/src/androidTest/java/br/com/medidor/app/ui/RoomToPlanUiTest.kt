@@ -10,6 +10,8 @@ import br.com.medidor.app.data.MeasurementPreferences
 import br.com.medidor.app.data.RoomScan
 import br.com.medidor.app.data.RoomScanStore
 import br.com.medidor.app.domain.FloorPlanMath
+import br.com.medidor.app.domain.OpeningType
+import br.com.medidor.app.domain.RoomOpening
 import br.com.medidor.app.domain.RoomPoint
 import br.com.medidor.app.domain.RoomShape
 import org.junit.After
@@ -34,7 +36,8 @@ class RoomToPlanUiTest {
         previous = projects.activeId()
         rooms.list().forEach { rooms.delete(it.id) }
         rooms.save(RoomScan(NAME, 1_766_000_000_000, RoomShape(listOf(
-            RoomPoint(0.0, 0.0), RoomPoint(5.0, 0.0), RoomPoint(5.0, 4.0), RoomPoint(0.0, 4.0)), 2.6), .03))
+            RoomPoint(0.0, 0.0), RoomPoint(5.0, 0.0), RoomPoint(5.0, 4.0), RoomPoint(0.0, 4.0)), 2.6, listOf(
+            RoomOpening(0, OpeningType.DOOR, .5, .8, 0.0, 2.1), RoomOpening(2, OpeningType.WINDOW, 1.0, 2.0, .9, 1.2))), .03))
     }
 
     @After fun removeWhatTheTestCreated() {
@@ -61,6 +64,7 @@ class RoomToPlanUiTest {
             assertEquals(5.0, FloorPlanMath.wallLengthMeters(floor, floor.walls[0])!!, .01)
             assertEquals(4.0, FloorPlanMath.wallLengthMeters(floor, floor.walls[1])!!, .01)
             assertEquals(2.6, floor.wallHeightMeters, 1e-6)
+            assertEquals(listOf(OpeningType.DOOR to 0, OpeningType.WINDOW to 2), floor.openings.map { it.type to it.wallIndex })
             assertNotNull("A folha quadriculada precisa abrir", plans.readImage(floor.imageFile))
             assertEquals("O cômodo escaneado continua salvo", 1, rooms.list().size)
         } finally {

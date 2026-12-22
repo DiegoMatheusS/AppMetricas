@@ -31,6 +31,8 @@ internal object PlanImageRecognition {
     private const val MAX_PIXELS_PER_METER = 120.0
     /** Degrees. Turning blurs the lines, so an almost straight photo is read as it is. */
     private const val MIN_TILT = .4
+    /** A plan has far fewer. More than this comes from the texture of something else. */
+    private const val MAX_STROKES = 1000
 
     fun detect(bitmap: Bitmap, floor: PlanFloor): PlanRecognitionDraft {
         NativeVision.requireAvailable()
@@ -164,6 +166,7 @@ internal object PlanImageRecognition {
         val lines = scope.own(Mat())
         Imgproc.HoughLinesP(mask, lines, 1.0, Math.PI / 360, 35, .6 * pixelsPerMeter, .08 * pixelsPerMeter)
         (0 until lines.rows()).map { lines.get(it, 0) }.map { PixelSegment(PlanPixel(it[0], it[1]), PlanPixel(it[2], it[3])) }
+            .sortedByDescending { it.vector.length }.take(MAX_STROKES)
     }
 
     private fun raster(mat: Mat) = PlanRaster(mat.cols(), mat.rows(), ByteArray(mat.cols() * mat.rows()).also { mat.get(0, 0, it) })

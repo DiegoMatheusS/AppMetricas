@@ -107,6 +107,6 @@ private fun RoomScanDetail(saved: SavedRoomScan, store: RoomScanStore, onChanged
             "Portas e janelas" to (ScanText.count(room.openings) ?: "nenhuma marcada"))
         ScanNote("Medidas estimadas. Ao voltar ao primeiro canto, a diferença foi de ${ScanText.length(scan.closingGap)}. " +
             (if (room.openings.isEmpty()) "" else "A área das paredes já desconta portas e janelas. ") +
-            "No Modo Arquiteto você acrescenta as aberturas e exporta em PDF ou DXF.")
+            "“Editar planta” leva tudo para o Modo Arquiteto, onde você corrige, vê em 3D e exporta em PDF ou DXF.")
     }
 }
