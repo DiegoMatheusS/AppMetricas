@@ -56,7 +56,7 @@ internal class ArEdgeWorker(context: Context) : Closeable {
             guarded {
                 val picture = request.snapshot.picture
                 var corners: List<Pair<Double, Double>>? = null
-                imageMillis = timed { corners = EdgeCorners { region, touch -> edges.mask(picture, region, touch) }.find(picture, request.target, request.near) }
+                imageMillis = timed { corners = EdgeCorners { region, touch -> edges.mask(picture, region, touch) }.find(picture, request.target, request.near)?.corners }
                 answer.set(Answer(request, corners))
             }
             busy = false

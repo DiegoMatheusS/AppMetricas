@@ -20,18 +20,18 @@ class EdgePictureTest {
         val picture = gray(8, 6, padding = 5) { x, y -> x * 20 + y }
         assertEquals(7 * 20 + 5, picture.luma(7, 5))
         val color = FloatArray(3)
-        picture.read(7.5, 5.5, color)
+        picture.read(7.5, 5.5, 1.0, color)
         assertArrayEquals(FloatArray(3) { 145f / 255 }, color, 1e-4f)
     }
 
     @Test fun brightnessIsReadBetweenThePixels() {
         val picture = gray(8, 6) { x, _ -> x * 20 }
         val color = FloatArray(3)
-        picture.read(3.0, 2.0, color)
+        picture.read(3.0, 2.0, 1.0, color)
         assertEquals(50f / 255, color[0], 1e-4f)
-        picture.read(-40.0, 2.0, color)
+        picture.read(-40.0, 2.0, 1.0, color)
         assertEquals(0f, color[0], 1e-4f)
-        picture.read(90.0, 2.0, color)
+        picture.read(90.0, 2.0, 1.0, color)
         assertEquals(140f / 255, color[0], 1e-4f)
     }
 
@@ -41,7 +41,7 @@ class EdgePictureTest {
         val picture = YuvPicture(4, 4, YuvPicture.Plane(ByteArray(16) { 76 }, 4, 1),
             YuvPicture.Plane(shared.copyOfRange(0, 7), 4, 2), YuvPicture.Plane(shared.copyOfRange(1, 8), 4, 2))
         val color = FloatArray(3)
-        picture.read(3.5, 3.5, color)
+        picture.read(3.5, 3.5, 1.0, color)
         assertArrayEquals(floatArrayOf(1f, 0f, 0f), color, .01f)
     }
 
@@ -69,8 +69,36 @@ class EdgePictureTest {
                 (depth(region.left + (index % 256 + .5) * region.width / 256, region.top + (index / 256 + .5) * region.height / 256) + 4)
                     .coerceIn(-6.0, 6.0).toFloat()
             }, region)
-        }.find(picture, 300.0 to 200.0)!!
+        }.find(picture, 300.0 to 200.0)!!.corners
         assertEquals(4, corners.size)
         for (corner in sheet) assertTrue("$corner em $corners", corners.minOf { hypot(it.first - corner.first, it.second - corner.second) } < .5)
+    }
+
+    @Test fun photographsAreReadBetweenTheirPixels() {
+        val red = 0xFFFF0000.toInt()
+        val blue = 0xFF0000FF.toInt()
+        val picture = PixelPicture(8, 8, IntArray(64) { if (it % 8 < 4) red else blue })
+        val color = FloatArray(3)
+        picture.read(4.0, 4.0, 1.0, color)
+        assertArrayEquals(floatArrayOf(.5f, 0f, .5f), color, .001f)
+        picture.read(1.5, 30.0, 1.0, color)
+        assertArrayEquals(floatArrayOf(1f, 0f, 0f), color, .001f)
+        assertEquals(76, picture.luma(0, 0))
+        assertEquals(29, picture.luma(7, 7))
+    }
+
+    @Test fun detailsSmallerThanTheStepAreAveraged() {
+        val picture = PixelPicture(16, 16, IntArray(256) { if ((it % 16 + it / 16) % 2 == 0) -1 else 0xFF000000.toInt() })
+        val color = FloatArray(3)
+        for (step in listOf(2.0, 3.5, 4.0)) {
+            picture.read(7.5, 8.5, step, color)
+            assertArrayEquals(FloatArray(3) { .5f }, color, .01f)
+        }
+        // The halves keep the position of what is in the photograph.
+        val edge = PixelPicture(64, 64, IntArray(4096) { if (it % 64 < 32) -1 else 0xFF000000.toInt() })
+        edge.read(32.0, 20.0, 4.0, color)
+        assertEquals(.5f, color[0], .01f)
+        edge.read(28.0, 20.0, 4.0, color)
+        assertEquals(1f, color[0], .01f)
     }
 }

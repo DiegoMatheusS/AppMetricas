@@ -11,6 +11,7 @@ import br.com.medidor.app.domain.ArMeasurementStability
 import br.com.medidor.app.domain.AutomaticContourGeometry
 import br.com.medidor.app.domain.ContourEdgeRefinement
 import br.com.medidor.app.domain.LiveShapeTracker
+import br.com.medidor.app.domain.MeasuredSurface
 import br.com.medidor.app.domain.MeasurementMargin
 import br.com.medidor.app.domain.MeshGeometry
 import br.com.medidor.app.domain.Point3d
@@ -163,8 +164,11 @@ internal class ArMeasurementRenderer(
     private var viewportHeight = 1
     private var notice: String? = null
     private var selectedView: PointF? = null
-    /** Where the touch was, roughly, until the object under it is recognized. */
-    private var selectedPlace: Point3d? = null
+    /**
+     * The point of the object that was touched or aimed at. It stays on the object while the camera
+     * moves, so a part or a neighbour of the object does not take its place.
+     */
+    private var objectPlace: Point3d? = null
     /** Contour of the chosen tank; other objects are shown by their corners. */
     private var selectedTrace = emptyList<PointF>()
     private var selectionSerial = 0L
@@ -256,7 +260,7 @@ internal class ArMeasurementRenderer(
 
     fun clear() {
         selectedView = null
-        selectedPlace = null
+        objectPlace = null
         selectedTrace = emptyList()
         edit.set(null)
         anchors.forEach { anchor ->
@@ -379,7 +383,7 @@ internal class ArMeasurementRenderer(
                 clear()
                 automatic = true
                 selectedView = selected
-                selectedPlace = direction(selected.let { PointF(it.x * viewportWidth, it.y * viewportHeight) })
+                objectPlace = direction(selected.let { PointF(it.x * viewportWidth, it.y * viewportHeight) })
                     ?.let { Point3d(cameraPosition.x + it.x, cameraPosition.y + it.y, cameraPosition.z + it.z) }
                 selectionSerial++
                 lastAnalysis = 0L; lastAnalysisTimestamp = 0L
@@ -464,6 +468,7 @@ internal class ArMeasurementRenderer(
                 return
             }
             measureOutline(frame, sight, outline.corners, now)
+            selectedView?.let { keepPlace(sight, PointF(it.x * viewportWidth, it.y * viewportHeight)) }
         } catch (_: NotYetAvailableException) {
             rejectAutomatic("Preparando a imagem da câmera…")
         }
@@ -473,14 +478,14 @@ internal class ArMeasurementRenderer(
     private fun requestEdges(edges: ArEdgeWorker, frame: Frame, now: Long) {
         val interval = if (edgeMisses < EDGE_PATIENCE) EDGE_INTERVAL_MILLIS else IDLE_EDGE_INTERVAL_MILLIS
         if (edges.busy || now - edgesAskedAt < interval || frame.timestamp <= edgesTimestamp) return
-        val at = selectedView?.let { PointF(it.x * viewportWidth, it.y * viewportHeight) } ?: center()
-        val target = toImage(frame, listOf(at)).single()
+        val outline = visible(live.shape ?: pending.corners)
+        val target = toImage(frame, listOf(edgeTarget(outline))).single()
         // The card is there to be compared with the object, not to be measured.
         if (selectedView == null && referenceInImage(frame, now)?.let { AutomaticContourGeometry.contains(it, target) } == true) {
             edgeMisses = EDGE_PATIENCE
             return
         }
-        val near = toImage(frame, visible(live.shape ?: pending.corners)).takeIf { it.isNotEmpty() }
+        val near = toImage(frame, outline).takeIf { it.isNotEmpty() }
         val snapshot = try {
             frame.acquireCameraImage().use { ArSnapshot(frame, it, sight) }
         } catch (_: NotYetAvailableException) { return }
@@ -501,6 +506,7 @@ internal class ArMeasurementRenderer(
         edgeMisses = 0
         val snapshot = answer.request.snapshot
         measureOutline(frame, snapshot.view, snapshot.toView(answer.corners), now)
+        keepPlace(snapshot.view, snapshot.toView(listOf(answer.request.target)).single())
     }
 
     /** View points where the outline of a tank crosses the vertical and the level line through its [center]. */
@@ -670,14 +676,27 @@ internal class ArMeasurementRenderer(
     /** An object chosen by touch stays chosen while the camera moves around it, even before it is measured. */
     private fun followSelection() {
         if (selectedView == null) return
-        val middle = live.shape?.let(::middle)
-            ?: survey.center
-            ?: pending.corners.takeIf { it.isNotEmpty() }?.let(::middle)
-            ?: selectedPlace ?: return
-        val center = project(middle) ?: return
-        val x = center.x / viewportWidth
-        val y = center.y / viewportHeight
+        val measured = if (tankShape != null) live.shape?.let(::middle) else null
+        val place = (measured ?: objectPlace)?.let(::project) ?: return
+        val x = place.x / viewportWidth
+        val y = place.y / viewportHeight
         if (x in 0f..1f && y in 0f..1f) selectedView = PointF(x, y)
+    }
+
+    /** Moves the chosen point, seen [at] a point of the view, to the surface where the outline is now. */
+    private fun keepPlace(seen: ArCameraView, at: PointF) {
+        val outline = live.shape ?: pending.corners
+        val ray = seen.direction(at) ?: return
+        MeasuredSurface.through(outline)?.intersect(seen.eye, ray)?.let { objectPlace = it }
+    }
+
+    /** In Auto the object being measured is kept while the crosshair is on it. */
+    private fun edgeTarget(outline: List<PointF>): PointF {
+        selectedView?.let { return PointF(it.x * viewportWidth, it.y * viewportHeight) }
+        val crosshair = center()
+        fun pixels(point: PointF) = point.x.toDouble() to point.y.toDouble()
+        val kept = AutomaticContourGeometry.contains(outline.map(::pixels), pixels(crosshair))
+        return objectPlace?.takeIf { kept }?.let(::project) ?: crosshair
     }
 
     /** Keeps the value of the moment on the object while the camera goes on; only the numbers stop changing. */

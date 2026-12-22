@@ -12,6 +12,7 @@ Os controles ficam no painel inferior, com ícones e nomes curtos. Na câmera, *
 
 ## Comportamento técnico
 
+- Em **Objeto**, uma IA no aparelho (MagicTouch) separa do fundo o objeto tocado na fotografia. Quando ela não encontra um objeto inteiro, valem os contornos abaixo.
 - A detecção local usa OpenCV: contraste adaptativo, múltiplos limiares, contornos e segmentos Hough. A análise da fotografia ampliada reprocessa o recorte visível usando os pixels originais. Não cria resolução ou profundidade que a câmera não capturou.
 - Uma transformação única converte coordenadas entre a fotografia, os gestos e as marcações. A escala usa pixels originais e a referência física, nunca pixels de tela.
 - O traçado detalhado controla a seleção e a área automática. Arrastar uma ponta troca a área automática pelo polígono editado pelo usuário.

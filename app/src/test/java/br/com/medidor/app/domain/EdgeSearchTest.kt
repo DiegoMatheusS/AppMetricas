@@ -35,18 +35,39 @@ class EdgeSearchTest {
         for (corner in expected) assertTrue(outline.corners.minOf { hypot(it.first - corner.first, it.second - corner.second) } < 1.0)
     }
 
-    @Test fun aNewObjectIsConfirmedByACloserLook() {
-        assertCorners(sheet, search { _, touch -> under(touch) }.find(640, 480, 300.0 to 200.0))
-        assertEquals(2, regions.size)
-        assertEquals(640.0, regions[0].width, 0.0)
-        assertTrue(regions[1].width < 520)
-        assertEquals(regions[1].width, regions[1].height, 1e-9)
+    @Test fun aNewObjectIsConfirmedByAnotherTouchAndSeenCloser() {
+        val touches = mutableListOf<Pair<Double, Double>>()
+        assertCorners(sheet, search { _, touch -> touches += touch; under(touch) }.find(640, 480, 230.0 to 170.0))
+        assertEquals(listOf(640.0, 640.0), regions.take(2).map { it.width })
+        assertTrue(hypot(touches[1].first - 230, touches[1].second - 170) > 30)
+        assertEquals(3, regions.size)
+        assertTrue(regions[2].width < 520)
+        assertEquals(regions[2].width, regions[2].height, 1e-9)
     }
 
-    @Test fun anAnswerThatChangesWithTheLookIsNotAnObject() {
+    @Test fun aTouchInTheMiddleIsAlsoComparedWithAnotherPlace() {
+        val touches = mutableListOf<Pair<Double, Double>>()
+        val middle = AutomaticContourGeometry.centroid(sheet)!!
+        assertCorners(sheet, search { _, touch -> touches += touch; under(touch) }.find(640, 480, middle))
+        assertTrue(hypot(touches[1].first - middle.first, touches[1].second - middle.second) > 20)
+    }
+
+    @Test fun anAnswerThatChangesWithTheTouchIsNotAnObject() {
+        val touch = 230.0 to 170.0
         val smaller = listOf(260.0 to 180.0, 360.0 to 180.0, 360.0 to 270.0, 260.0 to 270.0)
-        assertNull(search { region, _ -> if (region.width == 640.0) sheet else smaller }.find(640, 480, 300.0 to 200.0))
-        assertNull(search { region, _ -> sheet.takeIf { region.width == 640.0 } }.find(640, 480, 300.0 to 200.0))
+        assertNull(search { _, at -> if (at == touch) sheet else smaller }.find(640, 480, touch))
+        assertNull(search { _, at -> sheet.takeIf { at == touch } }.find(640, 480, touch))
+    }
+
+    @Test fun aPartSeenOnlyFromCloseDoesNotReplaceTheObject() {
+        val part = listOf(210.0 to 150.0, 300.0 to 150.0, 300.0 to 240.0, 210.0 to 240.0)
+        assertCorners(sheet, search { region, _ -> if (region.width == 640.0) sheet else part }.find(640, 480, 230.0 to 170.0))
+    }
+
+    @Test fun theTouchedPartOfTheFollowedObjectIsUsed() {
+        val touches = mutableListOf<Pair<Double, Double>>()
+        search { _, touch -> touches += touch; sheet }.find(640, 480, 230.0 to 170.0, sheet)
+        assertEquals(listOf(230.0 to 170.0), touches)
     }
 
     @Test fun theFollowedObjectNeedsOneLook() {

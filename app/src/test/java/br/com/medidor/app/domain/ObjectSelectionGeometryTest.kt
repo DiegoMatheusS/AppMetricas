@@ -48,4 +48,14 @@ class ObjectSelectionGeometryTest {
         assertTrue(ObjectSelectionGeometry.hits(listOf(outline),p(.5f,.51f),100,100,2.0).isNotEmpty())
         assertTrue(ObjectSelectionGeometry.hits(listOf(outline),p(.5f,.85f),100,100,2.0).isEmpty())
     }
+
+    @Test fun preciseOutlineReplacesTheRoughOneOfTheSameObject() {
+        val inner = rectangle(.4f,.4f,.5f,.5f)
+        val rough = rectangle(.3f,.3f,.69f,.71f)
+        val outer = rectangle(.1f,.1f,.9f,.9f)
+        val precise = rectangle(.302f,.301f,.7f,.7f)
+        assertEquals(listOf(inner,precise,outer),ObjectSelectionGeometry.choices(precise,listOf(inner,rough,outer),800,600))
+        assertEquals(listOf(precise),ObjectSelectionGeometry.choices(precise,emptyList(),800,600))
+        assertEquals(listOf(inner,rough),ObjectSelectionGeometry.choices(null,listOf(inner,rough),800,600))
+    }
 }
