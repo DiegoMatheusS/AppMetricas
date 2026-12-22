@@ -235,6 +235,35 @@ class PointMeasurementUiTest {
         } finally { instrumentation.runOnMainSync { activity.finish() } }
     }
 
+    @Test fun sheetReferenceCalibratesThePhotoWithoutTypingASize() {
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext,MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as ComponentActivity
+        val saved = CopyOnWriteArrayList<String>()
+        val photo = Bitmap.createBitmap(800,600,Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(photo).apply {
+            drawColor(android.graphics.Color.DKGRAY)
+            // A4 in landscape: 297 x 210 mm at one pixel per millimeter.
+            drawRect(80f,60f,377f,270f,android.graphics.Paint().apply { color = android.graphics.Color.WHITE })
+        }
+        try {
+            instrumentation.runOnMainSync {
+                activity.setContent { MedidorTheme { PointPhotoMeasurementScreen(photo,false,{}, { _, value -> saved.add(value) }) } }
+            }
+            waitFor("Foto · Régua")
+            click("Definir escala da foto"); click("Folha A4"); click("Marcar referência")
+            tapPhoto(.1f,.1f); tapPhoto(.471f,.1f); tapPhoto(.471f,.45f); tapPhoto(.1f,.45f)
+            assertNull("A folha não pede um tamanho",node("Quanto mede a linha amarela?"))
+            click("Marcar pontos na foto")
+            waitForPhotoState("Marcação ativa")
+            tapPhoto(.1f,.8f); tapPhoto(.6f,.8f)
+            click("Salvar")
+            instrumentation.waitForIdleSync()
+            assertEquals(1,saved.size)
+            val centimeters = Regex("Distância: ([0-9,]+) cm ").find(saved[0])!!.groupValues[1].replace(',','.').toDouble()
+            assertEquals(40.0,centimeters,.8)
+        } finally { instrumentation.runOnMainSync { activity.finish() } }
+    }
+
     private fun node(text: String): AccessibilityNodeInfo? {
         val root = instrumentation.uiAutomation.rootInActiveWindow ?: return null
         val queue = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
