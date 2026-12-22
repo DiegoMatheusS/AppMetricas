@@ -19,7 +19,10 @@ import br.com.medidor.app.domain.PointMeasurementGeometry
 import br.com.medidor.app.domain.SurfacePlane
 import br.com.medidor.app.domain.NormalizedPoint
 import br.com.medidor.app.domain.KnownSheet
+import br.com.medidor.app.domain.OutlineCorners
 import br.com.medidor.app.domain.OutlineSurvey
+import br.com.medidor.app.domain.OutlineVisibility
+import br.com.medidor.app.domain.PendingOutline
 import br.com.medidor.app.domain.ReferenceSheet
 import br.com.medidor.app.domain.SheetReference
 import br.com.medidor.app.domain.TankShape
@@ -53,7 +56,7 @@ internal data class ArMeasurementFrame(
     val viewportHeight: Int = 1,
     val selectionOutline: List<PointF> = emptyList(),
     val selectionSerial: Long = 0,
-    /** Edges already found in the image while their distance is not known yet. */
+    /** Corners already recognized, joined by straight lines, while the measurement is not known yet. */
     val pendingOutline: List<PointF> = emptyList(),
     /** Card or sheet of known size recognized beside the object. */
     val referenceOutline: List<PointF> = emptyList(),
@@ -86,6 +89,8 @@ internal class ArMeasurementRenderer(
         /** A recognized card only needs to be checked now and then. */
         const val KNOWN_SHEET_INTERVAL_MILLIS = 700L
         const val SUGGESTION_DELAY_MILLIS = 6000L
+        /** Relative uncertainty of the distance from which the measurement is fixed without asking. */
+        const val SURE_ERROR = .02
     }
 
     private val frameValidity = ArFrameValidity()
@@ -112,7 +117,8 @@ internal class ArMeasurementRenderer(
     /** Relative uncertainty of the distance of the outline. */
     private var liveError = 0.0
     private val survey = OutlineSurvey()
-    private var pendingOutline = emptyList<PointF>()
+    private val pending = PendingOutline()
+    private val visibility = OutlineVisibility()
     /** Card or sheet that the person placed beside the object, and where it was found. */
     private var referenceSheet: ReferenceSheet? = null
     private val reference = SheetReference()
@@ -151,8 +157,9 @@ internal class ArMeasurementRenderer(
     private var viewportHeight = 1
     private var notice: String? = null
     private var selectedView: PointF? = null
-    /** World direction of the chosen object, followed until its position is known. */
-    private var selectedRay: Point3d? = null
+    /** Where the touch was, roughly, until the object under it is recognized. */
+    private var selectedPlace: Point3d? = null
+    /** Contour of the chosen tank; other objects are shown by their corners. */
     private var selectedTrace = emptyList<PointF>()
     private var selectionSerial = 0L
     @Volatile var selectionRadiusFraction = .015f
@@ -242,7 +249,7 @@ internal class ArMeasurementRenderer(
 
     fun clear() {
         selectedView = null
-        selectedRay = null
+        selectedPlace = null
         selectedTrace = emptyList()
         edit.set(null)
         anchors.forEach { anchor ->
@@ -254,6 +261,7 @@ internal class ArMeasurementRenderer(
         unknownSince = 0L
         aimHistory.reset()
         polygonMeasure = false
+        visibility.reset()
         tankLine = false
         markedFromDepth = false
         markedDistance = 0.0
@@ -268,7 +276,7 @@ internal class ArMeasurementRenderer(
         live.reset()
         livePose = null
         survey.reset()
-        pendingOutline = emptyList()
+        pending.reset()
         contours.reset()
         anchorStability.reset()
     }
@@ -353,6 +361,7 @@ internal class ArMeasurementRenderer(
                 showUnavailable("Rastreamento dos pontos pausado. Aponte de volta para a superfície.")
                 return
             }
+            releaseWhenGone()
             findReference(frame)
             trackAim(frame)
             val moved = edit.getAndSet(null)
@@ -362,6 +371,8 @@ internal class ArMeasurementRenderer(
                 clear()
                 automatic = true
                 selectedView = selected
+                selectedPlace = direction(selected.let { PointF(it.x * viewportWidth, it.y * viewportHeight) })
+                    ?.let { Point3d(cameraPosition.x + it.x, cameraPosition.y + it.y, cameraPosition.z + it.z) }
                 selectionSerial++
                 lastAnalysis = 0L; lastAnalysisTimestamp = 0L
                 detectAutomatically(frame)
@@ -421,7 +432,7 @@ internal class ArMeasurementRenderer(
                         Coordinates2d.IMAGE_PIXELS, at)
                     contours.at(image, NormalizedPoint(at[0] / image.width, at[1] / image.height), selectionRadiusFraction, tankShape == null)
                 } ?: return@use null
-                if (target != null) selectedTrace = toView(frame, found.trace)
+                if (target != null && tankShape != null) selectedTrace = toView(frame, found.trace)
                 // The contour comes from a reduced frame; recover the edges from the full camera image.
                 val plane = image.planes[0]
                 val brightness = plane.buffer
@@ -430,11 +441,11 @@ internal class ArMeasurementRenderer(
                     ContourEdgeRefinement.refinePoint(point, outwards, image.width, image.height, found.searchRadius, luma)
                 }
                 DetectedOutline(toView(frame,
-                    ContourEdgeRefinement.refine(found.corners, image.width, image.height, found.searchRadius, luma)))
+                    ContourEdgeRefinement.refine(OutlineCorners.simplified(found.corners), image.width, image.height, found.searchRadius, luma)))
             }
             if (outline == null) {
                 selectedTrace = emptyList()
-                pendingOutline = emptyList()
+                pending.miss(now)
                 live.miss(now)
                 notice = if (tankShape == null) "Enquadre um objeto inteiro, com bordas visíveis e fundo contrastante."
                     else "Enquadre o tanque inteiro, visto de lado, com fundo contrastante."
@@ -449,7 +460,6 @@ internal class ArMeasurementRenderer(
                 return
             }
             val center = PointF(centroid.first.toFloat(), centroid.second.toFloat())
-            if (selectedView != null) selectedRay = direction(center)
             measureOutline(frame, outline.corners, center, now)
         } catch (_: NotYetAvailableException) {
             rejectAutomatic("Preparando a imagem da câmera…")
@@ -550,7 +560,8 @@ internal class ArMeasurementRenderer(
         val eye = cameraPosition
         val rays = screen.map { direction(it) ?: return }
         // Outside the part already recognized the plane is only a possibility, so it comes last.
-        val supports = frame.hitTest(center.x, center.y).mapNotNull { hit ->
+        val hits = frame.hitTest(center.x, center.y)
+        val supports = hits.mapNotNull { hit ->
             val plane = hit.trackable as? Plane ?: return@mapNotNull null
             if (plane.trackingState != TrackingState.TRACKING || hit.distance !in .12f..8f) return@mapNotNull null
             plane.isPoseInPolygon(hit.hitPose) to
@@ -560,7 +571,11 @@ internal class ArMeasurementRenderer(
         val placement = survey.observe(OutlineSurvey.Sighting(eye, rays, supports, inside, around,
             direction(center)?.let { reference.surface(eye, it, now) }), now)
         if (placement == null) {
-            pendingOutline = screen
+            // Any idea of the distance keeps the corners in place better than none; it measures nothing.
+            val guess = survey.center?.let { MeshGeometry.distance(it, eye) } ?: hits.firstOrNull {
+                it.distance in .12f..8f && (it.trackable is Plane || it.trackable is DepthPoint)
+            }?.distance?.toDouble() ?: 1.0
+            pending.observe(eye, rays, guess, now)
             val sheet = referenceSheet
             rejectAutomatic(if (sheet != null && reference.corners(now) == null) searching(sheet)
                 else if (survey.center == null) "Bordas encontradas. Mova o celular uns 5 cm para os lados para medir a distância."
@@ -574,12 +589,13 @@ internal class ArMeasurementRenderer(
             rejectAutomatic("Mova a câmera devagar para ver melhor a superfície do objeto.")
             return
         }
-        pendingOutline = emptyList()
+        pending.reset()
         live.observe(local.map { point3d(pose.transformPoint(floatArrayOf(it[0], 0f, it[2]))) }, now)
         livePose = pose
         liveRaised = placement.support == null
         liveError = placement.error
         notice = null
+        if (live.settled && liveError <= SURE_ERROR) holdMeasurement()
     }
 
     /** World direction, with unit length, of the camera ray through a point of the view. */
@@ -613,11 +629,10 @@ internal class ArMeasurementRenderer(
     /** An object chosen by touch stays chosen while the camera moves around it, even before it is measured. */
     private fun followSelection() {
         if (selectedView == null) return
-        val eye = cameraPosition
-        val middle = live.shape?.let { outline -> Point3d(outline.sumOf { it.x } / outline.size,
-            outline.sumOf { it.y } / outline.size, outline.sumOf { it.z } / outline.size) }
+        val middle = live.shape?.let(::middle)
             ?: survey.center
-            ?: selectedRay?.let { Point3d(eye.x + it.x, eye.y + it.y, eye.z + it.z) } ?: return
+            ?: pending.corners.takeIf { it.isNotEmpty() }?.let(::middle)
+            ?: selectedPlace ?: return
         val center = project(floatPoint(middle)) ?: return
         val x = center.x / viewportWidth
         val y = center.y / viewportHeight
@@ -632,7 +647,17 @@ internal class ArMeasurementRenderer(
         selectedTrace = emptyList()
         live.reset()
         anchorStability.reset()
-        notice = "Medida fixada no objeto. Salve, arraste uma ponta para ajustar ou toque em Voltar para medir de novo."
+        notice = "Medida fixada no objeto. Salve, arraste uma ponta para ajustar ou toque no X para medir outro objeto."
+    }
+
+    /** In Auto the next object is measured as soon as the fixed one is out of sight. */
+    private fun releaseWhenGone() {
+        if (!polygonMeasure || !preferAutomatic || waitForSelection || tankShape != null) return
+        val origin = anchors.firstOrNull()?.pose ?: return
+        val points = corners.map { (x, z) ->
+            project(origin.transformPoint(floatArrayOf(x.toFloat(), 0f, z.toFloat())))?.let { it.x to it.y }
+        }
+        if (visibility.left(points, viewportWidth, viewportHeight, SystemClock.elapsedRealtime())) setAutomatic(true)
     }
 
     /** A corner that is dragged fixes the live outline, so it can be corrected. */
@@ -873,7 +898,7 @@ internal class ArMeasurementRenderer(
         val canConfirm = hasMeasurement && anchorStability.stable && frameValidity.canConfirm(SystemClock.elapsedRealtime())
         val now = SystemClock.elapsedRealtime()
         if (anchors.isNotEmpty() || !automatic && aim != null) unknownSince = 0L
-        else if (unknownSince == 0L && (!automatic || pendingOutline.isNotEmpty())) unknownSince = now
+        else if (unknownSince == 0L && (!automatic || pending.corners.isNotEmpty())) unknownSince = now
         val sheet = referenceSheet
         val dimensionIndex = measuredDimensions.size
         val dimension = tankDimensions.getOrNull(dimensionIndex)
@@ -884,7 +909,7 @@ internal class ArMeasurementRenderer(
             dimension != null && worldPoints.isEmpty() && automatic -> "Enquadre o tanque inteiro para detectar ${dimension.lowercase()}."
             dimension != null && worldPoints.isEmpty() -> "Mire no primeiro extremo de ${dimension.lowercase()} e toque em Marcar."
             dimension != null -> "Mire no extremo oposto, no mesmo eixo, e toque em Marcar."
-            area != null && polygonMeasure -> "Medida fixada. Salve ou toque em Voltar para medir ao vivo de novo."
+            area != null && polygonMeasure -> "Medida fixada no objeto. Salve ou toque no X para medir outro objeto."
             area != null -> "Área fechada. Marque mais cantos, em sequência, ou salve."
             areaMode && corners.size >= 3 -> "As linhas se cruzam. Toque em Voltar e marque os cantos em sequência."
             automatic && selectedView != null -> "Procurando as bordas do objeto escolhido…"
@@ -897,13 +922,14 @@ internal class ArMeasurementRenderer(
             worldPoints.isEmpty() -> "Mire no início da medida e toque em Marcar."
             else -> "Mire no fim: a medida aparece ao vivo. Toque em Marcar para fixar."
         }
-        val highlighted = if (selectedView == null) emptyList() else if (anchors.isEmpty()) selectedTrace
+        val waiting = if (anchors.isEmpty() && automatic) visible(pending.corners) else emptyList()
+        val highlighted = if (selectedView == null) emptyList() else if (anchors.isEmpty()) waiting.ifEmpty { selectedTrace }
             else worldPoints.map(::project).let { projected ->
                     if (projected.any { it == null }) emptyList() else projected.filterNotNull()
                 }
         latest = ArMeasurementFrame(worldPoints.map(::project), sides, area,
             message, dimensionIndex, automatic, canConfirm, viewportWidth, viewportHeight, highlighted, selectionSerial,
-            pendingOutline = if (anchors.isEmpty() && automatic) pendingOutline else emptyList(),
+            pendingOutline = waiting,
             referenceOutline = referenceOutline(now),
             suggestReference = tankShape == null && sheet == null && !hasDepthSensor && unknownSince != 0L &&
                 now - unknownSince >= SUGGESTION_DELAY_MILLIS,
@@ -915,11 +941,15 @@ internal class ArMeasurementRenderer(
         publish(latest)
     }
 
-    private fun distanceTo(points: List<Point3d>): Double? {
-        if (points.isEmpty()) return null
-        val middle = Point3d(points.sumOf { it.x } / points.size, points.sumOf { it.y } / points.size, points.sumOf { it.z } / points.size)
-        return MeshGeometry.distance(middle, cameraPosition)
-    }
+    private fun middle(points: List<Point3d>) =
+        Point3d(points.sumOf { it.x } / points.size, points.sumOf { it.y } / points.size, points.sumOf { it.z } / points.size)
+
+    private fun distanceTo(points: List<Point3d>): Double? =
+        if (points.isEmpty()) null else MeshGeometry.distance(middle(points), cameraPosition)
+
+    /** Where the [points] are in the view, or nothing when any of them is behind the camera. */
+    private fun visible(points: List<Point3d>): List<PointF> =
+        points.map { project(floatPoint(it)) ?: return emptyList() }
 
     /** The outline lives in world coordinates, so the lines stay on the object between analyses. */
     private fun publishLive(outline: List<Point3d>) {
@@ -943,14 +973,17 @@ internal class ArMeasurementRenderer(
         val message = warning ?: if (dimension != null) {
             if (canConfirm) "Medindo $dimension ao vivo. Toque em Confirmar para usar esta medida."
             else "Medindo $dimension ao vivo. Continue apontando para o tanque para firmar a medida."
-        } else if (canConfirm) "Medindo ao vivo. Mova a câmera à vontade e toque em Salvar para guardar."
-            else "Medindo ao vivo. Continue apontando para o objeto para firmar a medida."
+        } else if (liveError > SURE_ERROR) "Quase lá. Mova o celular mais um pouco para os lados para fixar a medida."
+            else "Firmando a medida. Continue apontando para o objeto."
+        // Until the readings agree there are only corners and lines; a value that jumps helps nobody.
+        val shown = live.confirmed || dimension != null
         val highlighted = if (selectedView == null || points.any { it == null }) emptyList() else points.filterNotNull()
-        latest = ArMeasurementFrame(points, sides, area, message, measuredDimensions.size, automatic, canConfirm,
+        latest = ArMeasurementFrame(points, if (shown) sides else emptyList(), area.takeIf { shown }, message, measuredDimensions.size, automatic, canConfirm,
             viewportWidth, viewportHeight, highlighted, selectionSerial, live = true,
+            pendingOutline = if (shown || points.any { it == null }) emptyList() else points.filterNotNull(),
             referenceOutline = referenceOutline(SystemClock.elapsedRealtime()), away = distanceTo(outline),
-            margin = sides.maxOrNull()?.let { MeasurementMargin.length(it, away, live.spread, fromDepth, liveError) },
-            areaMargin = area?.let { MeasurementMargin.area(it, away, live.spread, fromDepth, liveError) })
+            margin = sides.maxOrNull()?.takeIf { shown }?.let { MeasurementMargin.length(it, away, live.spread, fromDepth, liveError) },
+            areaMargin = area?.takeIf { shown }?.let { MeasurementMargin.area(it, away, live.spread, fromDepth, liveError) })
         publish(latest)
     }
 
