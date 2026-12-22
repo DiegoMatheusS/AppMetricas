@@ -74,6 +74,16 @@ internal object AimSurface {
         return reach(surface, eye, ray)
     }
 
+    /** What is under the crosshair, of any shape, or null while the trusted [points] do not agree on its distance. */
+    fun target(eye: Point3d, ray: Point3d, points: List<Point3d>): Point3d? {
+        val distances = near(eye, ray, points).map { MeshGeometry.distance(it, eye) }.sorted()
+        if (distances.size < MIN_POINTS) return null
+        val middle = distances[distances.size / 2]
+        if (middle !in NEAREST..FARTHEST || distances.count { abs(it - middle) <= max(.03, middle * .06) } * 2 <= distances.size) return null
+        val along = middle / sqrt(ray.x * ray.x + ray.y * ray.y + ray.z * ray.z)
+        return Point3d(eye.x + ray.x * along, eye.y + ray.y * along, eye.z + ray.z * along)
+    }
+
     /** Trusted points next to the crosshair; a little farther from it when there are few of them. */
     private fun near(eye: Point3d, ray: Point3d, points: List<Point3d>): List<Point3d> {
         val close = points.filter { along(eye, ray, it) >= NEAR }

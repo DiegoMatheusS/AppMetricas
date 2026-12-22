@@ -51,6 +51,7 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
 
     protected abstract val cameraDescription: String
     protected abstract val secondaryLabel: String
+    protected open val secondaryDescription get() = secondaryLabel
     protected abstract val needsDepth: Boolean
     /** What to do when the device lacks ARCore or depth. */
     protected abstract val alternative: String
@@ -132,9 +133,10 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
         }
         addView(status)
         val actions = LinearLayout(context)
-        button(actions, "Voltar", 1f) { finish() }
+        button(actions, "Sair", 1f) { finish() }
         secondary = button(actions, secondaryLabel, 1.2f) { onSecondary() }
         primary = button(actions, guide.frame.primaryLabel, 1.6f) { onPrimary(guide.frame) }
+        secondary.contentDescription = secondaryDescription
         secondary.isEnabled = false
         primary.isEnabled = false
         addView(actions)
@@ -244,7 +246,7 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
         }
     }
 
-    /** Null while ARCore is being installed or when the device cannot estimate depth. */
+    /** Null while ARCore is being installed or when the device lacks the depth that the scanner needs. */
     private fun createSession(): Session? {
         if (ArCoreApk.getInstance().requestInstall(this, !askedForInstall) == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
             askedForInstall = true
@@ -253,7 +255,8 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
         }
         val created = Session(this)
         try {
-            if (needsDepth && !created.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
+            val hasDepth = created.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
+            if (needsDepth && !hasDepth) {
                 created.close()
                 leave("Este aparelho não calcula profundidade. $alternative")
                 return null
@@ -261,7 +264,7 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
             created.configure(Config(created).apply {
                 focusMode = Config.FocusMode.AUTO
                 planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
-                if (needsDepth) depthMode = Config.DepthMode.AUTOMATIC
+                if (hasDepth) depthMode = Config.DepthMode.AUTOMATIC
             })
             return created
         } catch (e: Exception) {

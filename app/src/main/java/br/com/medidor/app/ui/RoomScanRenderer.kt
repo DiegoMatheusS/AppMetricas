@@ -4,6 +4,7 @@ import android.opengl.GLES20
 import android.os.SystemClock
 import br.com.medidor.app.domain.AimHistory
 import br.com.medidor.app.domain.AimRay
+import br.com.medidor.app.domain.LevelSurvey
 import br.com.medidor.app.domain.MeshGeometry
 import br.com.medidor.app.domain.Point3d
 import br.com.medidor.app.domain.RoomAim
@@ -12,7 +13,6 @@ import br.com.medidor.app.domain.RoomPoint
 import br.com.medidor.app.domain.RoomShape
 import br.com.medidor.app.domain.ScanText
 import com.google.ar.core.Anchor
-import com.google.ar.core.Camera
 import com.google.ar.core.Frame
 import com.google.ar.core.Plane
 import com.google.ar.core.Pose
@@ -25,7 +25,7 @@ internal enum class RoomAction(val label: String) {
 
 /** What the screen shows for one camera frame. */
 internal data class RoomScanFrame(
-    override val message: String = "Aponte para o chão e mova o celular devagar.",
+    override val message: String = "Aponte para o chão e dê um passo devagar, para o app conferir a altura.",
     val action: RoomAction = RoomAction.CORNER,
     /** The aim is on a valid place for [action]. */
     val ready: Boolean = false,
@@ -64,6 +64,7 @@ internal class RoomScanRenderer(
 
     private val anchors = mutableListOf<Anchor>()
     private val history = AimHistory()
+    private val levels = LevelSurvey()
     private var floor: Plane? = null
     private var roomHeight: Double? = null
     private var aim: Aim? = null
@@ -109,13 +110,14 @@ internal class RoomScanRenderer(
 
     override fun onWaiting(message: String) {
         history.reset()
+        levels.clear()
         aim = null
         publish(RoomScanFrame(message, corners = corners))
     }
 
     override fun onFrame(session: Session, frame: Frame) {
         // Until the first corner, a lower surface may still show that the first one was a table.
-        floor = if (anchors.isEmpty()) findFloor(session, frame.camera) else floor?.let(::root)
+        floor = if (anchors.isEmpty()) findFloor(session, frame) else floor?.let(::root)
         if (floor == null) {
             publish(RoomScanFrame())
             return
@@ -133,11 +135,19 @@ internal class RoomScanRenderer(
             measures(marked, current), labels(marked, current)))
     }
 
-    private fun findFloor(session: Session, camera: Camera): Plane? = session.getAllTrackables(Plane::class.java).filter {
-        it.trackingState == TrackingState.TRACKING && it.subsumedBy == null &&
-            it.type == Plane.Type.HORIZONTAL_UPWARD_FACING && it.extentX * it.extentZ >= MINIMUM_FLOOR_AREA &&
-            camera.pose.ty() - it.centerPose.ty() in LOWEST_HAND..HIGHEST_HAND
-    }.minByOrNull { it.centerPose.ty() }
+    /** The lowest surface that is also confirmed by the points seen while the person moves. */
+    private fun findFloor(session: Session, frame: Frame): Plane? {
+        val known = floor?.let(::root)
+        if (!timeToCheck()) return known
+        val eye = frame.camera.pose
+        levels.add(Point3d(eye.tx().toDouble(), eye.ty().toDouble(), eye.tz().toDouble()), trustedPoints(frame))
+        val surfaces = session.getAllTrackables(Plane::class.java).filter {
+            it.trackingState == TrackingState.TRACKING && it.subsumedBy == null &&
+                it.type == Plane.Type.HORIZONTAL_UPWARD_FACING && it.extentX * it.extentZ >= MINIMUM_FLOOR_AREA &&
+                eye.ty() - it.centerPose.ty() in LOWEST_HAND..HIGHEST_HAND
+        }
+        return levels.floor(surfaces.map { it.centerPose.ty().toDouble() })?.let { surfaces[it] } ?: known?.takeIf { it in surfaces }
+    }
 
     private fun aim(ray: AimRay, marked: List<RoomPoint>): Aim =
         if (marked.isNotEmpty() && roomHeight == null) aimAtCeiling(ray, marked.first()) else aimAtCorner(ray, marked)
@@ -158,7 +168,7 @@ internal class RoomScanRenderer(
         if (found.tooFar) return Aim(RoomAction.CORNER, "Chegue mais perto do canto.", target)
         if (RoomPath.closes(marked, found.point)) return if (RoomPath.canClose(marked))
             Aim(RoomAction.CLOSE, "Primeiro canto encontrado. Toque em Fechar cômodo.", target, valid = true)
-        else Aim(RoomAction.CLOSE, "As paredes se cruzam. Desfaça o último canto.", target)
+        else Aim(RoomAction.CLOSE, "As paredes se cruzam. Toque em Voltar para retirar o último canto.", target)
         RoomPath.problem(marked, found.point)?.let { return Aim(RoomAction.CORNER, it, target) }
         return Aim(RoomAction.CORNER, when {
             marked.isEmpty() -> "Aponte a mira para um canto do chão e toque em Marcar canto."
