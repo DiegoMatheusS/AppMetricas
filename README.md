@@ -45,7 +45,8 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 - Zoom de precisão de até 6×, deslocamento da planta com dois dedos (ou com um, em Mais > Planta), correção manual de perspectiva para folhas planas e alinhamento entre andares por um ou dois pontos de referência.
 - Maquete geométrica **3D interativa**, com rotação e zoom. Exportação de geometria no formato **OBJ**, sem texturas ou propriedades BIM.
 - Até 20 projetos locais, com criação, duplicação, renomeação, seleção e exclusão confirmada.
-- Relatório PDF A4 do projeto, com os cômodos de cada andar, e backup/restauração local em ZIP, incluindo plantas e histórico de medições.
+- **PDF com a planta desenhada:** uma folha A4 por andar, em escala padronizada (1:50, 1:100…), com paredes na espessura usada na maquete, portas e janelas, comprimentos, nome e área dos cômodos, barra de escala e carimbo. No fim, os quadros de áreas e de portas e janelas. Impressa em tamanho real (100%), a folha pode ser conferida com uma régua. O lado para onde cada porta abre não é registrado, então a porta aparece como vão livre.
+- Backup/restauração local em ZIP, incluindo plantas e histórico de medições.
 
 **Limitações:** o reconhecimento de paredes e aberturas usa contraste, linhas retas e intervalos na planta calibrada. As sugestões precisam ser revisadas. Converter DXF depende da seleção correta da camada e das unidades; outras linhas da camada escolhida também poderão virar paredes. Não há suporte nativo para DWG, IFC ou RVT. A maquete é esquemática, não um projeto executivo nem um modelo BIM certificado. O backup é manual, não criptografado e não possui sincronização em nuvem.
 

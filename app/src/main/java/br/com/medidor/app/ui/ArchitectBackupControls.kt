@@ -31,6 +31,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.OutputStreamWriter
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -83,9 +85,10 @@ internal fun ArchitectBackupControls(project: ArchitectPlan, onRestored: () -> U
                     val name = manager.list().first { it.id == manager.activeId() }.name
                     val out = context.contentResolver.openOutputStream(uri)
                         ?: error("Não foi possível escrever o relatório PDF.")
-                    PdfReportExporter.write(ReportContent.architect(name, project), out)
+                    val today = LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                    PdfReportExporter.write(ReportContent.architect(name, project, today), out)
                 }
-                message = "Relatório do projeto salvo em PDF ($pageCount página(s))."
+                message = "PDF salvo com $pageCount ${if (pageCount == 1) "página" else "páginas"}."
             } catch (e: Exception) {
                 message = "Falha na exportação PDF: ${e.localizedMessage}"
             } finally {
@@ -172,8 +175,8 @@ internal fun ArchitectBackupControls(project: ArchitectPlan, onRestored: () -> U
             saveObj.launch("maquete-medidor.obj")
         }) { Text("Exportar maquete 3D (.obj)") }
         OutlinedButton(enabled = !busy, onClick = {
-            saveProjectPdf.launch("medidor-relatorio-arquiteto.pdf")
-        }) { Text("Exportar relatório do projeto (PDF)") }
+            saveProjectPdf.launch("medidor-planta.pdf")
+        }) { Text("Exportar plantas e áreas (PDF)") }
         UnreadableCopyControls(project, onMessage = { message = it })
         Text("A exportação OBJ contém somente a geometria dos pavimentos do projeto atual. " +
             "Ela não é um scanner 3D nem um modelo CAD certificado.",
