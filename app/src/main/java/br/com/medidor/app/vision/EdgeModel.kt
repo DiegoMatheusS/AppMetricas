@@ -14,7 +14,7 @@ import org.tensorflow.lite.Interpreter
 
 /**
  * Segmentation model that separates the object under a touch, running on the processor of the
- * phone. Create it, use it and close it on the same thread.
+ * phone. Use it from one thread at a time.
  */
 internal class EdgeModel(context: Context) : Closeable {
     private companion object {

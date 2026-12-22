@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -36,11 +37,15 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.medidor.app.domain.*
+import br.com.medidor.app.vision.PhotoEdgeFinder
 import br.com.medidor.app.vision.PhotoObjectScanner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+
+/** A touch that asks for the object at a place of the photograph; [radius] is in its pixels. */
+private class ObjectTouch(val point: NormalizedPoint, val radius: Double)
 
 @Composable
 internal fun InteractiveMeasurementPhoto(
@@ -87,6 +92,10 @@ internal fun InteractiveMeasurementPhoto(
     var selectionIndex by remember(photo) { mutableStateOf(0) }
     var selectionSerial by remember(photo) { mutableStateOf(0) }
     var seedUsed by remember(photo) { mutableStateOf(false) }
+    var objectTouch by remember(photo) { mutableStateOf<ObjectTouch?>(null) }
+    val context = LocalContext.current
+    val edgeFinder = remember(photo) { PhotoEdgeFinder(context.applicationContext, photo) }
+    DisposableEffect(edgeFinder) { onDispose { edgeFinder.close() } }
     var loupe by remember(photo) { mutableStateOf<NormalizedPoint?>(null) }
     val shine = remember { Animatable(1f) }
     val loupeShader = remember(photo) { BitmapShader(photo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
@@ -132,6 +141,7 @@ internal fun InteractiveMeasurementPhoto(
     LaunchedEffect(resetKey) {
         if (resetKey > 0) {
             selected = null; pendingObject = null; matches = emptyList(); objectMode = false; pointMode = false; onAutomaticArea(null)
+            objectTouch = null
         }
     }
     LaunchedEffect(points.size, calibrated) {
@@ -140,15 +150,25 @@ internal fun InteractiveMeasurementPhoto(
             selected = null; pendingObject = null; matches = emptyList(); onAutomaticArea(null)
         }
     }
-    LaunchedEffect(initialSeed, global, areaMode) {
-        if (initialSeed != null && !seedUsed && global.isNotEmpty()) {
-            val found = ObjectSelectionGeometry.hits(global,initialSeed,photo.width,photo.height,
-                maxOf(photo.width,photo.height) * .02,areaMode)
-            if (found.isNotEmpty()) {
-                matches = found; selectionIndex = 0; applySelection(found.first())
-                seedUsed = true
-            }
+    LaunchedEffect(initialSeed, scanning) {
+        if (initialSeed != null && !seedUsed && !scanning) {
+            seedUsed = true
+            objectTouch = ObjectTouch(initialSeed, maxOf(photo.width,photo.height) * .02)
         }
+    }
+    LaunchedEffect(objectTouch) {
+        val touch = objectTouch ?: return@LaunchedEffect
+        onNotice("Procurando as bordas do objeto…")
+        val precise = edgeFinder.find(touch.point)
+        val contours = ObjectSelectionGeometry.hits(detail + global,touch.point,photo.width,photo.height,touch.radius,areaMode)
+        val found = withContext(Dispatchers.Default) { ObjectSelectionGeometry.choices(precise,contours,photo.width,photo.height) }
+        if (found.isEmpty()) onNotice("Não encontrei um objeto inteiro nesse lugar. Toque no meio dele ou use Pontos.")
+        else {
+            matches = found
+            selectionIndex = precise?.let { found.indexOf(it) } ?: 0
+            applySelection(found[selectionIndex])
+        }
+        objectTouch = null
     }
     LaunchedEffect(selectionSerial) {
         if (selected == null) shine.snapTo(1f)
@@ -222,12 +242,8 @@ internal fun InteractiveMeasurementPhoto(
                                 if (selectedPoint != null) {
                                     // A tap on an existing point is inert; drag it to adjust.
                                 } else {
-                                    val scene = (detail + global)
-                                    val found = if (objectMode && (calibrated || !referencePicking))
-                                        ObjectSelectionGeometry.hits(scene,mapped,photo.width,photo.height,
-                                            (pointSize.radiusDp.dp.toPx() / (map().fit * zoom)).toDouble(),areaMode) else emptyList()
-                                    if (found.isNotEmpty()) {
-                                        matches = found; selectionIndex = 0; applySelection(found.first())
+                                    if (objectMode && (calibrated || !referencePicking)) {
+                                        objectTouch = ObjectTouch(mapped,(pointSize.radiusDp.dp.toPx() / (map().fit * zoom)).toDouble())
                                     } else {
                                         val markingReference = !calibrated && referencePicking
                                         val destination = if (markingReference) reference else points

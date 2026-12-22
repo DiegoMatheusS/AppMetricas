@@ -45,13 +45,13 @@ class EdgeModelTest {
             model.warmUp()
             val scene = picture(withSheet = true)
             val edges = EdgeCorners { region, touch -> model.mask(scene, region, touch) }
-            val corners = edges.find(scene, 320.0 to 240.0)
+            val corners = edges.find(scene, 320.0 to 240.0)?.corners
             assertNotNull(corners)
             assertEquals(4, corners!!.size)
             for (corner in sheet) assertTrue("$corner em $corners",
                 corners.minOf { hypot(it.first - corner.first, it.second - corner.second) } < 2)
             // The object is found again near where it was before.
-            assertEquals(4, edges.find(scene, 320.0 to 240.0, corners.map { it.first + 8 to it.second - 6 })?.size)
+            assertEquals(4, edges.find(scene, 320.0 to 240.0, corners.map { it.first + 8 to it.second - 6 })?.corners?.size)
         }
     }
 

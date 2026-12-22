@@ -1,11 +1,14 @@
 package br.com.medidor.app.domain
 
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.sqrt
 
 /**
  * Finds the edges of the object under a touch with a segmentation model that answers for any
  * region of the image. The model always answers something, even for a touch on an empty table, so
- * a new object is only accepted when a closer look from another point of it gives the same shape.
+ * a new object is only accepted when a touch on another point of it gives the same shape.
  */
 internal class EdgeSearch(private val segment: (region: MaskRegion, touch: Pair<Double, Double>) -> ObjectMask) {
     private companion object {
@@ -14,8 +17,9 @@ internal class EdgeSearch(private val segment: (region: MaskRegion, touch: Pair<
         const val SAME = .9
         /** The object may have moved in the image since it was last seen. */
         const val FOLLOWED = .6
-        const val GRID = 64
-        const val POINTS = 120
+        /** Way to the middle of the object, and the shortest one relative to its size, for the other touch. */
+        const val TOWARDS_MIDDLE = .6
+        const val SHORTEST = .15
     }
 
     /**
@@ -24,22 +28,42 @@ internal class EdgeSearch(private val segment: (region: MaskRegion, touch: Pair<
      */
     fun find(width: Int, height: Int, target: Pair<Double, Double>, near: List<Pair<Double, Double>>? = null): MaskOutline.Outline? {
         val known = near?.takeIf { it.size >= 3 }
-        return if (known != null && AutomaticContourGeometry.contains(known, target)) follow(width, height, known) ?: recognize(width, height, target)
-            else recognize(width, height, target) ?: known?.let { follow(width, height, it) }
+        return if (known != null && AutomaticContourGeometry.contains(known, target))
+            follow(width, height, known, target) ?: recognize(width, height, target)
+        else recognize(width, height, target) ?: known?.let { follow(width, height, it, middle(it)) }
     }
 
     private fun recognize(width: Int, height: Int, target: Pair<Double, Double>): MaskOutline.Outline? {
         if (target.first !in 0.0..width.toDouble() || target.second !in 0.0..height.toDouble()) return null
-        val first = MaskOutline.find(segment(MaskRegion.whole(width, height), target), width, height, target) ?: return null
-        val inner = middle(first.trace).takeIf { AutomaticContourGeometry.contains(first.trace, it) } ?: target
-        val second = MaskOutline.find(segment(around(first.trace), inner), width, height, inner) ?: return null
-        return second.takeIf { agreement(first.trace, it.trace) >= SAME }
+        val whole = MaskRegion.whole(width, height)
+        val first = MaskOutline.find(segment(whole, target), width, height, target) ?: return null
+        val other = otherTouch(first.trace, target) ?: return null
+        val second = MaskOutline.find(segment(whole, other), width, height, other) ?: return null
+        if (AutomaticContourGeometry.agreement(first.trace, second.trace) < SAME) return null
+        // Closer, the edges are more precise, but parts of the object may look like objects themselves.
+        val closer = MaskOutline.find(segment(around(first.trace), target), width, height, target)
+        return closer?.takeIf { AutomaticContourGeometry.agreement(first.trace, it.trace) >= SAME } ?: first
     }
 
-    private fun follow(width: Int, height: Int, near: List<Pair<Double, Double>>): MaskOutline.Outline? {
-        val inner = middle(near).takeIf { AutomaticContourGeometry.contains(near, it) } ?: return null
-        val found = MaskOutline.find(segment(around(near), inner), width, height, inner) ?: return null
-        return found.takeIf { agreement(near, it.trace) >= FOLLOWED }
+    /** Another point of the same outline, not too close to the [target]. */
+    private fun otherTouch(outline: List<Pair<Double, Double>>, target: Pair<Double, Double>): Pair<Double, Double>? {
+        val middle = middle(outline)
+        val x = (middle.first - target.first) * TOWARDS_MIDDLE
+        val y = (middle.second - target.second) * TOWARDS_MIDDLE
+        val shortest = sqrt(abs(outline.indices.sumOf { index ->
+            val a = outline[index]
+            val b = outline[(index + 1) % outline.size]
+            a.first * b.second - b.first * a.second
+        }) / 2) * SHORTEST
+        val moves = listOfNotNull((x to y).takeIf { hypot(x, y) >= shortest }) +
+            listOf(shortest to 0.0, -shortest to 0.0, 0.0 to shortest, 0.0 to -shortest)
+        return moves.map { target.first + it.first to target.second + it.second }
+            .firstOrNull { AutomaticContourGeometry.contains(outline, it) }
+    }
+
+    private fun follow(width: Int, height: Int, near: List<Pair<Double, Double>>, touch: Pair<Double, Double>): MaskOutline.Outline? {
+        val found = MaskOutline.find(segment(around(near), touch), width, height, touch) ?: return null
+        return found.takeIf { AutomaticContourGeometry.agreement(near, it.trace) >= FOLLOWED }
     }
 
     private fun around(points: List<Pair<Double, Double>>): MaskRegion {
@@ -50,30 +74,6 @@ internal class EdgeSearch(private val segment: (region: MaskRegion, touch: Pair<
         val side = max(max(right - left, bottom - top), 16.0) * ZOOM
         return MaskRegion((left + right - side) / 2, (top + bottom - side) / 2, side, side)
     }
-
-    /** Area in common over the area of both, 1 when the shapes are equal. */
-    private fun agreement(a: List<Pair<Double, Double>>, b: List<Pair<Double, Double>>): Double {
-        val first = thinned(a)
-        val second = thinned(b)
-        val all = first + second
-        val left = all.minOf { it.first }
-        val top = all.minOf { it.second }
-        val stepX = (all.maxOf { it.first } - left) / GRID
-        val stepY = (all.maxOf { it.second } - top) / GRID
-        var common = 0
-        var either = 0
-        for (row in 0 until GRID) for (column in 0 until GRID) {
-            val point = left + (column + .5) * stepX to top + (row + .5) * stepY
-            val inFirst = AutomaticContourGeometry.contains(first, point)
-            val inSecond = AutomaticContourGeometry.contains(second, point)
-            if (inFirst && inSecond) common++
-            if (inFirst || inSecond) either++
-        }
-        return if (either == 0) 0.0 else common.toDouble() / either
-    }
-
-    private fun thinned(points: List<Pair<Double, Double>>) =
-        if (points.size <= POINTS) points else List(POINTS) { points[it * points.size / POINTS] }
 
     private fun middle(points: List<Pair<Double, Double>>): Pair<Double, Double> =
         AutomaticContourGeometry.centroid(points) ?: (points.map { it.first }.average() to points.map { it.second }.average())

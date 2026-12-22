@@ -11,6 +11,8 @@ internal data class ObjectOutline(val corners: List<NormalizedPoint>, val trace:
 }
 
 internal object ObjectSelectionGeometry {
+    private const val SAME_OBJECT = .85
+
     private fun segmentDistance(x: Double, y: Double, ax: Double, ay: Double, bx: Double, by: Double): Double {
         val dx = bx - ax; val dy = by - ay
         val fraction = if (dx * dx + dy * dy < 1e-12) 0.0 else
@@ -56,6 +58,18 @@ internal object ObjectSelectionGeometry {
                 if (outline.corners.size == 2) PhotoCalibration.distancePixels(outline.corners[0], outline.corners[1], width, height)
                 else area(outline)
             })
+    }
+
+    /**
+     * Outlines to choose from, from the smallest to the largest, with [precise] in place of the
+     * rougher ones of the same object.
+     */
+    fun choices(precise: ObjectOutline?, others: List<ObjectOutline>, width: Int, height: Int): List<ObjectOutline> {
+        if (precise == null) return others
+        fun pixels(outline: ObjectOutline) = outline.trace.map { it.x.toDouble() * width to it.y.toDouble() * height }
+        val shape = pixels(precise)
+        return (others.filter { it.corners.size < 3 || AutomaticContourGeometry.agreement(shape, pixels(it)) < SAME_OBJECT } + precise)
+            .sortedBy { areaPixels(it, width, height) ?: 0.0 }
     }
 
     fun ruler(outline: ObjectOutline, width: Int, height: Int): List<NormalizedPoint> {

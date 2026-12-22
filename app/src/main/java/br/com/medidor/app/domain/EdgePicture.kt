@@ -4,13 +4,19 @@ package br.com.medidor.app.domain
 internal interface EdgePicture {
     val width: Int
     val height: Int
-    /** Red, green and blue from 0 to 1 at a position in pixels, repeating the border outside the image. */
-    fun read(x: Double, y: Double, into: FloatArray)
+    /**
+     * Red, green and blue from 0 to 1 at a position in pixels, repeating the border outside the
+     * image. [step] is the distance to the next reading: smaller details would only be noise.
+     */
+    fun read(x: Double, y: Double, step: Double, into: FloatArray)
     /** Brightness, from 0 to 255, of one pixel. */
     fun luma(x: Int, y: Int): Int
 }
 
-/** Copy of a camera image in the YUV 4:2:0 format, so it can be read after the camera reuses its own. */
+/**
+ * Copy of a camera image in the YUV 4:2:0 format, so it can be read after the camera reuses its own.
+ * These images are small, about the size of the input of the model, and are read as they are.
+ */
 internal class YuvPicture(
     override val width: Int, override val height: Int,
     private val y: Plane, private val u: Plane, private val v: Plane
@@ -21,7 +27,7 @@ internal class YuvPicture(
 
     override fun luma(x: Int, y: Int) = this.y.at(x, y)
 
-    override fun read(x: Double, y: Double, into: FloatArray) {
+    override fun read(x: Double, y: Double, step: Double, into: FloatArray) {
         val column = (x - .5).coerceIn(0.0, width - 1.0)
         val row = (y - .5).coerceIn(0.0, height - 1.0)
         val left = column.toInt()
@@ -43,6 +49,50 @@ internal class YuvPicture(
     }
 }
 
+/** A photograph as ARGB [pixels], row by row. */
+internal class PixelPicture(override val width: Int, override val height: Int, private val pixels: IntArray) : EdgePicture {
+    init { require(width > 0 && height > 0 && pixels.size == width * height) }
+
+    /** The same photograph with half of the size, each pixel the average of four. */
+    private val half: PixelPicture? by lazy {
+        if (width < 4 || height < 4) null else PixelPicture(width / 2, height / 2, IntArray((width / 2) * (height / 2)) { index ->
+            val at = index / (width / 2) * 2 * width + index % (width / 2) * 2
+            var color = 0
+            for (shift in 0..16 step 8) {
+                fun part(pixel: Int) = (pixels[pixel] ushr shift) and 255
+                color = color or ((part(at) + part(at + 1) + part(at + width) + part(at + width + 1) + 2) / 4 shl shift)
+            }
+            color
+        })
+    }
+
+    override fun luma(x: Int, y: Int): Int {
+        val color = pixels[y * width + x]
+        return (299 * ((color ushr 16) and 255) + 587 * ((color ushr 8) and 255) + 114 * (color and 255)) / 1000
+    }
+
+    override fun read(x: Double, y: Double, step: Double, into: FloatArray) {
+        val smaller = if (step >= 2) half else null
+        if (smaller != null) {
+            smaller.read(x / 2, y / 2, step / 2, into)
+            return
+        }
+        val column = (x - .5).coerceIn(0.0, width - 1.0)
+        val row = (y - .5).coerceIn(0.0, height - 1.0)
+        val left = column.toInt()
+        val top = row.toInt()
+        val right = (left + 1).coerceAtMost(width - 1)
+        val bottom = (top + 1).coerceAtMost(height - 1)
+        val shareX = column - left
+        val shareY = row - top
+        for (channel in 0..2) {
+            fun part(x: Int, y: Int) = (pixels[y * width + x] ushr (16 - channel * 8)) and 255
+            into[channel] = (((part(left, top) * (1 - shareX) + part(right, top) * shareX) * (1 - shareY) +
+                (part(left, bottom) * (1 - shareX) + part(right, bottom) * shareX) * shareY) / 255).toFloat()
+        }
+    }
+}
+
 /** Input of the segmentation model: colours of a region and a fourth channel that marks the touch. */
 internal object EdgeModelInput {
     const val CHANNELS = 4
@@ -52,13 +102,14 @@ internal object EdgeModelInput {
     fun fill(picture: EdgePicture, region: MaskRegion, touch: Pair<Double, Double>, size: Int, into: FloatArray) {
         require(into.size == size * size * CHANNELS)
         val color = FloatArray(3)
+        val step = minOf(region.width, region.height) / size
         val touchX = (touch.first - region.left) * size / region.width - .5
         val touchY = (touch.second - region.top) * size / region.height - .5
         var index = 0
         for (row in 0 until size) {
             val y = region.top + (row + .5) * region.height / size
             for (column in 0 until size) {
-                picture.read(region.left + (column + .5) * region.width / size, y, color)
+                picture.read(region.left + (column + .5) * region.width / size, y, step, color)
                 into[index++] = color[0]
                 into[index++] = color[1]
                 into[index++] = color[2]
