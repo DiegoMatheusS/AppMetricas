@@ -28,6 +28,9 @@ data class DxfDrawingLayout(
         return PlanPoint((px / width).toFloat().coerceIn(0f,1f),
             (py / height).toFloat().coerceIn(0f,1f))
     }
+    /** Width and height of the whole drawing, for the person to see whether the unit makes sense. */
+    fun meters(unit: DxfDrawingUnit): Pair<Double, Double> = (maxX - minX) * unit.meters to (maxY - minY) * unit.meters
+
     fun imageX(x: Double): Float =
         (80 + (x - minX) * pixelsPerDrawingUnit).toFloat()
     fun imageY(y: Double): Float =
@@ -60,6 +63,10 @@ object DxfWallImport {
         val height = (spanY * scale + 160).toInt().coerceIn(160,2048)
         return DxfDrawingLayout(width,height,minX,minY,maxX,maxY,scale)
     }
+
+    /** The declared unit, unless the drawing would be smaller than a room or larger than a neighborhood. */
+    fun plausible(declared: DxfDrawingUnit?, layout: DxfDrawingLayout): DxfDrawingUnit? =
+        declared?.takeIf { unit -> layout.meters(unit).let { (width, height) -> max(width, height) in 1.0..1000.0 } }
 
     fun layers(lines: List<DxfLine>): Map<String, Int> =
         lines.groupingBy { it.layer }.eachCount().toSortedMap()

@@ -1,6 +1,7 @@
 package br.com.medidor.app.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -119,5 +120,30 @@ EOF
             DxfPreview.parse("0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF")
         }
         assertThrows(IllegalArgumentException::class.java) { DxfPreview.parse("hello") }
+    }
+
+    private fun drawing(header: String) = "0\nSECTION\n2\nHEADER\n${header}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n" +
+        "0\nLINE\n8\nPAREDES\n10\n0\n20\n0\n11\n5\n21\n0\n0\nENDSEC\n0\nEOF\n"
+
+    /** AutoCAD and others write the name of the project, almost always empty, in every file. */
+    @Test fun emptyValuesDoNotShiftTheRestOfTheFile() {
+        val src = drawing("9\n\$PROJECTNAME\n1\n\n9\n\$INSUNITS\n70\n5\n")
+        assertEquals(listOf(DxfLine(0.0, 0.0, 5.0, 0.0, "PAREDES")), DxfPreview.parse(src))
+        assertEquals(DxfDrawingUnit.CENTIMETER, DxfPreview.declaredUnit(src))
+        assertEquals(1, DxfPreview.parse(src.replace("\n", "\r\n")).size)
+    }
+
+    @Test fun unitIsNullWhenTheFileDoesNotTellIt() {
+        assertNull(DxfPreview.declaredUnit(drawing("")))
+        assertNull("0 quer dizer sem unidade", DxfPreview.declaredUnit(drawing("9\n\$INSUNITS\n70\n0\n")))
+        assertNull("Quilômetros", DxfPreview.declaredUnit(drawing("9\n\$INSUNITS\n70\n7\n")))
+    }
+
+    @Test fun aDeclaredUnitIsSuggestedOnlyWhenTheSizeMakesSense() {
+        val layout = DxfWallImport.layout(listOf(DxfLine(0.0, 0.0, 12.0, 0.0), DxfLine(12.0, 0.0, 12.0, 8.0)))
+        assertEquals(DxfDrawingUnit.METER, DxfWallImport.plausible(DxfDrawingUnit.METER, layout))
+        assertNull("Uma casa de 12 mm", DxfWallImport.plausible(DxfDrawingUnit.MILLIMETER, layout))
+        assertNull(DxfWallImport.plausible(null, layout))
+        assertEquals(12.0 to 8.0, layout.meters(DxfDrawingUnit.METER))
     }
 }

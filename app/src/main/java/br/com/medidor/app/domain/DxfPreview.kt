@@ -13,10 +13,32 @@ data class DxfLine(
 )
 
 object DxfPreview {
-    fun parse(text: String): List<DxfLine> {
+    /** Codes and values take turns, one per line. A value can be an empty line, and most CAD programs write some. */
+    private fun groups(text: String): List<Pair<Int, String>> {
         require(text.length <= 4_000_000) { "DXF excede o limite de 4 MB." }
-        val rows = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        val rows = text.removePrefix("\uFEFF").trim().lines()
         require(rows.size % 2 == 0) { "Estrutura DXF ASCII inválida." }
+        return rows.chunked(2) { (code, value) ->
+            (code.trim().toIntOrNull() ?: throw IllegalArgumentException("Grupo DXF inválido.")) to value.trim()
+        }
+    }
+
+    /** The unit that the file declares, if any. It can be wrong: many drawings in meters keep the default of the program. */
+    fun declaredUnit(text: String): DxfDrawingUnit? {
+        val groups = groups(text)
+        if (groups.any { (code, value) -> code == 999 && value.endsWith(PlanDxf.METERS_NOTE) }) return DxfDrawingUnit.METER
+        val variable = groups.indexOfFirst { (code, value) -> code == 9 && value.equals("\$INSUNITS", ignoreCase = true) }
+        return when (groups.getOrNull(variable + 1)?.takeIf { variable >= 0 }?.second?.toIntOrNull()) {
+            1 -> DxfDrawingUnit.INCH
+            2 -> DxfDrawingUnit.FOOT
+            4 -> DxfDrawingUnit.MILLIMETER
+            5 -> DxfDrawingUnit.CENTIMETER
+            6 -> DxfDrawingUnit.METER
+            else -> null
+        }
+    }
+
+    fun parse(text: String): List<DxfLine> {
         val segments = ArrayList<DxfLine>()
         var inEntities = false
         var pendingSection = false
@@ -62,10 +84,7 @@ object DxfPreview {
             layer = "0"
         }
 
-        for (i in rows.indices step 2) {
-            val code = rows[i].toIntOrNull()
-                ?: throw IllegalArgumentException("Grupo DXF inválido.")
-            val value = rows[i+1]
+        for ((code, value) in groups(text)) {
             if (code == 0) {
                 flush()
                 when(value.uppercase()) {

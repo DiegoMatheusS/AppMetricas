@@ -227,6 +227,7 @@ internal fun ProjectPanel(editor: PlanEditorState) {
                 style = MaterialTheme.typography.bodySmall)
         }
         ArchitectProjectControls(editor.manager, onChanged = editor::reload, onError = { editor.message = it })
+        ProjectExportControls(editor.project, editor.manager)
         ArchitectBackupControls(editor.project, onRestored = editor::reload)
     }
 }
