@@ -169,6 +169,6 @@ class ObjectScanTest {
     }
 
     @Test fun showsWholeCentimetersBelowOneMeter() {
-        assertEquals("60 cm × 40 cm × 1,25 m", ObjectScanText.summary(ObjectBox(0.0, 0.0, 0.0, .6, .404, 1.25, 0.0)))
+        assertEquals("60 cm × 40 cm × 1,25 m", ScanText.summary(ObjectBox(0.0, 0.0, 0.0, .6, .404, 1.25, 0.0)))
     }
 }

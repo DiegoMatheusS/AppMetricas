@@ -110,7 +110,7 @@ fun AppShell() {
                     },
                     navigationIcon = {
                         TextButton(onClick = ::goBack) {
-                            Text("‹ Voltar")
+                            Text("‹ Voltar", color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 )
