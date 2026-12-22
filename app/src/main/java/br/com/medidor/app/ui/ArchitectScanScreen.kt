@@ -2,9 +2,9 @@ package br.com.medidor.app.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -40,6 +40,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,7 +59,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.domain.Architect3dGeometry
+import br.com.medidor.app.domain.PlanSheetGeometry
+import br.com.medidor.app.domain.SheetFormat
+import br.com.medidor.app.vision.PlanSheetDetector
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Capture a physical paper floor plan using the live camera preview.
@@ -86,17 +94,27 @@ fun ArchitectScanScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted = it }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val storage = remember(context) { ArchitectPlanStore(context.applicationContext) }
+    var error by remember {
+        mutableStateOf(if (storage.isIntact()) null
+            else "Parte do projeto salvo não pôde ser lida. Veja como proceder no Editor.")
+    }
     var busy by remember { mutableStateOf(false) }
     var confirmOverwrite by remember { mutableStateOf(false) }
     var scanMode by rememberSaveable { mutableStateOf("capture") }
-    var paperWidthText by rememberSaveable { mutableStateOf("21") }
-    var appliedPaperWidth by rememberSaveable { mutableStateOf(21f) }
     var arStatus by remember { mutableStateOf("Aponte para a folha impressa.") }
     var scanInfo by remember { mutableStateOf<String?>(null) }
-    val storage = remember(context) { ArchitectPlanStore(context.applicationContext) }
     var plan by remember { mutableStateOf(storage.load()) }
     val floor = plan.floors.getOrNull(plan.selectedFloor)
+    val sheetWidth = floor?.sheetWidthCm ?: 21.0
+    var paperWidthText by rememberSaveable(floor?.imageFile) {
+        mutableStateOf(sheetWidth.toString().removeSuffix(".0").replace('.', ','))
+    }
+    var appliedPaperWidth by rememberSaveable(floor?.imageFile) { mutableStateOf(sheetWidth.toFloat()) }
+    var draft by remember { mutableStateOf<PlanSheetDraft?>(null) }
+    var sheetFormat by rememberSaveable { mutableStateOf(SheetFormat.A4) }
+    var printedScale by rememberSaveable { mutableStateOf<Int?>(null) }
+    val scope = rememberCoroutineScope()
     val arReady = floor?.calibrated == true && floor.imageFile != null &&
         Architect3dGeometry.model(plan, allFloors = true).isNotEmpty()
     val arMode = scanMode == "ar" && arReady
@@ -107,10 +125,11 @@ fun ArchitectScanScreen(
         }
     }
 
-    DisposableEffect(granted, owner, view, arMode) {
+    val reviewing = draft != null
+    DisposableEffect(granted, owner, view, arMode, reviewing) {
         var disposed = false
         var provider: ProcessCameraProvider? = null
-        if (granted && owner != null && !arMode) {
+        if (granted && owner != null && !arMode && !reviewing) {
             val future = ProcessCameraProvider.getInstance(context)
             future.addListener({
                 if (!disposed) try {
@@ -119,7 +138,7 @@ fun ArchitectScanScreen(
                         setSurfaceProvider(view.surfaceProvider)
                     }
                     val cameraCapture = ImageCapture.Builder()
-                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                         .build()
                     service.unbindAll()
                     service.bindToLifecycle(
@@ -164,37 +183,22 @@ fun ArchitectScanScreen(
                 override fun onImageSaved(
                     outputFileResults: ImageCapture.OutputFileResults
                 ) {
-                    var bitmap: Bitmap? = null
-                    try {
-                        bitmap = SampledPhotos.fromFile(file)
-                        val storage = ArchitectPlanStore(context.applicationContext)
-                        val current = storage.load()
-                        val floorIndex = current.selectedFloor
-                        val floor = current.floors[floorIndex]
-                        val name = storage.saveImage(bitmap)
-                        val floors = current.floors.toMutableList()
-                        floors[floorIndex] = floor.copy(
-                            imageFile = name,
-                            imageWidth = bitmap.width,
-                            imageHeight = bitmap.height,
-                            referenceStart = null,
-                            referenceEnd = null,
-                            walls = emptyList(),
-                            openings = emptyList(),
-                            alignmentPoint = null,
-                            secondAlignmentPoint = null
-                        )
-                        storage.save(current.copy(floors = floors))
-                        plan = storage.load()
-                        scanInfo = "Planta salva. Revise a escala e as paredes para " +
-                            "sobrepor a maquete no papel."
-                        onCaptured()
-                    } catch (e: Exception) {
-                        error = "Falha ao salvar planta: ${e.localizedMessage}"
-                    } finally {
-                        bitmap?.recycle()
-                        file.delete()
-                        busy = false
+                    scope.launch {
+                        try {
+                            draft = withContext(Dispatchers.Default) {
+                                val photo = SampledPhotos.fromFile(file)
+                                // Without a clear outline the person places the corners by hand.
+                                val found = runCatching { PlanSheetDetector.detect(photo) }.getOrNull()
+                                PlanSheetDraft(photo, found ?: PlanSheetGeometry.defaultCorners, found != null)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = "Falha ao abrir a foto: ${e.localizedMessage}"
+                        } finally {
+                            file.delete()
+                            busy = false
+                        }
                     }
                 }
                 override fun onError(
@@ -207,6 +211,55 @@ fun ArchitectScanScreen(
             }
         )
     }
+
+    /** [crop] false keeps the whole photo, for plans that are not on a flat rectangular sheet. */
+    fun saveDraft(crop: Boolean) {
+        val scanned = draft ?: return
+        if (busy) return
+        busy = true
+        error = null
+        val scale = printedScale
+        val format = sheetFormat
+        scope.launch {
+            try {
+                plan = withContext(Dispatchers.Default) {
+                    val photo = scanned.photo
+                    val corners = PlanSheetGeometry.order(scanned.corners, photo.width, photo.height)
+                    val sheet = if (crop) PlanSheetGeometry.orientedSize(format, corners, photo.width, photo.height)
+                        else null
+                    val image = if (sheet == null) photo
+                        else PlanBitmapRectifier.rectify(photo, corners, sheet.widthCm, sheet.heightCm)
+                    try {
+                        val name = storage.saveImage(image)
+                        val current = storage.load()
+                        val floors = current.floors.toMutableList()
+                        floors[current.selectedFloor] = PlanSheetGeometry.replaceImage(
+                            floors[current.selectedFloor], name, image.width, image.height, sheet, scale)
+                        storage.save(current.copy(floors = floors))
+                        storage.load()
+                    } finally { if (image !== photo) image.recycle() }
+                }
+                draft = null
+                scanInfo = if (crop && scale != null)
+                    "Planta salva na escala 1:$scale. Em Revisar, confira uma medida conhecida."
+                else "Planta salva. Toque em Revisar para confirmar a escala e as paredes."
+                onCaptured()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = "Falha ao salvar planta: ${e.localizedMessage}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun discardDraft() {
+        if (busy) return
+        draft = null
+        error = null
+    }
+    BackHandler(enabled = reviewing) { discardDraft() }
 
     fun applyPaperWidth() {
         val newWidth = paperWidthText.replace(',', '.').toFloatOrNull()
@@ -254,7 +307,15 @@ fun ArchitectScanScreen(
                     .semantics { contentDescription = "Visor da planta" },
                 contentAlignment = Alignment.Center
             ) {
-                if (!granted) {
+                val scanned = draft
+                if (scanned != null) {
+                    PlanSheetCorners(scanned) { index, dx, dy ->
+                        // Read the latest draft: several drags can arrive before the next frame.
+                        if (!busy) draft = draft?.let {
+                            it.copy(corners = PlanSheetGeometry.moveCorner(it.corners, index, dx, dy))
+                        }
+                    }
+                } else if (!granted) {
                     Button(onClick = { request.launch(Manifest.permission.CAMERA) },
                         colors = limeButton) { Text("Permitir câmera") }
                 } else if (arMode) {
@@ -268,11 +329,21 @@ fun ArchitectScanScreen(
                 }
             }
             MeasurementDock(
-                title = if (arMode) "Maquete no papel" else "Escanear planta",
-                message = error ?: if (arMode) arStatus
+                title = if (reviewing) "Confira a folha" else if (arMode) "Maquete no papel" else "Escanear planta",
+                message = error ?: draft?.let {
+                    if (it.detected) "Folha encontrada. Se precisar, arraste os cantos para ajustar."
+                    else "Não encontrei a folha inteira. Arraste os cantos até os da folha ou refaça a foto."
+                } ?: if (arMode) arStatus
                     else scanInfo ?: "Enquadre toda a folha dentro das marcas.",
                 modifier = Modifier.heightIn(max = dockLimit).verticalScroll(rememberScrollState()),
-                collapsedAction = if (arMode) null else {
+                collapsedAction = if (reviewing) {
+                    {
+                        Button(enabled = !busy, onClick = { saveDraft(crop = true) },
+                            modifier = Modifier.height(40.dp), colors = limeButton
+                        ) { Text(if (busy) "Salvando..." else "Usar", fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold) }
+                    }
+                } else if (arMode) null else {
                     {
                         Button(
                             enabled = canScan, onClick = { scanPlan() },
@@ -282,61 +353,72 @@ fun ArchitectScanScreen(
                     }
                 }
             ) {
-                if (arMode) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = paperWidthText,
-                            onValueChange = { paperWidthText = it },
-                            label = { Text("Largura da folha (cm)") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedLabelColor = lime,
-                                unfocusedLabelColor = Color.White.copy(alpha = .75f),
-                                focusedBorderColor = lime,
-                                unfocusedBorderColor = Color.White.copy(alpha = .5f),
-                                cursorColor = lime
-                            ),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                        )
-                        Button(onClick = ::applyPaperWidth, colors = limeButton) { Text("Aplicar") }
-                    }
+                if (reviewing) {
+                    PlanSheetActions(
+                        format = sheetFormat, onFormat = { sheetFormat = it },
+                        printedScale = printedScale, onScale = { printedScale = it },
+                        busy = busy, colors = limeButton,
+                        onUse = { saveDraft(crop = true) },
+                        onWholePhoto = { saveDraft(crop = false) },
+                        onRetake = ::discardDraft
+                    )
                 } else {
-                    Button(
-                        enabled = canScan, onClick = { scanPlan() },
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
-                        shape = RoundedCornerShape(12.dp), colors = limeButton
-                    ) { Text(if (busy) "Salvando planta..." else "Escanear planta",
-                        fontWeight = FontWeight.SemiBold) }
-                }
-                MeasurementToolRow(listOf(
-                    MeasureAction("Voltar", icon = MeasureIcon.BACK, action = onBack),
-                    MeasureAction("Câmera", "Câmera para escanear a planta", MeasureIcon.PHOTO,
-                        selected = !arMode) {
-                        scanMode = "capture"
-                        error = null
-                    },
-                    MeasureAction("AR no papel", "Sobrepor a maquete no papel em AR",
-                        MeasureIcon.MODEL, selected = arMode, enabled = !busy) {
-                        if (arReady) {
-                            scanMode = "ar"
-                            error = null
-                        } else {
-                            error = "Para usar AR no papel, escaneie uma planta, " +
-                                "calibre a escala e desenhe as paredes no editor."
+                    if (arMode) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = paperWidthText,
+                                onValueChange = { paperWidthText = it },
+                                label = { Text("Largura da folha (cm)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedLabelColor = lime,
+                                    unfocusedLabelColor = Color.White.copy(alpha = .75f),
+                                    focusedBorderColor = lime,
+                                    unfocusedBorderColor = Color.White.copy(alpha = .5f),
+                                    cursorColor = lime
+                                ),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                            )
+                            Button(onClick = ::applyPaperWidth, colors = limeButton) { Text("Aplicar") }
                         }
-                    },
-                    MeasureAction("Revisar", "Revisar planta em 2D e 3D", MeasureIcon.PLAN,
-                        enabled = !busy, action = onReview),
-                    MeasureAction("Editor", "Abrir editor de plantas", MeasureIcon.EDIT,
-                        enabled = !busy, action = onEdit)
-                ), columns = 5)
+                    } else {
+                        Button(
+                            enabled = canScan, onClick = { scanPlan() },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(12.dp), colors = limeButton
+                        ) { Text(if (busy) "Salvando planta..." else "Escanear planta",
+                            fontWeight = FontWeight.SemiBold) }
+                    }
+                    MeasurementToolRow(listOf(
+                        MeasureAction("Voltar", icon = MeasureIcon.BACK, action = onBack),
+                        MeasureAction("Câmera", "Câmera para escanear a planta", MeasureIcon.PHOTO,
+                            selected = !arMode) {
+                            scanMode = "capture"
+                            error = null
+                        },
+                        MeasureAction("AR no papel", "Sobrepor a maquete no papel em AR",
+                            MeasureIcon.MODEL, selected = arMode, enabled = !busy) {
+                            if (arReady) {
+                                scanMode = "ar"
+                                error = null
+                            } else {
+                                error = "Para usar AR no papel, escaneie uma planta, " +
+                                    "calibre a escala e desenhe as paredes no editor."
+                            }
+                        },
+                        MeasureAction("Revisar", "Revisar planta em 2D e 3D", MeasureIcon.PLAN,
+                            enabled = !busy, action = onReview),
+                        MeasureAction("Editor", "Abrir editor de plantas", MeasureIcon.EDIT,
+                            enabled = !busy, action = onEdit)
+                    ), columns = 5)
+                }
             }
         }
     }

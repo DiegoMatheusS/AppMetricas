@@ -83,7 +83,7 @@ class LocalDocumentsTest {
             val store = ArchitectPlanStore(context)
             val bitmap = Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888)
             val image = try { store.saveImage(bitmap) } finally { bitmap.recycle() }
-            store.save(ArchitectPlan(listOf(PlanFloor("Piso", imageFile = image, imageWidth = 40, imageHeight = 30))))
+            store.save(ArchitectPlan(listOf(PlanFloor("Piso", imageFile = image, imageWidth = 40, imageHeight = 30, sheetWidthCm = 29.7))))
             manager.create("Planta B", true)
             LocalHistory(context).save("Régua", "20 cm")
             val bytes = ByteArrayOutputStream().also { ArchitectBackupManager(context).export(it) }.toByteArray()
@@ -93,6 +93,7 @@ class LocalDocumentsTest {
             assertEquals(setOf("Planta A", "Planta B"), manager.list().map { it.name }.toSet())
             assertEquals("20 cm", LocalHistory(context).load().single().details)
             assertNotNull(store.readImage(store.load().floors.single().imageFile))
+            assertEquals(29.7, store.load().floors.single().sheetWidthCm!!, 1e-9)
             val currentProjects = projects.all
             val currentHistory = history.all
             val invalid = ByteArrayOutputStream().also { output ->
@@ -110,6 +111,61 @@ class LocalDocumentsTest {
             folder.listFiles().orEmpty().filter { it.name !in previousFiles }.forEach { it.delete() }
         }
     }
+
+    /** Runs with the app's own documents and puts them back afterwards. */
+    private fun withDocuments(vararg names: String, block: (Map<String, LocalDocuments>) -> Unit) {
+        val docs = names.associateWith { LocalDocuments(context, it) }
+        val previous = docs.mapValues { it.value.all }
+        try {
+            docs.values.forEach { check(it.edit().clear().commit()) }
+            block(docs)
+        } finally {
+            docs.forEach { (name, store) ->
+                val editor = store.edit().clear()
+                previous.getValue(name).forEach { (key, value) -> editor.putString(key, value) }
+                check(editor.commit())
+            }
+        }
+    }
+
+    @Test fun aDamagedWallDoesNotHideTheProjectAndTheOriginalIsKept() =
+        withDocuments("architect_plan_v1", "unreadable_copies_v1") { docs ->
+            val raw = """{"version":5,"selected":0,"floors":[{"title":"Casa","knownMeters":4,"walls":[
+                {"a":{"x":1.5,"y":0.1},"b":{"x":0.9,"y":0.1}},
+                {"a":{"x":0.1,"y":0.2},"b":{"x":0.9,"y":0.2}}],
+                "openings":[{"wall":1,"type":"DOOR","center":0.5,"width":0.9,"sill":0,"height":2.1}]}]}"""
+            docs.getValue("architect_plan_v1").edit().putString("plan", raw).commit()
+            val store = ArchitectPlanStore(context)
+            val copies = UnreadableCopies(context)
+            val plan = store.load()
+            assertFalse(store.isIntact())
+            assertEquals("Casa", plan.floors.single().title)
+            assertEquals(1, plan.floors.single().walls.size)
+            assertEquals("A porta continua na mesma parede", 0, plan.floors.single().openings.single().wallIndex)
+            assertTrue("Ler não altera nada", copies.list(UnreadableCopies.PROJECT).isEmpty())
+            store.save(plan)
+            assertEquals(listOf(raw), copies.list(UnreadableCopies.PROJECT))
+            assertTrue(store.isIntact())
+            assertEquals(plan, store.load())
+            store.save(plan)
+            assertEquals("Projeto íntegro não gera cópia", 1, copies.list(UnreadableCopies.PROJECT).size)
+        }
+
+    @Test fun unreadableProjectAndHistoryAreKeptBeforeBeingReplaced() =
+        withDocuments("architect_plan_v1", "measurements_v1", "unreadable_copies_v1") { docs ->
+            docs.getValue("architect_plan_v1").edit().putString("plan", "{texto cortado").commit()
+            docs.getValue("measurements_v1").edit().putString("records", "[{\"title\":").commit()
+            val copies = UnreadableCopies(context)
+            ArchitectPlanStore(context).run { save(load()) }
+            LocalHistory(context).save("Régua", "20 cm")
+            assertEquals(listOf("{texto cortado"), copies.list(UnreadableCopies.PROJECT))
+            assertEquals(listOf("[{\"title\":"), copies.list(UnreadableCopies.HISTORY))
+            LocalHistory(context).clear()
+            assertTrue("Apagar o histórico apaga também a cópia", copies.list(UnreadableCopies.HISTORY).isEmpty())
+            assertEquals(1, copies.list(UnreadableCopies.PROJECT).size)
+            repeat(8) { copies.keep(UnreadableCopies.PROJECT, "cópia $it") }
+            assertEquals((3..7).map { "cópia $it" }, copies.list(UnreadableCopies.PROJECT))
+        }
 
     @Test fun encryptedReceiptCacheRejectsTampering() {
         val prefs = context.getSharedPreferences("play_receipt_v1", Context.MODE_PRIVATE)

@@ -4,21 +4,12 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -37,18 +28,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.data.ArchitectProjectManager
@@ -56,15 +39,26 @@ import br.com.medidor.app.domain.ArchitectPlan
 import br.com.medidor.app.domain.FloorPlanMath
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanPoint
-import br.com.medidor.app.domain.PlanWall
 import br.com.medidor.app.domain.PlanRectification
+import br.com.medidor.app.domain.PlanViewport
+import br.com.medidor.app.domain.WallSession
+import br.com.medidor.app.domain.WallStep
+import br.com.medidor.app.domain.PlanSheetGeometry
+import br.com.medidor.app.domain.SheetSize
 import br.com.medidor.app.domain.PlanLandmarkAlignment
 import br.com.medidor.app.domain.DxfWallImport
 import br.com.medidor.app.domain.DxfDrawingUnit
 import android.graphics.Bitmap
-import android.graphics.Paint
-import java.util.Locale
-import kotlin.math.min
+
+/** What a tap on the plan does. */
+private enum class PlanTool { PERSPECTIVE, FIRST_LANDMARK, SECOND_LANDMARK, SCALE, DRAW_WALLS, ADJUST_WALLS }
+
+/** The scale is only offered first while it is missing, so a stray tap cannot change every measurement. */
+private fun startingTool(floor: PlanFloor) = when {
+    !floor.calibrated -> PlanTool.SCALE
+    floor.walls.isEmpty() -> PlanTool.DRAW_WALLS
+    else -> PlanTool.ADJUST_WALLS
+}
 
 /**
  * Non-AI floor editor. No automatic floorplan interpretation/AR tracking here:
@@ -77,13 +71,12 @@ fun ArchitectScreen() {
     val manager = remember(context) { ArchitectProjectManager(context.applicationContext) }
     var activeProjectId by remember { mutableStateOf(manager.activeId()) }
     var project by remember { mutableStateOf(repository.load()) }
-    var editingMode by remember { mutableStateOf("reference") }
+    var tool by remember { mutableStateOf(startingTool(project.floors[project.selectedFloor])) }
     var pending by remember { mutableStateOf<PlanPoint?>(null) }
     var showLines by rememberSaveable { mutableStateOf(true) }
     var showMeasurements by rememberSaveable { mutableStateOf(true) }
     var showAllFloors by rememberSaveable { mutableStateOf(true) }
     var preview3D by rememberSaveable { mutableStateOf(false) }
-    var paperWidthCm by rememberSaveable { mutableStateOf("21") }
     var confirmErase by remember { mutableStateOf(false) }
     var confirmRectify by remember { mutableStateOf(false) }
     var sheetWidth by rememberSaveable { mutableStateOf("21") }
@@ -99,30 +92,39 @@ fun ArchitectScreen() {
 
     val selected = project.selectedFloor
     val current = project.floors[selected]
+    var walls by remember(activeProjectId, selected) { mutableStateOf(WallSession()) }
     var referenceText by remember(activeProjectId, selected) { mutableStateOf(current.knownMeters.toString()) }
+    var paperWidthCm by rememberSaveable(activeProjectId, selected, current.imageFile) {
+        mutableStateOf((current.sheetWidthCm ?: 21.0).toString().removeSuffix(".0").replace('.', ','))
+    }
     var wallHeightText by remember(activeProjectId, selected) { mutableStateOf(current.wallHeightMeters.toString()) }
     var offsetXText by remember(activeProjectId, selected) { mutableStateOf(current.offsetXMeters.toString()) }
     var offsetYText by remember(activeProjectId, selected) { mutableStateOf(current.offsetYMeters.toString()) }
     var rotationText by remember(activeProjectId, selected) { mutableStateOf(current.rotationDegrees.toString()) }
 
-    fun persist(next: ArchitectPlan) {
-        try {
-            repository.save(next)
-            project = next
-            error = null
-        } catch (e: Exception) {
-            error = "Não foi possível salvar o projeto: ${e.localizedMessage}"
-        }
+    fun persist(next: ArchitectPlan): Boolean = try {
+        repository.save(next)
+        project = next
+        error = null
+        true
+    } catch (e: Exception) {
+        error = "Não foi possível salvar o projeto: ${e.localizedMessage}"
+        false
     }
+    fun saveFloor(next: PlanFloor) =
+        persist(project.copy(floors = project.floors.toMutableList().apply { set(selected, next) }))
     fun editFloor(next: PlanFloor) {
-        val updated = project.floors.toMutableList().apply { set(selected, next) }
-        persist(project.copy(floors = updated))
+        val session = walls.record(current, next)
+        if (saveFloor(next)) walls = session
+    }
+    fun editWalls(step: WallStep) {
+        walls = if (step.floor == current || saveFloor(step.floor)) step.session else walls.copy(notice = error)
     }
     fun chooseFloor(index: Int) {
         if (index == selected) return
         pending = null
         perspectiveCorners.clear()
-        editingMode = "reference"
+        tool = startingTool(project.floors[index])
         persist(project.copy(selectedFloor = index))
     }
 
@@ -131,18 +133,8 @@ fun ArchitectScreen() {
             try {
                 val photo = SampledPhotos.fromUri(context.contentResolver, uri)
                 val name = repository.saveImage(photo)
-                editFloor(current.copy(
-                    imageFile = name,
-                    imageWidth = photo.width,
-                    imageHeight = photo.height,
-                    referenceStart = null,
-                    referenceEnd = null,
-                    walls = emptyList(),
-                    openings = emptyList(),
-                    alignmentPoint = null,
-                    secondAlignmentPoint = null
-                ))
-                editingMode = "reference"
+                editFloor(PlanSheetGeometry.replaceImage(current, name, photo.width, photo.height))
+                tool = PlanTool.SCALE
                 perspectiveCorners.clear()
                 pending = null
             } catch (e: Exception) {
@@ -154,13 +146,8 @@ fun ArchitectScreen() {
     fun saveImportedDrawing(image: Bitmap) {
         try {
             val name = repository.saveImage(image)
-            editFloor(current.copy(
-                imageFile = name, imageWidth = image.width, imageHeight = image.height,
-                referenceStart = null, referenceEnd = null,
-                walls = emptyList(), openings = emptyList(),
-                alignmentPoint = null, secondAlignmentPoint = null
-            ))
-            editingMode = "reference"
+            editFloor(PlanSheetGeometry.replaceImage(current, name, image.width, image.height))
+            tool = PlanTool.SCALE
             pending = null
             perspectiveCorners.clear()
         } finally {
@@ -272,13 +259,14 @@ fun ArchitectScreen() {
                                     walls = converted?.walls ?: emptyList(),
                                     openings = emptyList(),
                                     alignmentPoint = null,
-                                    secondAlignmentPoint = null
+                                    secondAlignmentPoint = null,
+                                    sheetWidthCm = null
                                 ))
                                 if (converted != null) {
                                     referenceText = converted.referenceMeters.toString()
-                                    editingMode = "walls"
+                                    tool = PlanTool.DRAW_WALLS
                                 } else {
-                                    editingMode = "reference"
+                                    tool = PlanTool.SCALE
                                 }
                                 pending = null
                                 perspectiveCorners.clear()
@@ -350,20 +338,11 @@ fun ArchitectScreen() {
                 )
                 try {
                     val name = repository.saveImage(corrected)
-                    editFloor(current.copy(
-                        imageFile = name,
-                        imageWidth = corrected.width,
-                        imageHeight = corrected.height,
-                        referenceStart = null,
-                        referenceEnd = null,
-                        alignmentPoint = null,
-                        secondAlignmentPoint = null,
-                        walls = emptyList(),
-                        openings = emptyList()
-                    ))
+                    editFloor(PlanSheetGeometry.replaceImage(current, name, corrected.width, corrected.height,
+                        SheetSize(w, h)))
                     pending = null
                     perspectiveCorners.clear()
-                    editingMode = "reference"
+                    tool = PlanTool.SCALE
                 } finally {
                     corrected.recycle()
                 }
@@ -395,11 +374,10 @@ fun ArchitectScreen() {
         AlertDialog(
             onDismissRequest = { confirmErase = false },
             title = { Text("Apagar paredes deste andar?") },
-            text = { Text("A planta e a referência de escala serão mantidas.") },
+            text = { Text("As portas e janelas saem junto. A planta e a escala serão mantidas.") },
             confirmButton = {
                 TextButton(onClick = {
-                    editFloor(current.copy(walls = emptyList(), openings = emptyList()))
-                    pending = null
+                    editWalls(walls.clear(current))
                     confirmErase = false
                 }) { Text("Apagar paredes") }
             },
@@ -417,23 +395,26 @@ fun ArchitectScreen() {
             "O projeto é salvo offline. AR é experimental. PDF e DXF podem ser usados como referência para modelagem manual.",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+        UnreadableProjectWarning(repository, project)
         ArchitectProjectControls(
             manager = manager,
             onChanged = {
                 activeProjectId = manager.activeId()
                 project = repository.load()
+                walls = WallSession()
                 pending = null
                 perspectiveCorners.clear()
-                editingMode = "reference"
+                tool = startingTool(project.floors[project.selectedFloor])
             },
             onError = { error = it }
         )
-        ArchitectBackupControls(onRestored = {
+        ArchitectBackupControls(project, onRestored = {
             activeProjectId = manager.activeId()
             project = repository.load()
+            walls = WallSession()
             pending = null
             perspectiveCorners.clear()
-            editingMode = "reference"
+            tool = startingTool(project.floors[project.selectedFloor])
             error = null
         })
         Text("Pavimentos", style = MaterialTheme.typography.titleMedium)
@@ -454,7 +435,7 @@ fun ArchitectScreen() {
                     selectedFloor = count
                 ))
                 pending = null
-                editingMode = "reference"
+                tool = PlanTool.SCALE
             }) { Text("+ Andar") }
             OutlinedButton(enabled = project.floors.size < 6, onClick = {
                 val count = project.floors.size
@@ -463,7 +444,7 @@ fun ArchitectScreen() {
                     selectedFloor = count
                 ))
                 pending = null
-                editingMode = "walls"
+                tool = startingTool(current)
             }) { Text("Duplicar") }
         }
         Text("Alinhamento dos pavimentos: ajuste o deslocamento em metros. " +
@@ -596,89 +577,94 @@ fun ArchitectScreen() {
                     error = "Informe uma medida positiva em metros."
                 }
             }) { Text("Aplicar medida de referência") }
+            val adjusting = tool == PlanTool.ADJUST_WALLS && current.walls.isNotEmpty()
+            val drawing = !adjusting && (tool == PlanTool.DRAW_WALLS || tool == PlanTool.ADJUST_WALLS)
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterChip(selected = editingMode == "perspective", onClick = {
-                    editingMode = "perspective"; pending = null; perspectiveCorners.clear()
+                FilterChip(selected = tool == PlanTool.PERSPECTIVE, onClick = {
+                    tool = PlanTool.PERSPECTIVE; pending = null; perspectiveCorners.clear()
                 }, label = { Text("Corrigir perspectiva") })
-                FilterChip(selected = editingMode == "landmark", onClick = {
-                    editingMode = "landmark"; pending = null; perspectiveCorners.clear()
+                FilterChip(selected = tool == PlanTool.FIRST_LANDMARK, onClick = {
+                    tool = PlanTool.FIRST_LANDMARK; pending = null; perspectiveCorners.clear()
                 }, label = { Text("Ponto 1") })
-                FilterChip(selected = editingMode == "landmark2", onClick = {
-                    editingMode = "landmark2"; pending = null; perspectiveCorners.clear()
+                FilterChip(selected = tool == PlanTool.SECOND_LANDMARK, onClick = {
+                    tool = PlanTool.SECOND_LANDMARK; pending = null; perspectiveCorners.clear()
                 }, label = { Text("Ponto 2") })
-                FilterChip(selected = editingMode == "reference", onClick = {
-                    editingMode = "reference"; pending = null
+                FilterChip(selected = tool == PlanTool.SCALE, onClick = {
+                    tool = PlanTool.SCALE; pending = null
                 }, label = { Text("Marcar escala") })
                 FilterChip(
-                    selected = editingMode == "walls",
-                    onClick = { editingMode = "walls"; pending = null },
+                    selected = drawing,
+                    onClick = { tool = PlanTool.DRAW_WALLS; pending = null },
                     enabled = current.calibrated,
                     label = { Text("Desenhar paredes") }
                 )
+                FilterChip(
+                    selected = adjusting,
+                    onClick = { tool = PlanTool.ADJUST_WALLS; pending = null; walls = walls.stopDrawing() },
+                    enabled = current.calibrated && current.walls.isNotEmpty(),
+                    label = { Text("Ajustar paredes") }
+                )
             }
-            Text(
-                when {
-                    editingMode == "perspective" ->
-                        "Marque os cantos da folha nesta ordem: superior esquerdo, superior direito, " +
-                            "inferior direito, inferior esquerdo (${perspectiveCorners.size}/4)."
-                    editingMode == "landmark" ->
-                        "Toque no PRIMEIRO ponto físico correspondente em ambos os pavimentos."
-                    editingMode == "landmark2" ->
-                        "Toque no SEGUNDO ponto correspondente (afastado ao menos 0,5 m do primeiro)."
-                    pending == null && editingMode == "reference" ->
-                        "Toque nos dois extremos da distância conhecida."
-                    pending != null && editingMode == "reference" ->
-                        "Agora toque no segundo extremo da referência."
-                    !current.calibrated -> "Calibre a escala antes de desenhar paredes."
-                    pending == null -> "Toque no início de uma parede."
-                    else -> "Toque no fim da parede. Repita para as demais."
-                },
-                color = MaterialTheme.colorScheme.primary
-            )
-            ZoomablePlanCanvas(
-                bitmap = bitmap,
-                floor = current,
-                pending = pending,
-                perspectiveCorners = perspectiveCorners,
-                showLines = showLines,
-                showMeasurements = showMeasurements,
-                onTap = { point ->
-                    when (editingMode) {
-                        "perspective" -> {
-                            if (perspectiveCorners.size < 4) perspectiveCorners.add(point)
-                        }
-                        "landmark" -> {
-                            editFloor(current.copy(alignmentPoint = point))
-                            editingMode = if (current.calibrated) "walls" else "reference"
-                        }
-                        "landmark2" -> {
-                            editFloor(current.copy(secondAlignmentPoint = point))
-                            editingMode = if (current.calibrated) "walls" else "reference"
-                        }
-                        else -> {
-                            val first = pending
-                            if (first == null) {
-                                pending = point
-                            } else if (first != point) {
-                                if (editingMode == "reference") {
+            val viewport = remember(bitmap) { mutableStateOf(PlanViewport()) }
+            if (current.calibrated && (drawing || adjusting)) {
+                WallEditor(bitmap, current, walls, adjusting, showLines, showMeasurements, viewport,
+                    onStep = ::editWalls)
+                WallHistoryControls(current, walls, onStep = ::editWalls, onClear = { confirmErase = true })
+                SelectedWallControls(current, walls, onStep = ::editWalls)
+            } else {
+                Text(
+                    when {
+                        tool == PlanTool.PERSPECTIVE ->
+                            "Marque os cantos da folha nesta ordem: superior esquerdo, superior direito, " +
+                                "inferior direito, inferior esquerdo (${perspectiveCorners.size}/4)."
+                        tool == PlanTool.FIRST_LANDMARK ->
+                            "Toque no PRIMEIRO ponto físico correspondente em ambos os pavimentos."
+                        tool == PlanTool.SECOND_LANDMARK ->
+                            "Toque no SEGUNDO ponto correspondente (afastado ao menos 0,5 m do primeiro)."
+                        pending == null -> "Toque nos dois extremos da distância conhecida."
+                        else -> "Agora toque no segundo extremo da referência."
+                    },
+                    fontWeight = FontWeight.Medium
+                )
+                ZoomablePlanCanvas(
+                    bitmap = bitmap,
+                    floor = current,
+                    pending = pending,
+                    perspectiveCorners = perspectiveCorners,
+                    showLines = showLines,
+                    showMeasurements = showMeasurements,
+                    viewport = viewport,
+                    onTap = { (point) ->
+                        when (tool) {
+                            PlanTool.PERSPECTIVE -> {
+                                if (perspectiveCorners.size < 4) perspectiveCorners.add(point)
+                            }
+                            PlanTool.FIRST_LANDMARK -> {
+                                editFloor(current.copy(alignmentPoint = point))
+                                tool = startingTool(current)
+                            }
+                            PlanTool.SECOND_LANDMARK -> {
+                                editFloor(current.copy(secondAlignmentPoint = point))
+                                tool = startingTool(current)
+                            }
+                            else -> {
+                                val first = pending
+                                if (first == null) {
+                                    pending = point
+                                } else if (first != point) {
                                     editFloor(current.copy(referenceStart = first, referenceEnd = point))
-                                    editingMode = "walls"
-                                } else if (editingMode == "walls" && current.calibrated) {
-                                    val wall = PlanWall(first, point)
-                                    if ((FloorPlanMath.wallLengthMeters(current, wall) ?: 0.0) > 0.01) {
-                                        editFloor(current.copy(walls = current.walls + wall))
-                                    }
+                                    tool = PlanTool.DRAW_WALLS
+                                    pending = null
                                 }
-                                pending = null
                             }
                         }
                     }
-                }
-            )
-            if (editingMode == "perspective") {
+                )
+            }
+            if (tool == PlanTool.PERSPECTIVE) {
                 OutlinedTextField(
                     value = sheetWidth,
                     onValueChange = { sheetWidth = it },
@@ -716,18 +702,6 @@ fun ArchitectScreen() {
             if (pending != null) {
                 OutlinedButton(onClick = { pending = null }) { Text("Cancelar ponto atual") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = current.walls.isNotEmpty(), onClick = {
-                    editFloor(current.copy(
-                        walls = current.walls.dropLast(1),
-                        openings = current.openings.filter { it.wallIndex < current.walls.lastIndex }
-                    ))
-                    pending = null
-                }) { Text("Desfazer parede") }
-                OutlinedButton(enabled = current.walls.isNotEmpty(), onClick = {
-                    confirmErase = true
-                }) { Text("Limpar paredes") }
-            }
             OutlinedTextField(
                 value = wallHeightText,
                 onValueChange = { wallHeightText = it },
@@ -742,7 +716,8 @@ fun ArchitectScreen() {
                     editFloor(current.copy(wallHeightMeters = height))
                 } else error = "A altura deve estar entre 0 e 20 m."
             }) { Text("Aplicar altura") }
-            OpeningEditor(floor = current, onUpdate = { updated -> editFloor(updated) })
+            OpeningEditor(floor = current, selectedWall = walls.selected, onSelectWall = { walls = walls.select(it) },
+                onUpdate = ::editFloor)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = showLines, onClick = { showLines = !showLines },
                     label = { Text("Linhas") })
@@ -821,123 +796,3 @@ fun ArchitectScreen() {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }
-
-private fun formatMeters(meters: Double): String =
-    String.format(Locale("pt", "BR"), "%.2f", meters)
-
-private data class PlanRect(val left: Float, val top: Float, val width: Float, val height: Float)
-
-private fun fittedRect(view: IntSize, bitmap: Bitmap): PlanRect {
-    val scale = min(view.width.toFloat() / bitmap.width, view.height.toFloat() / bitmap.height)
-    val w = bitmap.width * scale
-    val h = bitmap.height * scale
-    return PlanRect((view.width - w) / 2, (view.height - h) / 2, w, h)
-}
-
-private fun planTouch(touch: Offset, size: IntSize, bitmap: Bitmap): PlanPoint? {
-    val r = fittedRect(size, bitmap)
-    if (r.width <= 0f || r.height <= 0f) return null
-    val x = (touch.x - r.left) / r.width
-    val y = (touch.y - r.top) / r.height
-    return if (x in 0f..1f && y in 0f..1f) PlanPoint(x, y) else null
-}
-
-@Composable
-internal fun FloorPlanCanvas(
-    bitmap: Bitmap,
-    floor: PlanFloor,
-    pending: PlanPoint?,
-    perspectiveCorners: List<PlanPoint>,
-    showLines: Boolean,
-    showMeasurements: Boolean,
-    onTap: (PlanPoint) -> Unit
-) {
-    Box(Modifier.fillMaxWidth().height(350.dp).background(Color(0xFF26333A))) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = "Planta original importada",
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Fit
-        )
-        Canvas(
-            Modifier.fillMaxSize().pointerInput(bitmap, floor, pending, onTap) {
-                detectTapGestures { position ->
-                    planTouch(position, size, bitmap)?.let(onTap)
-                }
-            }
-        ) {
-            val r = fittedRect(IntSize(size.width.toInt(), size.height.toInt()), bitmap)
-            fun center(point: PlanPoint) =
-                Offset(r.left + point.x * r.width, r.top + point.y * r.height)
-            val refA = floor.referenceStart
-            val refB = floor.referenceEnd
-            if (refA != null && refB != null) {
-                drawLine(Color(0xFFFF9800), center(refA), center(refB), 3.dp.toPx())
-            }
-            if (showLines) {
-                floor.walls.forEach { wall ->
-                    drawLine(Color(0xFF14AD9C), center(wall.start), center(wall.end), 4.dp.toPx())
-                }
-            }
-            if (showLines) {
-                floor.openings.forEach { opening ->
-                    val wall = floor.walls.getOrNull(opening.wallIndex) ?: return@forEach
-                    if (FloorPlanMath.openingRange(floor, opening) == null) return@forEach
-                    val x = wall.start.x + (wall.end.x - wall.start.x) * opening.centerFraction.toFloat()
-                    val y = wall.start.y + (wall.end.y - wall.start.y) * opening.centerFraction.toFloat()
-                    drawCircle(
-                        if (opening.type == br.com.medidor.app.domain.OpeningType.DOOR)
-                            Color(0xFFFF9800) else Color(0xFF7C4DFF),
-                        radius = 6.dp.toPx(),
-                        center = center(PlanPoint(x, y))
-                    )
-                }
-            }
-            if (showMeasurements) {
-                drawIntoCanvas { surface ->
-                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = android.graphics.Color.rgb(2, 80, 79)
-                        textSize = 12.dp.toPx()
-                        textAlign = Paint.Align.CENTER
-                        setShadowLayer(3f, 0f, 1f, android.graphics.Color.WHITE)
-                    }
-                    floor.walls.forEach { wall ->
-                        val value = FloorPlanMath.wallLengthMeters(floor, wall) ?: return@forEach
-                        val a = center(wall.start)
-                        val b = center(wall.end)
-                        surface.nativeCanvas.drawText(
-                            "${formatMeters(value)} m",
-                            (a.x + b.x) / 2,
-                            (a.y + b.y) / 2 - 8.dp.toPx(),
-                            paint
-                        )
-                    }
-                }
-            }
-            if (perspectiveCorners.isNotEmpty()) {
-                perspectiveCorners.forEachIndexed { index, point ->
-                    drawCircle(Color(0xFFFFC107), 7.dp.toPx(), center(point))
-                    if (index > 0) {
-                        drawLine(Color(0xFFFFC107), center(perspectiveCorners[index - 1]),
-                            center(point), 2.dp.toPx())
-                    }
-                }
-                if (perspectiveCorners.size == 4) {
-                    drawLine(Color(0xFFFFC107), center(perspectiveCorners[3]),
-                        center(perspectiveCorners[0]), 2.dp.toPx())
-                }
-            }
-            floor.alignmentPoint?.let {
-                drawCircle(Color(0xFFE91E63), 7.dp.toPx(), center(it))
-            }
-            floor.secondAlignmentPoint?.let {
-                drawCircle(Color(0xFF00BCD4), 7.dp.toPx(), center(it))
-                floor.alignmentPoint?.let { first ->
-                    drawLine(Color(0xFF00BCD4), center(first), center(it), 2.dp.toPx())
-                }
-            }
-            pending?.let { drawCircle(Color(0xFFF44336), 7.dp.toPx(), center(it)) }
-        }
-    }
-}
-

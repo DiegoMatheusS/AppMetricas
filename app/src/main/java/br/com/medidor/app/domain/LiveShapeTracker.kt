@@ -7,6 +7,8 @@ import kotlin.math.max
  * Keeps the outline measured by the moving camera up to date without ever freezing it.
  * Observations of the same object are combined corner by corner with a median, so the reading
  * settles while the camera moves; another object replaces it after two consecutive observations.
+ * Two points are a single line, such as the diameter of a tank. The visible edges of a round tank
+ * turn with the camera, so only the length of a line is combined and it is shown where last seen.
  * Used only from the renderer thread.
  */
 internal class LiveShapeTracker(
@@ -29,11 +31,21 @@ internal class LiveShapeTracker(
         val current = shape ?: return false
         if (samples.size < requiredSamples) return false
         return samples.takeLast(requiredSamples).all { sample ->
-            current.indices.all { index ->
+            sides(current).all { index ->
                 val next = (index + 1) % current.size
                 val expected = MeshGeometry.distance(current[index], current[next])
                 abs(MeshGeometry.distance(sample[index], sample[next]) - expected) <= max(.005, expected * .025)
             }
+        }
+    }
+
+    /** Largest typical disagreement, in meters, between the shown sides and the recent readings. */
+    val spread: Double get() {
+        val current = shape ?: return 0.0
+        return sides(current).maxOf { index ->
+            val next = (index + 1) % current.size
+            val expected = MeshGeometry.distance(current[index], current[next])
+            median(samples.map { abs(MeshGeometry.distance(it[index], it[next]) - expected) })
         }
     }
 
@@ -45,7 +57,7 @@ internal class LiveShapeTracker(
     }
 
     fun observe(points: List<Point3d>, nowMillis: Long) {
-        if (points.size !in 3..12 || points.any { !it.x.isFinite() || !it.y.isFinite() || !it.z.isFinite() }) {
+        if (points.size !in 2..12 || points.any { !it.x.isFinite() || !it.y.isFinite() || !it.z.isFinite() }) {
             miss(nowMillis)
             return
         }
@@ -60,7 +72,7 @@ internal class LiveShapeTracker(
             candidate = null
             samples += aligned
             if (samples.size > window) samples.removeAt(0)
-            shape = median(samples)
+            shape = if (aligned.size == 2) typicalLine(samples) else typicalOutline(samples)
             lastSeenAt = nowMillis
             return
         }
@@ -83,21 +95,43 @@ internal class LiveShapeTracker(
         lastSeenAt = nowMillis
     }
 
+    /** Two points are a single line; three or more close an outline. */
+    private fun sides(points: List<Point3d>) = if (points.size == 2) 0..0 else points.indices
+
     private fun matching(points: List<Point3d>, reference: List<Point3d>): List<Point3d>? {
         if (points.size != reference.size) return null
         val span = reference.maxOf { a -> reference.maxOf { b -> MeshGeometry.distance(a, b) } }
-        val aligned = CornerAlignment.align(points, reference, closed = true)
+        val aligned = CornerAlignment.align(points, reference, closed = points.size > 2)
         val tolerance = max(.015, span * .06)
-        return aligned.takeIf { it.indices.all { i -> MeshGeometry.distance(it[i], reference[i]) <= tolerance } }
+        val same = if (aligned.size == 2) abs(MeshGeometry.distance(aligned[0], aligned[1]) - span) <= tolerance &&
+            MeshGeometry.distance(middle(aligned), middle(reference)) <= span * .5
+        else aligned.indices.all { i -> MeshGeometry.distance(aligned[i], reference[i]) <= tolerance }
+        return aligned.takeIf { same }
     }
 
-    private fun median(values: List<List<Point3d>>): List<Point3d> = values.first().indices.map { index ->
-        fun middle(axis: (Point3d) -> Double): Double {
-            val ordered = values.map { axis(it[index]) }.sorted()
-            val half = ordered.size / 2
-            return if (ordered.size % 2 == 1) ordered[half] else (ordered[half - 1] + ordered[half]) / 2
-        }
-        Point3d(middle { it.x }, middle { it.y }, middle { it.z })
+    private fun middle(line: List<Point3d>) =
+        Point3d((line[0].x + line[1].x) / 2, (line[0].y + line[1].y) / 2, (line[0].z + line[1].z) / 2)
+
+    /** The latest line, stretched around its middle to the typical length of the recent ones. */
+    private fun typicalLine(lines: List<List<Point3d>>): List<Point3d> {
+        val latest = lines.last()
+        val length = MeshGeometry.distance(latest[0], latest[1])
+        if (length < 1e-9) return latest
+        val scale = median(lines.map { MeshGeometry.distance(it[0], it[1]) }) / length
+        val center = middle(latest)
+        return latest.map { Point3d(center.x + (it.x - center.x) * scale, center.y + (it.y - center.y) * scale,
+            center.z + (it.z - center.z) * scale) }
+    }
+
+    private fun median(values: List<Double>): Double {
+        val ordered = values.sorted()
+        val half = ordered.size / 2
+        return if (ordered.size % 2 == 1) ordered[half] else (ordered[half - 1] + ordered[half]) / 2
+    }
+
+    private fun typicalOutline(outlines: List<List<Point3d>>): List<Point3d> = outlines.first().indices.map { index ->
+        Point3d(median(outlines.map { it[index].x }), median(outlines.map { it[index].y }),
+            median(outlines.map { it[index].z }))
     }
 }
 

@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import br.com.medidor.app.data.ArchitectBackupManager
 import br.com.medidor.app.data.ArchitectPlanStore
+import br.com.medidor.app.domain.ArchitectPlan
 import br.com.medidor.app.domain.ObjModelExporter
 import br.com.medidor.app.domain.ReportContent
 import br.com.medidor.app.data.PdfReportExporter
@@ -37,7 +38,7 @@ import java.util.Locale
  * User explicitly chooses destination/source, and confirms destructive restore.
  */
 @Composable
-internal fun ArchitectBackupControls(onRestored: () -> Unit) {
+internal fun ArchitectBackupControls(project: ArchitectPlan, onRestored: () -> Unit) {
     val context = LocalContext.current
     val backups = remember(context) { ArchitectBackupManager(context.applicationContext) }
     val plans = remember(context) { ArchitectPlanStore(context.applicationContext) }
@@ -173,6 +174,7 @@ internal fun ArchitectBackupControls(onRestored: () -> Unit) {
         OutlinedButton(enabled = !busy, onClick = {
             saveProjectPdf.launch("medidor-relatorio-arquiteto.pdf")
         }) { Text("Exportar relatório do projeto (PDF)") }
+        UnreadableCopyControls(project, onMessage = { message = it })
         Text("A exportação OBJ contém somente a geometria dos pavimentos do projeto atual. " +
             "Ela não é um scanner 3D nem um modelo CAD certificado.",
             style = MaterialTheme.typography.bodySmall)

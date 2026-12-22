@@ -1,0 +1,35 @@
+package br.com.medidor.app.domain
+
+import kotlin.math.sqrt
+
+/**
+ * Approximate uncertainty shown next to a camera measurement. The scale and placement parts are
+ * cautious working assumptions, not a calibration of the device; the spread comes from the
+ * readings themselves.
+ */
+internal object MeasurementMargin {
+    /** Error of the whole scale, and of placing each end for every meter of distance to it. */
+    private class Source(val scale: Double, val placement: Double)
+    private val PLANE = Source(scale = .01, placement = .002)
+    private val DEPTH = Source(scale = .02, placement = .005)
+    private const val SMALLEST_PLACEMENT = .001
+
+    /**
+     * Everything in meters. [distance]: from the camera to the object. [spread]: how much recent
+     * readings of the same length differ. [fromDepth]: no tracked plane supports the measurement.
+     */
+    fun length(length: Double, distance: Double, spread: Double, fromDepth: Boolean): Double? {
+        if (!length.isFinite() || length <= 0 || !distance.isFinite() || distance < 0 || !spread.isFinite() || spread < 0) return null
+        val source = if (fromDepth) DEPTH else PLANE
+        val scale = length * source.scale
+        val placement = maxOf(SMALLEST_PLACEMENT, distance * source.placement)
+        return sqrt(scale * scale + placement * placement + spread * spread)
+    }
+
+    /** An area in m². Both of its sides are usually wrong in the same direction, so their errors add up. */
+    fun area(area: Double, distance: Double, spread: Double, fromDepth: Boolean): Double? {
+        if (!area.isFinite() || area <= 0) return null
+        val side = sqrt(area)
+        return length(side, distance, spread, fromDepth)?.let { 2 * side * it }
+    }
+}

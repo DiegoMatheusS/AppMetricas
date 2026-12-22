@@ -90,6 +90,7 @@ fun ArchitectReviewScreen(onBack: () -> Unit, onEdit: () -> Unit, onScan: () -> 
             }
             TextButton(onClick = onEdit) { Text("Editar", color = ink) }
         }
+        UnreadableProjectWarning(storage, project)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = !view3d,
@@ -127,7 +128,7 @@ fun ArchitectReviewScreen(onBack: () -> Unit, onEdit: () -> Unit, onScan: () -> 
                             perspectiveCorners = emptyList(),
                             showLines = true,
                             showMeasurements = true,
-                            onTap = { point ->
+                            onTap = { (point) ->
                                 if (pending == null) pending = point
                                 else {
                                     updateFloor(floor.copy(

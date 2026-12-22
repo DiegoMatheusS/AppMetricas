@@ -22,8 +22,11 @@ object AdaptiveEdgeThresholds {
             }
             return 255
         }
-        val spread = quantile(.90) - quantile(.10)
-        if (spread < 10) return null
+        val broad = quantile(.90) - quantile(.10)
+        // A small object covers less than a tenth of the frame and is invisible to those limits.
+        // The wider ones also see sensor noise, so they must show a clear difference.
+        val spread = if (broad >= 10) broad else
+            (quantile(.995) - quantile(.005)).takeIf { it >= 30 } ?: return null
         return EdgeThresholds(
             low = (spread * .21).coerceIn(12.0, 70.0),
             high = (spread * .62).coerceIn(32.0, 175.0),

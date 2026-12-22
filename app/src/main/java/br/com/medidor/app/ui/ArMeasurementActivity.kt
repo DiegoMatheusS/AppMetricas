@@ -114,7 +114,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
             }
         }
         renderer = ArMeasurementRenderer(
-            { display?.rotation ?: Surface.ROTATION_0 }, areaMode, dimensions, overlay::publish
+            { display?.rotation ?: Surface.ROTATION_0 }, areaMode, tankShape, dimensions, overlay::publish
         )
         inputMode = if (intent.getBooleanExtra(EXTRA_AUTOMATIC,true)) InputMode.AUTOMATIC else InputMode.POINTS
         renderer.setAutomatic(inputMode != InputMode.POINTS)
@@ -237,8 +237,9 @@ internal class ArMeasurementActivity : ComponentActivity() {
                                     renderer.setAutomatic(inputMode != InputMode.POINTS)
                                 }
                             }
-                            else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle("Medição automática")
-                                .setMessage("Aponte para o objeto e mova a câmera devagar. Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Salvar guarda a medida do momento. Arrastar uma ponta fixa o contorno para corrigir; Desfaz. volta ao vivo. Em Pontos, mire com a cruz no centro e toque na tela: a medida acompanha a mira. Objeto escolhe por toque o que medir. A medida aparece nas linhas, sem pedir uma referência amarela.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano.")
+                            else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle(if (tankShape == null) "Medição automática" else "Medir o tanque")
+                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova a câmera devagar. Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Salvar guarda a medida do momento. Arrastar uma ponta fixa o contorno para corrigir; Desfaz. volta ao vivo. Em Pontos, mire com a cruz no centro e toque na tela: a medida acompanha a mira. Objeto escolhe por toque o que medir. A medida aparece nas linhas, sem pedir uma referência amarela. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
+                                    else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Desfaz. volta ao vivo. Em Pontos, mire com a cruz no centro e toque na tela. O valor depois de ± é uma margem aproximada.\n\nVocê também pode voltar e digitar as dimensões.")
                                 .setPositiveButton("Entendi",null).show()
                         }
                     }.show()
@@ -367,10 +368,16 @@ internal class ArMeasurementActivity : ComponentActivity() {
     }
 
     /** Auto outlines a whole object (several edges + area); Pontos measures a single distance. */
-    private fun measurementText(frame: ArMeasurementFrame): String? = when {
-        areaMode -> frame.area?.let(::formatArArea)
-        frame.area != null -> "Área ${formatArArea(frame.area)} · Lados " + frame.sides.joinToString(" × ") { formatArLength(it) }
-        else -> frame.sides.singleOrNull()?.let(::formatArLength)
+    private fun measurementText(frame: ArMeasurementFrame): String? {
+        val margin = frame.margin?.let { " ± ${formatArMargin(it)}" }.orEmpty()
+        return when {
+            areaMode -> frame.area?.let { area ->
+                formatArArea(area) + frame.areaMargin?.let { " ± ${formatArArea(it, shownWith = area)}" }.orEmpty()
+            }
+            frame.area != null -> "Área ${formatArArea(frame.area)} · Lados " +
+                frame.sides.joinToString(" × ") { formatArLength(it) } + margin
+            else -> frame.sides.singleOrNull()?.let { formatArLength(it) + margin }
+        }
     }
 
     private fun updateControls(frame: ArMeasurementFrame) {
@@ -470,11 +477,21 @@ private val arNumber = NumberFormat.getNumberInstance(Locale("pt", "BR")).apply 
     maximumFractionDigits = 2
 }
 
-private fun formatArLength(meters: Double) = if (meters >= 1) "${arNumber.format(meters)} m"
-    else "${arNumber.format(meters * 100)} cm"
+private val arCentimeters = NumberFormat.getNumberInstance(Locale("pt", "BR")).apply {
+    maximumFractionDigits = 1
+}
 
-private fun formatArArea(squareMeters: Double) =
-    if (squareMeters < .01) "${arNumber.format(squareMeters * 10_000)} cm²"
+private val arWhole = NumberFormat.getIntegerInstance(Locale("pt", "BR"))
+
+private fun formatArLength(meters: Double) = if (meters >= 1) "${arNumber.format(meters)} m"
+    else "${arCentimeters.format(meters * 100)} cm"
+
+/** Rounded up, so the margin never looks smaller than it is. */
+private fun formatArMargin(meters: Double) = "${arCentimeters.format(kotlin.math.ceil(meters * 1000) / 10)} cm"
+
+/** Two decimals of a square meter would round a sheet of paper by several percent. */
+private fun formatArArea(squareMeters: Double, shownWith: Double = squareMeters) =
+    if (shownWith < 1) "${(if (shownWith < .1) arCentimeters else arWhole).format(squareMeters * 10_000)} cm²"
     else "${arNumber.format(squareMeters)} m²"
 
 private class ArMeasurementOverlay(

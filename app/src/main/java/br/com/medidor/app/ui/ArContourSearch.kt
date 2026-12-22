@@ -1,0 +1,67 @@
+package br.com.medidor.app.ui
+
+import android.media.Image
+import br.com.medidor.app.domain.CenterDetail
+import br.com.medidor.app.domain.ContourEdgeRefinement
+import br.com.medidor.app.domain.ContourPixel
+import br.com.medidor.app.domain.ImageRegion
+import br.com.medidor.app.domain.NormalizedPoint
+import br.com.medidor.app.domain.ObjectOutline
+import br.com.medidor.app.domain.ObjectSelectionGeometry
+import br.com.medidor.app.domain.PlanarContourResult
+import br.com.medidor.app.vision.VisualBoundary
+import br.com.medidor.app.vision.VisualBoundaryDetector
+
+/** Contour in pixels of the full camera image; [searchRadius] is how far its real edge may be. */
+internal class CameraContour(
+    val corners: List<Pair<Double, Double>>, val trace: List<Pair<Double, Double>>, val searchRadius: Double
+)
+
+/** Finds the object to measure in the camera image. Used only from the renderer thread. */
+internal class ArContourSearch {
+    private var previous: PlanarContourResult? = null
+    private var previousDetail: PlanarContourResult? = null
+
+    fun reset() {
+        previous = null
+        previousDetail = null
+    }
+
+    /** The main object in front of the camera, with more detail when it is small. */
+    fun main(image: Image): CameraContour? {
+        val whole = ImageRegion(0, 0, image.width, image.height)
+        val frame = ArCameraImageSampler.sample(image, whole)
+        val found = VisualBoundaryDetector.find(frame.pixels, frame.width, frame.height, previous)
+        if (found != null) previous = found.region
+        if (CenterDetail.worthwhile(found?.region)) {
+            val center = CenterDetail.region(image.width, image.height)
+            val detail = ArCameraImageSampler.sample(image, center)
+            val near = VisualBoundaryDetector.find(detail.pixels, detail.width, detail.height, previousDetail)
+            if (near != null) {
+                previousDetail = near.region
+                return contour(near, center, detail)
+            }
+        }
+        return found?.let { contour(it, whole, frame) }
+    }
+
+    /** The object under [target]; [radius] is the reach of the touch relative to the longest side of the image. */
+    fun at(image: Image, target: NormalizedPoint, radius: Float, areaMode: Boolean): CameraContour? {
+        if (target.x !in 0f..1f || target.y !in 0f..1f) return null
+        val whole = ImageRegion(0, 0, image.width, image.height)
+        val frame = ArCameraImageSampler.sample(image, whole)
+        fun normalized(p: ContourPixel) = NormalizedPoint(
+            ((p.x + .5f) / frame.width).coerceIn(0f, 1f), ((p.y + .5f) / frame.height).coerceIn(0f, 1f))
+        val boundaries = VisualBoundaryDetector.findAll(frame.pixels, frame.width, frame.height).filter { it.corners.size >= 3 }
+        val outlines = boundaries.map { ObjectOutline(it.corners.map(::normalized), it.trace.map(::normalized)) }
+        val chosen = ObjectSelectionGeometry.hits(outlines, target, frame.width, frame.height,
+            (radius * maxOf(frame.width, frame.height)).toDouble(), areaMode).firstOrNull() ?: return null
+        return contour(boundaries[outlines.indexOf(chosen)], whole, frame)
+    }
+
+    private fun contour(found: VisualBoundary, region: ImageRegion, frame: LiveRgbFrame): CameraContour {
+        fun full(points: List<ContourPixel>) = points.map { region.toImage(it, frame.width, frame.height) }
+        return CameraContour(full(found.corners), full(found.trace),
+            ContourEdgeRefinement.searchRadius(region.width, frame.width))
+    }
+}

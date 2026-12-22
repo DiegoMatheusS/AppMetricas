@@ -63,4 +63,45 @@ class LiveShapeTrackerTest {
         tracker.observe(book.map { it.copy(y = Double.NaN) }, 1250)
         assertEquals(book, tracker.shape)
     }
+
+    @Test fun aLineKeepsItsTypicalLengthWhileItTurnsWithTheCamera() {
+        val tracker = LiveShapeTracker()
+        fun diameter(degrees: Double, length: Double) = Math.toRadians(degrees).let { a ->
+            val x = kotlin.math.cos(a) * length / 2
+            val z = kotlin.math.sin(a) * length / 2
+            listOf(Point3d(-x, 1.0, -z), Point3d(x, 1.0, z))
+        }
+        listOf(2.0, 2.02, 1.98, 2.01, 2.0).forEachIndexed { i, length ->
+            tracker.observe(diameter(i * 10.0, length).let { if (i % 2 == 0) it else it.reversed() }, 1000L + i * 250)
+        }
+        assertTrue(tracker.stable)
+        val (a, b) = tracker.shape!!
+        assertEquals(2.0, MeshGeometry.distance(a, b), 1e-9)
+        assertEquals(diameter(40.0, 2.0)[1].x, b.x, 1e-9)
+    }
+
+    @Test fun spreadShowsHowMuchTheReadingsDisagree() {
+        val tracker = LiveShapeTracker()
+        assertEquals(0.0, tracker.spread, 0.0)
+        repeat(3) { tracker.observe(book, 1000L + it * 250) }
+        assertEquals(0.0, tracker.spread, 1e-9)
+        tracker.reset()
+        listOf(1.0, 1.02, .98, 1.02, .98).forEachIndexed { i, length ->
+            tracker.observe(listOf(Point3d(0.0, 0.0, 0.0), Point3d(length, 0.0, 0.0)), 5000L + i * 250)
+        }
+        assertEquals(.02, tracker.spread, 1e-9)
+    }
+
+    @Test fun aLineOfAnotherSizeOrPlaceIsAnotherObject() {
+        val line = listOf(Point3d(0.0, 0.0, 0.0), Point3d(1.0, 0.0, 0.0))
+        for (other in listOf(line.map { it.copy(x = it.x * 1.3) }, line.map { it.copy(z = 2.0) })) {
+            val tracker = LiveShapeTracker()
+            repeat(3) { tracker.observe(line, 1000L + it * 250) }
+            tracker.observe(other, 1750)
+            assertEquals(line, tracker.shape)
+            tracker.observe(other, 2000)
+            assertEquals(other, tracker.shape)
+            assertFalse(tracker.stable)
+        }
+    }
 }

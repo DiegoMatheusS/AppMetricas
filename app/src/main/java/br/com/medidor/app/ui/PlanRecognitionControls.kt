@@ -52,8 +52,8 @@ internal fun PlanRecognitionControls(bitmap: Bitmap, floor: PlanFloor, onApply: 
                 "${suggestions.openings.count { it.type == OpeningType.WINDOW }} janelas sugeridas",
                 style = MaterialTheme.typography.bodySmall)
             ZoomablePlanCanvas(bitmap, preview, pending = null, perspectiveCorners = emptyList(),
-                showLines = true, showMeasurements = false, onTap = { point ->
-                    PlanRecognition.nearest(suggestions, point)?.let { index ->
+                showLines = true, showMeasurements = false, onTap = { touch ->
+                    PlanRecognition.nearest(suggestions, touch.point)?.let { index ->
                         selected = if (index in selected) selected - index else selected + index
                     }
                 })

@@ -44,7 +44,9 @@ data class PlanFloor(
     val offsetYMeters: Double = 0.0,
     val alignmentPoint: PlanPoint? = null,
     val secondAlignmentPoint: PlanPoint? = null,
-    val rotationDegrees: Double = 0.0
+    val rotationDegrees: Double = 0.0,
+    /** Real width of the paper shown edge to edge in the image; null when the image was not cropped. */
+    val sheetWidthCm: Double? = null
 ) {
     val calibrated: Boolean get() = FloorPlanMath.pixelsPerMeter(this) != null
 }

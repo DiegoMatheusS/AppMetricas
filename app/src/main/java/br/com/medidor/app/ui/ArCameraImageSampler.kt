@@ -1,17 +1,19 @@
 package br.com.medidor.app.ui
 
 import android.media.Image
+import br.com.medidor.app.domain.ImageRegion
 
 internal object ArCameraImageSampler {
-    /** Sensor orientation is retained for ARCore IMAGE_PIXELS coordinate conversion. */
-    fun sample(image: Image): LiveRgbFrame {
-        val width = (192.0 * image.width / maxOf(image.width, image.height)).toInt().coerceAtLeast(8)
-        val height = (192.0 * image.height / maxOf(image.width, image.height)).toInt().coerceAtLeast(8)
+    /** Reduces [region]. Sensor orientation is retained for ARCore IMAGE_PIXELS coordinate conversion. */
+    fun sample(image: Image, region: ImageRegion): LiveRgbFrame {
+        val longest = maxOf(region.width, region.height)
+        val width = (192.0 * region.width / longest).toInt().coerceAtLeast(8)
+        val height = (192.0 * region.height / longest).toInt().coerceAtLeast(8)
         val colors = ArImageColors(image)
         val output = IntArray(width * height)
         for (row in 0 until height) for (column in 0 until width) {
-            val sx = ((column + .5) * image.width / width).toInt().coerceAtMost(image.width - 1)
-            val sy = ((row + .5) * image.height / height).toInt().coerceAtMost(image.height - 1)
+            val sx = (region.left + (column + .5) * region.width / width).toInt().coerceIn(0, image.width - 1)
+            val sy = (region.top + (row + .5) * region.height / height).toInt().coerceIn(0, image.height - 1)
             output[row * width + column] = colors.at(sx, sy)
         }
         return LiveRgbFrame(width, height, output)
