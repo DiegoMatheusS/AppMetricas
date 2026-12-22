@@ -1,8 +1,6 @@
 package br.com.medidor.app.domain
 
 import kotlin.math.abs
-import kotlin.math.acos
-import kotlin.math.hypot
 import kotlin.math.max
 
 /**
@@ -20,7 +18,6 @@ internal class OutlineSurvey {
         const val GOOD_ERROR = .05
         /** A tracked plane this close to the object is the one it lies on. */
         const val CLOSE = .015
-        val STRAIGHT = Math.toRadians(18.0)
         val UP = Point3d(0.0, 1.0, 0.0)
     }
 
@@ -103,10 +100,7 @@ internal class OutlineSurvey {
         val corners = parallax.corners()
         val fitted = (if (corners.size >= 3) MeasuredSurface.through(corners) else null)?.normal
             ?: return supports.firstOrNull()?.normal ?: UP
-        val size = hypot(fitted.x, fitted.z)
-        val upright = if (size > .5) Point3d(fitted.x / size, 0.0, fitted.z / size) else null
-        val usual = supports.map { it.normal } + UP + listOfNotNull(upright)
-        return usual.firstOrNull { angle(it, fitted) <= STRAIGHT } ?: fitted
+        return MeasuredSurface.straightened(fitted, supports.map { it.normal })
     }
 
     private fun placed(sighting: Sighting, plane: SurfacePlane, support: Int?, error: Double): Placement? {
@@ -117,5 +111,4 @@ internal class OutlineSurvey {
     }
 
     private fun minus(a: Point3d, b: Point3d) = Point3d(a.x - b.x, a.y - b.y, a.z - b.z)
-    private fun angle(a: Point3d, b: Point3d) = acos(abs(a.x * b.x + a.y * b.y + a.z * b.z).coerceAtMost(1.0))
 }

@@ -6,8 +6,8 @@ import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.os.SystemClock
 import br.com.medidor.app.domain.AimHistory
+import br.com.medidor.app.domain.AimSurface
 import br.com.medidor.app.domain.ArFrameValidity
-import br.com.medidor.app.domain.ArMeasurementChecks
 import br.com.medidor.app.domain.ArMeasurementStability
 import br.com.medidor.app.domain.AutomaticContourGeometry
 import br.com.medidor.app.domain.ContourEdgeRefinement
@@ -22,7 +22,6 @@ import br.com.medidor.app.domain.OutlineSurvey
 import br.com.medidor.app.domain.TankShape
 import br.com.medidor.app.domain.TankSurvey
 import com.google.ar.core.Coordinates2d
-import com.google.ar.core.HitResult
 import com.google.ar.core.exceptions.NotYetAvailableException
 import com.google.ar.core.Anchor
 import com.google.ar.core.DepthPoint
@@ -73,6 +72,7 @@ internal class ArMeasurementRenderer(
 ) : GLSurfaceView.Renderer {
     private companion object {
         const val LIVE_INTERVAL_MILLIS = 220L
+        const val AIM_INTERVAL_MILLIS = 80L
     }
 
     private val frameValidity = ArFrameValidity()
@@ -107,7 +107,8 @@ internal class ArMeasurementRenderer(
     private var markedDistance = 0.0
     private var markedError = 0.0
     /** Surface under the crosshair of the Pontos mode in this frame, and where it was before. */
-    private var aimHit: HitResult? = null
+    private var aim: Aim? = null
+    private var aimCheckedAt = 0L
     private val aimHistory = AimHistory()
     private val aiming get() = !automatic && !polygonMeasure &&
         (if (areaMode) corners.size < 12 else anchors.size < 2)
@@ -124,7 +125,6 @@ internal class ArMeasurementRenderer(
     private val anchors = mutableListOf<Anchor>()
     private val corners = mutableListOf<Pair<Double, Double>>()
     private val measuredDimensions = mutableListOf<Double>()
-    private var areaPlane: Plane? = null
     private var viewportWidth = 1
     private var viewportHeight = 1
     private var notice: String? = null
@@ -195,7 +195,6 @@ internal class ArMeasurementRenderer(
                 try { anchor.detach() } catch (_: Exception) { }
             }
             corners.clear()
-            areaPlane = null
         }
         if (anchors.isEmpty()) {
             markedFromDepth = false
@@ -218,8 +217,7 @@ internal class ArMeasurementRenderer(
         }
         anchors.clear()
         corners.clear()
-        areaPlane = null
-        aimHit = null
+        aim = null
         aimHistory.reset()
         polygonMeasure = false
         tankLine = false
@@ -495,8 +493,7 @@ internal class ArMeasurementRenderer(
             plane.isPoseInPolygon(hit.hitPose) to
                 SurfacePlane(point3d(hit.hitPose.translation), point3d(plane.centerPose.yAxis))
         }.sortedByDescending { it.first }.take(3).map { it.second }
-        val forward = Point3d(-view[2].toDouble(), -view[6].toDouble(), -view[10].toDouble())
-        val (inside, around) = ArReliablePoints(frame, eye, forward, ::direction) { project(floatPoint(it)) }.near(screen)
+        val (inside, around) = reliablePoints(frame).near(screen)
         val placement = survey.observe(OutlineSurvey.Sighting(eye, rays, supports, inside, around), now)
         if (placement == null) {
             pendingOutline = screen
@@ -519,7 +516,7 @@ internal class ArMeasurementRenderer(
         notice = null
     }
 
-    /** World direction of the camera ray through a point of the view. */
+    /** World direction, with unit length, of the camera ray through a point of the view. */
     private fun direction(point: PointF): Point3d? {
         val x = point.x / viewportWidth * 2 - 1
         val y = 1 - point.y / viewportHeight * 2
@@ -531,7 +528,8 @@ internal class ArMeasurementRenderer(
         }
         val near = world(-1f) ?: return null
         val far = world(.9f) ?: return null
-        return Point3d(far.x - near.x, far.y - near.y, far.z - near.z)
+        val size = MeshGeometry.distance(near, far)
+        return Point3d((far.x - near.x) / size, (far.y - near.y) / size, (far.z - near.z) / size)
     }
 
     /** A pose on the surface whose Y axis is its normal, like the poses of ARCore planes. */
@@ -610,18 +608,18 @@ internal class ArMeasurementRenderer(
     /** Marks what the crosshair pointed at when the finger came down; the finger never covers it. */
     private fun placePoint(touchedAt: Long) {
         if (!aiming) return
-        val hit = aimHit
-        if (hit == null) {
+        val aimed = aim
+        if (aimed == null) {
             showBriefly(when {
-                areaMode && areaPlane == null -> "Ainda não reconheci uma superfície plana aqui. Mova o celular devagar para os lados."
+                areaMode && corners.isEmpty() -> "Ainda não reconheci uma superfície plana aqui. Mova o celular devagar para os lados."
                 areaMode -> "Este ponto está fora da superfície do primeiro canto. Mire na mesma superfície."
                 tankDimensions.isNotEmpty() -> "Sem profundidade nesse ponto. Aproxime-se e aponte para a superfície do tanque."
                 else -> "Ainda não reconheci a superfície aqui. Mova o celular devagar até a mira ficar verde."
             })
             return
         }
-        val position = aimHistory.at(touchedAt)?.let(::floatPoint) ?: hit.hitPose.translation
-        if (areaMode && areaPlane != null) {
+        val position = floatPoint(aimHistory.at(touchedAt) ?: aimed.position)
+        if (areaMode && corners.isNotEmpty()) {
             val local = anchors.first().pose.inverse().transformPoint(position)
             val x = local[0].toDouble()
             val z = local[2].toDouble()
@@ -634,22 +632,23 @@ internal class ArMeasurementRenderer(
                 return
             }
             corners += x to z
+            marked(point3d(position), fromDepth = false) // The surface was already found with the first corner.
         } else {
             if (anchors.isNotEmpty() && distance(anchors.first().pose.translation, position) < .01) {
                 showBriefly("Mire em um ponto a pelo menos 1 cm do primeiro.")
                 return
             }
-            val pose = Pose(position, hit.hitPose.rotationQuaternion)
-            val plane = hit.trackable as? Plane
-            anchors += plane?.createAnchor(pose) ?: checkNotNull(session).createAnchor(pose)
-            if (areaMode) {
-                areaPlane = plane
-                corners += 0.0 to 0.0
-            }
+            anchors += createAnchor(aimed, point3d(position))
+            if (areaMode) corners += 0.0 to 0.0
+            marked(point3d(position), fromDepth = aimed.plane == null)
         }
-        marked(point3d(position), hit.trackable is DepthPoint)
         anchorStability.reset()
         notice = null
+    }
+
+    private fun createAnchor(aimed: Aim, position: Point3d): Anchor {
+        val pose = surfacePose(SurfacePlane(position, aimed.surface.normal))
+        return aimed.plane?.createAnchor(pose) ?: checkNotNull(session).createAnchor(pose)
     }
 
     private fun marked(point: Point3d, fromDepth: Boolean) {
@@ -658,7 +657,6 @@ internal class ArMeasurementRenderer(
     }
 
     private fun movePoint(frame: Frame,index: Int,touch: PointF) {
-        fun hits() = frame.hitTest(touch.x,touch.y).filter { it.distance in .2f..8f && it.trackable.trackingState == TrackingState.TRACKING }
         if (areaMode) {
             if (index !in corners.indices) return
             // All the corners share the surface of the anchor, so the new place comes from where the ray meets it.
@@ -672,9 +670,9 @@ internal class ArMeasurementRenderer(
             corners[index] = local[0].toDouble() to local[2].toDouble()
         } else {
             if (index !in anchors.indices) return
-            val replacement = (if (tankLine) dragTankEnd(index, touch) else preciseHit(hits())?.let {
-                marked(point3d(it.hitPose.translation), it.trackable is DepthPoint)
-                it.createAnchor()
+            val replacement = (if (tankLine) dragTankEnd(index, touch) else surfaceAt(frame, touch)?.let {
+                marked(it.position, it.plane == null)
+                createAnchor(it, it.position)
             }) ?: run {
                 notice = "A câmera ainda não reconheceu a superfície nessa posição."; return
             }
@@ -698,47 +696,60 @@ internal class ArMeasurementRenderer(
         return checkNotNull(session).createAnchor(Pose.makeTranslation(floatPoint(moved)))
     }
 
-    /**
-     * A tracked plane is far less noisy than a single depth sample. Use the plane whenever
-     * the depth hit agrees with it; keep the depth hit only for points on raised objects
-     * or where no plane was found. Tanks always use depth, since their walls are curved.
-     */
-    private fun preciseHit(hits: List<HitResult>): HitResult? {
-        val tracked = hits.filter { it.trackable.trackingState == TrackingState.TRACKING }
-        val depthHit = tracked.firstOrNull { it.trackable is DepthPoint }
-        if (tankDimensions.isNotEmpty()) return depthHit
-        val planeHit = tracked.firstOrNull { (it.trackable as? Plane)?.isPoseInPolygon(it.hitPose) == true }
-        return when {
-            planeHit == null -> depthHit
-            depthHit == null -> planeHit
-            ArMeasurementChecks.raisedAbovePlane(depthHit.distance, planeHit.distance) -> depthHit
-            else -> planeHit
-        }
-    }
+    /** Surface under a point of the view; [plane] is the tracked plane it belongs to, if any. */
+    private class Aim(val position: Point3d, val surface: SurfacePlane, val plane: Plane?)
 
     /** Follows the surface under the crosshair, as in a tape measure, before anything is marked. */
     private fun trackAim(frame: Frame) {
-        aimHit = if (aiming) aimedHit(frame) else null
-        aimHit?.let {
-            aimHistory.add(point3d(it.hitPose.translation), it.distance.toDouble(), SystemClock.elapsedRealtime())
+        if (!aiming) {
+            aim = null
+            return
         }
-    }
-
-    private fun aimedHit(frame: Frame): HitResult? {
+        val now = SystemClock.elapsedRealtime()
         val at = center()
-        val hits = frame.hitTest(at.x, at.y).filter { it.distance in .2f..8f }
-        if (!areaMode) return preciseHit(hits)
-        val selected = areaPlane?.let(::rootPlane)
-        return hits.firstOrNull {
-            val plane = it.trackable as? Plane
-            plane != null && plane.trackingState == TrackingState.TRACKING && plane.isPoseInPolygon(it.hitPose) &&
-                (selected == null || rootPlane(plane) == selected)
-        }
+        val known = aim
+        aim = if (known == null || now - aimCheckedAt >= AIM_INTERVAL_MILLIS) {
+            aimCheckedAt = now
+            if (areaMode && corners.isNotEmpty()) nextCorner(frame, at) else surfaceAt(frame, at)
+        } else direction(at)?.let { known.surface.intersect(cameraPosition, it) }?.let { Aim(it, known.surface, known.plane) }
+        aim?.let { aimHistory.add(it.position, MeshGeometry.distance(it.position, cameraPosition), now) }
     }
 
-    private fun rootPlane(plane: Plane): Plane {
-        var root = plane
-        while (true) root = root.subsumedBy ?: return root
+    /** All the corners of an area lie on the surface of the first one. */
+    private fun nextCorner(frame: Frame, at: PointF): Aim? {
+        val origin = anchors.first().pose
+        val surface = SurfacePlane(point3d(origin.translation), point3d(origin.yAxis))
+        val ray = direction(at) ?: return null
+        return AimSurface.on(surface, cameraPosition, ray, reliablePoints(frame).toward(looks(at)))?.let { Aim(it, surface, null) }
+    }
+
+    private fun surfaceAt(frame: Frame, at: PointF): Aim? {
+        val ray = direction(at) ?: return null
+        val hits = frame.hitTest(at.x, at.y).filter {
+            it.distance in .12f..8f && it.trackable.trackingState == TrackingState.TRACKING
+        }
+        val depth = hits.firstOrNull { it.trackable is DepthPoint }
+        // The walls of a tank are curved, so no plane describes them.
+        if (tankDimensions.isNotEmpty()) return depth?.let {
+            val position = point3d(it.hitPose.translation)
+            Aim(position, SurfacePlane(position, ray), null)
+        }
+        val planes = hits.filter { (it.trackable as? Plane)?.isPoseInPolygon(it.hitPose) == true }.take(3)
+        val supports = planes.map { SurfacePlane(point3d(it.hitPose.translation), point3d((it.trackable as Plane).centerPose.yAxis)) }
+        val found = AimSurface.locate(cameraPosition, ray, supports, depth?.distance?.toDouble(),
+            reliablePoints(frame).toward(looks(at))) ?: return null
+        return Aim(found.position, found.surface, found.support?.let { planes[it].trackable as Plane })
+    }
+
+    /** Points of the view around [at] where the depth is read. */
+    private fun looks(at: PointF): List<PointF> {
+        val scale = projection[5] * viewportHeight / 2
+        return AimSurface.looks.map { (x, y) -> PointF(at.x + x.toFloat() * scale, at.y + y.toFloat() * scale) }
+    }
+
+    private fun reliablePoints(frame: Frame): ArReliablePoints {
+        val forward = Point3d(-view[2].toDouble(), -view[6].toDouble(), -view[10].toDouble())
+        return ArReliablePoints(frame, cameraPosition, forward, ::direction) { project(floatPoint(it)) }
     }
 
     private fun updateOverlay(frame: Frame) {
@@ -770,7 +781,7 @@ internal class ArMeasurementRenderer(
         val canConfirm = hasMeasurement && anchorStability.stable && frameValidity.canConfirm(SystemClock.elapsedRealtime())
         val dimensionIndex = measuredDimensions.size
         val dimension = tankDimensions.getOrNull(dimensionIndex)
-        val aimed = if (aiming && aimHit != null) aimHistory.at(SystemClock.elapsedRealtime()) else null
+        val aimed = if (aiming && aim != null) aimHistory.at(SystemClock.elapsedRealtime()) else null
         val message = briefMessage() ?: if (hasMeasurement && !canConfirm) "Conferindo estabilidade da medida (${anchorStability.count}/3)…"
             else notice ?: when {
             dimension != null && sides.isNotEmpty() -> "Confira os dois extremos e confirme a medida."

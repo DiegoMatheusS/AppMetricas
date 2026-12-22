@@ -48,6 +48,9 @@ internal class ArReliablePoints(
         return thinned(inside) to thinned(around)
     }
 
+    /** Points in the direction of each of the [looks], plus every tracked feature. */
+    fun toward(looks: List<PointF>): List<Point3d> = depth(looks).filterNotNull() + features()
+
     private fun thinned(points: List<Point3d>): List<Point3d> {
         if (points.size <= MOST) return points
         return List(MOST) { points[it * points.size / MOST] }
