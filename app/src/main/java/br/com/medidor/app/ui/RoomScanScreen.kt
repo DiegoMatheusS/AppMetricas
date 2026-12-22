@@ -48,7 +48,7 @@ internal fun RoomScanScreen(openId: String?, onOpen: (String?) -> Unit, onEditPl
     }
     ScanList(
         title = "Medir um cômodo em 3D",
-        description = "Marque os cantos com a mira, volte ao primeiro e depois marque portas e janelas. Os móveis não entram na medida.",
+        description = "Marque os cantos com a mira e depois as portas e janelas. Os móveis não entram na medida.",
         action = "Escanear cômodo",
         limitMessage = "Limite de ${RoomScanStore.MAX_SCANS} cômodos atingido. Exclua um para continuar."
             .takeIf { scans.size >= RoomScanStore.MAX_SCANS },

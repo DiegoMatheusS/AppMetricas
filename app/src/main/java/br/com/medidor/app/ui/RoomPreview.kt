@@ -52,7 +52,7 @@ private fun path(points: List<Offset>) = Path().apply {
 internal fun RoomPlan(room: RoomShape) {
     val colors = MaterialTheme.colorScheme
     val measurer = rememberTextMeasurer()
-    val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, color = colors.onSurface)
+    val style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, color = colors.onSurface)
     val lengths = room.wallLengths.joinToString { ScanText.length(it) }
     Canvas(Modifier.fillMaxWidth().aspectRatio(1.15f).clip(ScanCardShape).background(colors.surfaceVariant)
         .semantics { contentDescription = "Planta do cômodo. Paredes: $lengths" }) {
@@ -60,7 +60,13 @@ internal fun RoomPlan(room: RoomShape) {
         val minZ = room.corners.minOf { it.z }
         val spanX = room.corners.maxOf { it.x } - minX
         val spanZ = room.corners.maxOf { it.z } - minZ
-        val scale = minOf(size.width * .72 / spanX, size.height * .72 / spanZ)
+        val padding = 5.dp.toPx()
+        val away = 6.dp.toPx()
+        val labels = room.wallLengths.map { measurer.measure(ScanText.length(it), style) }
+        val boxes = labels.map { Size(it.size.width + padding * 2, it.size.height + padding) }
+        // Room for the lengths on every side.
+        val scale = minOf((size.width - 2 * (boxes.maxOf { it.width } + 1.5f * away)) / spanX,
+            (size.height - 2 * (boxes.maxOf { it.height } + 1.5f * away)) / spanZ)
         fun place(point: RoomPoint) = Offset(
             (size.width / 2 + (point.x - minX - spanX / 2) * scale).toFloat(),
             (size.height / 2 + (point.z - minZ - spanZ / 2) * scale).toFloat())
@@ -72,19 +78,16 @@ internal fun RoomPlan(room: RoomShape) {
             val inward = room.inward(room.walls[opening.wall]).let { Offset(it.x.toFloat(), it.z.toFloat()) }
             drawOpening(opening.type, place(a), place(b), inward, colors)
         }
-        room.walls.forEach { wall ->
-            val (a, b) = wall
-            val text = measurer.measure(ScanText.length(a.distanceTo(b)), style)
-            val padding = 5.dp.toPx()
-            val box = Size(text.size.width + padding * 2, text.size.height + padding)
+        room.walls.forEachIndexed { index, wall ->
+            val box = boxes[index]
             val inward = room.inward(wall)
-            val away = (abs(inward.x) * box.width / 2 + abs(inward.z) * box.height / 2).toFloat() + 7.dp.toPx()
-            val middle = (place(a) + place(b)) / 2f - Offset(inward.x.toFloat(), inward.z.toFloat()) * away
+            val reach = (abs(inward.x) * box.width / 2 + abs(inward.z) * box.height / 2).toFloat() + away
+            val middle = (place(wall.first) + place(wall.second)) / 2f - Offset(inward.x.toFloat(), inward.z.toFloat()) * reach
             val corner = Offset(
                 (middle.x - box.width / 2).coerceIn(0f, (size.width - box.width).coerceAtLeast(0f)),
                 (middle.y - box.height / 2).coerceIn(0f, (size.height - box.height).coerceAtLeast(0f)))
             drawRoundRect(colors.surface, corner, box, CornerRadius(box.height / 2))
-            drawText(text, topLeft = corner + Offset(padding, padding / 2))
+            drawText(labels[index], topLeft = corner + Offset(padding, padding / 2))
         }
     }
 }
