@@ -34,16 +34,21 @@ internal class ArContourSearch {
         misses = 0
     }
 
-    /** The main object in front of the camera, with more detail when it is small. */
-    fun main(image: Image): CameraContour? {
+    /**
+     * The main object in front of the camera, with more detail when it is small. The [reference]
+     * beside it, in pixels of the full image, only gives the size.
+     */
+    fun main(image: Image, reference: List<Pair<Double, Double>>? = null): CameraContour? {
         val whole = ImageRegion(0, 0, image.width, image.height)
         val frame = ArCameraImageSampler.sample(image, whole)
-        val found = VisualBoundaryDetector.find(frame.pixels, frame.width, frame.height, previous)
+        val found = VisualBoundaryDetector.find(frame.pixels, frame.width, frame.height, previous,
+            reference?.let { place(it, whole, frame) })
         if (found != null) previous = found.region
         if (CenterDetail.worthwhile(found?.region)) {
             val center = CenterDetail.region(image.width, image.height)
             val detail = ArCameraImageSampler.sample(image, center)
-            val near = VisualBoundaryDetector.find(detail.pixels, detail.width, detail.height, previousDetail)
+            val near = VisualBoundaryDetector.find(detail.pixels, detail.width, detail.height, previousDetail,
+                reference?.let { place(it, center, detail) })
             if (near != null) {
                 previousDetail = near.region
                 return contour(near, center, detail)
@@ -77,6 +82,16 @@ internal class ArContourSearch {
         misses = 0
         chosen = found.region
         return contour(found, whole, frame)
+    }
+
+    private fun place(corners: List<Pair<Double, Double>>, region: ImageRegion, frame: LiveRgbFrame): PlanarContourResult {
+        val reduced = corners.map { (x, y) -> ContourPixel(((x - region.left) * frame.width / region.width).toInt(),
+            ((y - region.top) * frame.height / region.height).toInt()) }
+        val left = reduced.minOf { it.x }
+        val top = reduced.minOf { it.y }
+        val right = reduced.maxOf { it.x }
+        val bottom = reduced.maxOf { it.y }
+        return PlanarContourResult(frame.width, frame.height, left, top, right, bottom, (right - left + 1) * (bottom - top + 1), reduced)
     }
 
     private fun contour(found: VisualBoundary, region: ImageRegion, frame: LiveRgbFrame): CameraContour {

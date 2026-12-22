@@ -23,16 +23,18 @@ internal object VisualBoundaryDetector {
      * Multiple controlled edge passes improve detection under uneven
      * illumination; this remains a 2D outline candidate, not object recognition.
      * Reject uniform frames rather than inventing a perimeter.
+     * An outline in the place of [ignored] is never the object.
      */
-    fun find(pixels: IntArray, width: Int, height: Int, previous: PlanarContourResult? = null): VisualBoundary? {
-        return detect(pixels, width, height, previous, false).firstOrNull()
+    fun find(pixels: IntArray, width: Int, height: Int, previous: PlanarContourResult? = null,
+             ignored: PlanarContourResult? = null): VisualBoundary? {
+        return detect(pixels, width, height, previous, false, ignored).firstOrNull()
     }
 
     fun findAll(pixels: IntArray, width: Int, height: Int): List<VisualBoundary> =
         detect(pixels, width, height, null, true)
 
     private fun detect(pixels: IntArray, width: Int, height: Int, previous: PlanarContourResult?,
-                       allObjects: Boolean): List<VisualBoundary> {
+                       allObjects: Boolean, ignored: PlanarContourResult? = null): List<VisualBoundary> {
         require(width in 8..512 && height in 8..512 && pixels.size == width * height)
         val adaptive = AdaptiveEdgeThresholds.fromArgb(pixels) ?: return emptyList()
         NativeVision.requireAvailable()
@@ -98,6 +100,7 @@ internal object VisualBoundaryDetector {
                             box.x + box.width - 1, box.y + box.height - 1,
                             area.toInt(), corners
                         )
+                        if (ignored != null && LiveContourTracking.overlap(ignored, region) > .5) continue
                         val continuity = if (previous == null) 1.0 else
                             .6 + 1.4 * LiveContourTracking.overlap(previous, region)
                         val score = area * (1 - centerDistance.coerceAtMost(.9) * .55) *

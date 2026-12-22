@@ -23,7 +23,7 @@ class OutlineSurveyTest {
      */
     private fun follow(
         corners: List<Point3d>, from: Point3d, sway: Double = .06, supports: List<SurfacePlane> = emptyList(),
-        seed: Long = 7, points: (Point3d) -> Pair<List<Point3d>, List<Point3d>> = { emptyList<Point3d>() to emptyList() }
+        seed: Long = 7, reference: SurfacePlane? = null, points: (Point3d) -> Pair<List<Point3d>, List<Point3d>> = { emptyList<Point3d>() to emptyList() }
     ): List<OutlineSurvey.Placement?> {
         val random = Random(seed)
         fun shake(size: Double) = Point3d(random.nextGaussian() * size, random.nextGaussian() * size, random.nextGaussian() * size)
@@ -38,7 +38,7 @@ class OutlineSurveyTest {
             }
             if (step % 8 == 5) rays = if (step % 16 == 5) rays.drop(1) else rays.map { plus(it, Point3d(.08, .04, 0.0)) }
             val (inside, around) = points(eye)
-            survey.observe(OutlineSurvey.Sighting(plus(eye, shake(.0008)), rays, supports, inside, around), (time * 1000).toLong() + 1)
+            survey.observe(OutlineSurvey.Sighting(plus(eye, shake(.0008)), rays, supports, inside, around, reference), (time * 1000).toLong() + 1)
         }
     }
 
@@ -84,6 +84,16 @@ class OutlineSurveyTest {
 
     @Test fun topOfABoxIsNotMeasuredOnTheTable() {
         assertEquals(.297, settled(follow(sheet(.10), Point3d(0.0, .48, .24), supports = listOf(plane(0.0)))), .012)
+    }
+
+    @Test fun cardBesideTheObjectMeasuresWithAStillCamera() {
+        val still = follow(sheet(), Point3d(0.0, .38, .24), sway = 0.0, supports = listOf(plane(-.75)), reference = plane(.003))
+        assertNotNull(still.first())
+        assertEquals(.297, settled(still), .006)
+    }
+
+    @Test fun movementCorrectsAnObjectHigherThanTheCard() {
+        assertEquals(.297, settled(follow(sheet(.10), Point3d(0.0, .48, .24), reference = plane(0.0))), .012)
     }
 
     @Test fun sheetOnAWallIsMeasured() {

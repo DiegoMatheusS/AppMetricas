@@ -85,6 +85,12 @@ class AimSurfaceTest {
         assertEquals(1.0, abs(aimed.surface.normal.y), 1e-9)
     }
 
+    @Test fun cardNearbyGivesTheSurfaceWithoutAnyOtherPoint() {
+        assertAt(0.0, 0.0, 0.0, AimSurface.locate(eye, ray, emptyList(), away * 13, emptyList(), table)?.position)
+        val top = SurfacePlane(Point3d(0.0, .1, 0.0), Point3d(0.0, 1.0, 0.0))
+        assertAt(0.0, .1, .1 / 3, AimSurface.locate(eye, ray, emptyList(), null, seen({ top }), table)?.position)
+    }
+
     @Test fun nextCornersStayOnTheSurfaceOfTheFirst() {
         assertAt(0.0, 0.0, 0.0, AimSurface.on(table, eye, ray, seen({ table })))
         assertAt(0.0, 0.0, 0.0, AimSurface.on(table, eye, ray, emptyList()))

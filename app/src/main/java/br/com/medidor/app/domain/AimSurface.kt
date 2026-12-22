@@ -38,9 +38,14 @@ internal object AimSurface {
     /**
      * [ray] goes from [eye] through the crosshair. [supports] are the planes tracked under it, best
      * first; [depth] is the distance estimated there, which may be a guess; [points] are trusted.
+     * [reference] is the surface of a card or sheet of known size lying nearby.
      */
-    fun locate(eye: Point3d, ray: Point3d, supports: List<SurfacePlane>, depth: Double?, points: List<Point3d>): Aimed? {
+    fun locate(
+        eye: Point3d, ray: Point3d, supports: List<SurfacePlane>, depth: Double?, points: List<Point3d>,
+        reference: SurfacePlane? = null
+    ): Aimed? {
         val near = near(eye, ray, points)
+        if (reference != null) on(reference, eye, ray, points)?.let { return Aimed(it, reference, null) }
         if (near.size < MIN_POINTS) {
             // Nothing trusted to compare with: only a tracked plane that the estimated depth does not contradict.
             val support = supports.firstOrNull() ?: return null
