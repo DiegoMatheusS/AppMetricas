@@ -2,6 +2,7 @@ package br.com.medidor.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -114,7 +115,7 @@ fun AppShell() {
             }
         }
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             screenState.SaveableStateProvider(destination.name) {
             if (showsProOffer) ProScreen(billing, ::goBack)
             else
@@ -165,7 +166,8 @@ fun AppShell() {
                 Destination.ARCHITECT_SCAN -> ArchitectScanScreen(
                     onBack = ::goBack,
                     onCaptured = { /* Remain in the live camera after scanning. */ },
-                    onReview = { navigate(Destination.ARCHITECT_REVIEW) }
+                    onReview = { navigate(Destination.ARCHITECT_REVIEW) },
+                    onEdit = { navigate(Destination.ARCHITECT) }
                 )
                 Destination.SCANNER -> ScannerCaptureScreen()
                 Destination.ARCHITECT_REVIEW -> ArchitectReviewScreen(
