@@ -80,6 +80,18 @@ class LiveShapeTrackerTest {
         assertEquals(diameter(40.0, 2.0)[1].x, b.x, 1e-9)
     }
 
+    @Test fun spreadShowsHowMuchTheReadingsDisagree() {
+        val tracker = LiveShapeTracker()
+        assertEquals(0.0, tracker.spread, 0.0)
+        repeat(3) { tracker.observe(book, 1000L + it * 250) }
+        assertEquals(0.0, tracker.spread, 1e-9)
+        tracker.reset()
+        listOf(1.0, 1.02, .98, 1.02, .98).forEachIndexed { i, length ->
+            tracker.observe(listOf(Point3d(0.0, 0.0, 0.0), Point3d(length, 0.0, 0.0)), 5000L + i * 250)
+        }
+        assertEquals(.02, tracker.spread, 1e-9)
+    }
+
     @Test fun aLineOfAnotherSizeOrPlaceIsAnotherObject() {
         val line = listOf(Point3d(0.0, 0.0, 0.0), Point3d(1.0, 0.0, 0.0))
         for (other in listOf(line.map { it.copy(x = it.x * 1.3) }, line.map { it.copy(z = 2.0) })) {

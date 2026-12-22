@@ -13,6 +13,7 @@ import br.com.medidor.app.domain.AutomaticContourGeometry
 import br.com.medidor.app.domain.ContourEdgeRefinement
 import br.com.medidor.app.domain.LiveShapeTracker
 import br.com.medidor.app.domain.MeasuredSurface
+import br.com.medidor.app.domain.MeasurementMargin
 import br.com.medidor.app.domain.MeshGeometry
 import br.com.medidor.app.domain.Point3d
 import br.com.medidor.app.domain.PointMeasurementGeometry
@@ -55,7 +56,10 @@ internal data class ArMeasurementFrame(
     /** Crosshair of the Pontos mode and the distance from the last point to it. */
     val aim: PointF? = null,
     val aimOnSurface: Boolean = false,
-    val aimLength: Double? = null
+    val aimLength: Double? = null,
+    /** Approximate uncertainty of the longest side, in meters, and of the area, in m². */
+    val margin: Double? = null,
+    val areaMargin: Double? = null
 )
 
 internal class ArMeasurementRenderer(
@@ -94,6 +98,9 @@ internal class ArMeasurementRenderer(
     private var liveRaised = false
     /** Both anchors hold a line measured from the outline of the tank, not two points of its surface. */
     private var tankLine = false
+    /** How the fixed points were obtained: any of them from depth, and the farthest from the camera. */
+    private var markedFromDepth = false
+    private var markedDistance = 0.0
     /** Surface under the crosshair of the Pontos mode in this frame, and where it was before. */
     private var aimHit: HitResult? = null
     private val aimHistory = AimHistory()
@@ -194,6 +201,8 @@ internal class ArMeasurementRenderer(
         aimHistory.reset()
         polygonMeasure = false
         tankLine = false
+        markedFromDepth = false
+        markedDistance = 0.0
         tap.set(null)
         latest = ArMeasurementFrame()
         notice = null
@@ -549,6 +558,7 @@ internal class ArMeasurementRenderer(
         if (outline.size == 2) {
             outline.forEach { anchors += checkNotNull(session).createAnchor(Pose.makeTranslation(floatPoint(it))) }
             tankLine = true
+            outline.forEach { marked(it, fromDepth = true) }
         } else {
             val pose = livePose ?: return
             if (liveRaised) {
@@ -562,6 +572,7 @@ internal class ArMeasurementRenderer(
             corners.clear()
             corners += local.map { it[0].toDouble() to it[2].toDouble() }
             polygonMeasure = true
+            outline.forEach { marked(it, fromDepth = false) }
         }
         movePoint(frame, index, touch)
         if (automatic) {
@@ -625,8 +636,14 @@ internal class ArMeasurementRenderer(
                 corners += 0.0 to 0.0
             }
         }
+        marked(point3d(position), hit.trackable is DepthPoint)
         anchorStability.reset()
         notice = null
+    }
+
+    private fun marked(point: Point3d, fromDepth: Boolean) {
+        markedFromDepth = markedFromDepth || fromDepth
+        markedDistance = maxOf(markedDistance, MeshGeometry.distance(point, cameraPosition))
     }
 
     private fun movePoint(frame: Frame,index: Int,touch: PointF) {
@@ -643,7 +660,10 @@ internal class ArMeasurementRenderer(
             corners[index] = local[0].toDouble() to local[2].toDouble()
         } else {
             if (index !in anchors.indices) return
-            val replacement = (if (tankLine) dragTankEnd(index, touch) else preciseHit(hits())?.createAnchor()) ?: run {
+            val replacement = (if (tankLine) dragTankEnd(index, touch) else preciseHit(hits())?.let {
+                marked(point3d(it.hitPose.translation), it.trackable is DepthPoint)
+                it.createAnchor()
+            }) ?: run {
                 notice = "A câmera ainda não reconheceu a superfície nessa posição."; return
             }
             anchors[index].detach()
@@ -763,7 +783,9 @@ internal class ArMeasurementRenderer(
         latest = ArMeasurementFrame(worldPoints.map(::project), sides, area,
             message, dimensionIndex, automatic, canConfirm, viewportWidth, viewportHeight, selection, selectionSerial,
             aim = if (aiming) center() else null, aimOnSurface = aimed != null,
-            aimLength = aimed?.let { target -> worldPoints.lastOrNull()?.let { distance(it, floatPoint(target)) } })
+            aimLength = aimed?.let { target -> worldPoints.lastOrNull()?.let { distance(it, floatPoint(target)) } },
+            margin = sides.maxOrNull()?.let { MeasurementMargin.length(it, markedDistance, 0.0, markedFromDepth) },
+            areaMargin = area?.let { MeasurementMargin.area(it, markedDistance, 0.0, markedFromDepth) })
         publish(latest)
     }
 
@@ -779,6 +801,8 @@ internal class ArMeasurementRenderer(
         val sides = List(if (line) 1 else outline.size) { index ->
             distance(floatPoint(outline[index]), floatPoint(outline[(index + 1) % outline.size]))
         }
+        val away = outline.map { MeshGeometry.distance(it, cameraPosition) }.average()
+        val fromDepth = liveRaised || tankShape != null
         val points = outline.map { project(floatPoint(it)) }
         val canConfirm = (line || area != null) && live.stable && frameValidity.canConfirm(SystemClock.elapsedRealtime())
         val warning = dragNotice?.takeIf { SystemClock.elapsedRealtime() < dragNoticeUntil }
@@ -790,7 +814,9 @@ internal class ArMeasurementRenderer(
             else "Medindo ao vivo. Continue apontando para o objeto para firmar a medida."
         val selection = if (selectedView == null || points.any { it == null }) emptyList() else points.filterNotNull()
         latest = ArMeasurementFrame(points, sides, area, message, measuredDimensions.size, automatic, canConfirm,
-            viewportWidth, viewportHeight, selection, selectionSerial, live = true)
+            viewportWidth, viewportHeight, selection, selectionSerial, live = true,
+            margin = sides.maxOrNull()?.let { MeasurementMargin.length(it, away, live.spread, fromDepth) },
+            areaMargin = area?.let { MeasurementMargin.area(it, away, live.spread, fromDepth) })
         publish(latest)
     }
 

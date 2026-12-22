@@ -89,6 +89,36 @@ internal sealed class PhotoScale(protected val width: Int, protected val height:
             return Planar(width, height, matrix, sign)
         }
 
+        /**
+         * How much [measure] changes when each corner of the sheet and each point of [marks] is
+         * about [pixels] away from the real edge. It covers the marking, not a sheet in another plane.
+         */
+        fun sheetMargin(
+            corners: List<NormalizedPoint>, sheet: ReferenceSheet, width: Int, height: Int, turned: Boolean,
+            marks: List<NormalizedPoint>, pixels: Double = 1.5, measure: (PhotoScale, List<NormalizedPoint>) -> Double?
+        ): Double? {
+            val scale = sheet(corners, sheet, width, height, turned) ?: return null
+            val value = measure(scale, marks) ?: return null
+            // Towards the middle of the photograph, because a mark may lie right on its border.
+            fun inwards(position: Float, size: Int) = position + (if (position > .5f) -pixels else pixels).toFloat() / size
+            fun moved(points: List<NormalizedPoint>, index: Int, horizontal: Boolean) = points.mapIndexed { i, p ->
+                if (i != index) p else if (horizontal) p.copy(x = inwards(p.x, width)) else p.copy(y = inwards(p.y, height))
+            }
+            var squares = 0.0
+            for (horizontal in listOf(true, false)) {
+                for (index in corners.indices) {
+                    val other = sheet(moved(corners, index, horizontal), sheet, width, height, turned) ?: return null
+                    val change = (measure(other, marks) ?: return null) - value
+                    squares += change * change
+                }
+                for (index in marks.indices) {
+                    val change = (measure(scale, moved(marks, index, horizontal)) ?: return null) - value
+                    squares += change * change
+                }
+            }
+            return sqrt(squares).takeIf { it.isFinite() }
+        }
+
         /** Clockwise on screen, starting anywhere. */
         fun ordered(corners: List<NormalizedPoint>): List<NormalizedPoint> {
             val cx = corners.map { it.x }.average()
