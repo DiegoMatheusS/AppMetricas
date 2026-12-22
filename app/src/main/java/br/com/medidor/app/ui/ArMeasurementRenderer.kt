@@ -11,20 +11,15 @@ import br.com.medidor.app.domain.ArMeasurementChecks
 import br.com.medidor.app.domain.ArMeasurementStability
 import br.com.medidor.app.domain.AutomaticContourGeometry
 import br.com.medidor.app.domain.ContourEdgeRefinement
-import br.com.medidor.app.domain.ContourPixel
 import br.com.medidor.app.domain.LiveShapeTracker
 import br.com.medidor.app.domain.MeasuredSurface
 import br.com.medidor.app.domain.MeshGeometry
-import br.com.medidor.app.domain.PlanarContourResult
 import br.com.medidor.app.domain.Point3d
 import br.com.medidor.app.domain.PointMeasurementGeometry
 import br.com.medidor.app.domain.SurfacePlane
-import br.com.medidor.app.domain.ObjectOutline
-import br.com.medidor.app.domain.ObjectSelectionGeometry
 import br.com.medidor.app.domain.NormalizedPoint
 import br.com.medidor.app.domain.TankShape
 import br.com.medidor.app.domain.TankSurvey
-import br.com.medidor.app.vision.VisualBoundaryDetector
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.HitResult
 import com.google.ar.core.exceptions.NotYetAvailableException
@@ -130,7 +125,7 @@ internal class ArMeasurementRenderer(
     /** The chosen mode; dragging a point stops [automatic] only until that measurement is used. */
     private var preferAutomatic = true
     private var lastAnalysis = 0L
-    private var pendingBoundary: PlanarContourResult? = null
+    private val contours = ArContourSearch()
     private var cameraPosition = Point3d(0.0, 0.0, 0.0)
     private val projection = FloatArray(16)
     private val view = FloatArray(16)
@@ -209,7 +204,7 @@ internal class ArMeasurementRenderer(
         live.reset()
         livePlane = null
         livePose = null
-        pendingBoundary = null
+        contours.reset()
         anchorStability.reset()
     }
 
@@ -324,51 +319,23 @@ internal class ArMeasurementRenderer(
         lastAnalysisTimestamp = frame.timestamp
         try {
             val outline = frame.acquireCameraImage().use { image ->
-                val sampled = ArCameraImageSampler.sample(image)
                 val target = selectedView
-                val found = if (target == null) VisualBoundaryDetector.find(sampled.pixels, sampled.width, sampled.height, pendingBoundary)
-                else {
-                    val raw = FloatArray(2)
-                    frame.transformCoordinates2d(Coordinates2d.VIEW,
-                        floatArrayOf(target.x*viewportWidth,target.y*viewportHeight),Coordinates2d.IMAGE_PIXELS,raw)
-                    val nx = raw[0]/image.width; val ny = raw[1]/image.height
-                    val boundaries = VisualBoundaryDetector.findAll(sampled.pixels,sampled.width,sampled.height)
-                        .filter { it.corners.size >= 3 }
-                    if (nx !in 0f..1f || ny !in 0f..1f) null else {
-                        fun normalized(p: ContourPixel) = NormalizedPoint(
-                            ((p.x+.5f)/sampled.width).coerceIn(0f,1f),((p.y+.5f)/sampled.height).coerceIn(0f,1f))
-                        val outlines = boundaries.map { boundary ->
-                            ObjectOutline(boundary.corners.map(::normalized),boundary.trace.map(::normalized))
-                        }
-                        val chosen = ObjectSelectionGeometry.hits(outlines,NormalizedPoint(nx,ny),sampled.width,sampled.height,
-                            (selectionRadiusFraction * maxOf(sampled.width,sampled.height)).toDouble(),tankShape == null).firstOrNull()
-                        chosen?.let { boundaries[outlines.indexOf(it)] }
-                    }
+                val found = if (target == null) contours.main(image) else {
+                    val at = FloatArray(2)
+                    frame.transformCoordinates2d(Coordinates2d.VIEW, floatArrayOf(target.x * viewportWidth, target.y * viewportHeight),
+                        Coordinates2d.IMAGE_PIXELS, at)
+                    contours.at(image, NormalizedPoint(at[0] / image.width, at[1] / image.height), selectionRadiusFraction, tankShape == null)
                 } ?: return@use null
-                if (target != null) {
-                    val input = FloatArray(found.trace.size*2)
-                    found.trace.forEachIndexed { index,p ->
-                        input[index*2] = (p.x+.5f)*image.width/sampled.width
-                        input[index*2+1] = (p.y+.5f)*image.height/sampled.height
-                    }
-                    val output = FloatArray(input.size)
-                    frame.transformCoordinates2d(Coordinates2d.IMAGE_PIXELS,input,Coordinates2d.VIEW,output)
-                    selectedTrace = List(found.trace.size) { PointF(output[it*2],output[it*2+1]) }
-                }
-                pendingBoundary = found.region
-                // The contour comes from a 192 px frame; recover the edges from the full camera image.
+                if (target != null) selectedTrace = toView(frame, found.trace)
+                // The contour comes from a reduced frame; recover the edges from the full camera image.
                 val plane = image.planes[0]
                 val brightness = plane.buffer
-                val radius = ContourEdgeRefinement.searchRadius(image.width, sampled.width)
                 val luma = { x: Int, y: Int -> brightness.get(y * plane.rowStride + x * plane.pixelStride).toInt() and 255 }
-                fun fullSize(points: List<ContourPixel>) = points.map {
-                    (it.x + .5) * image.width / sampled.width to (it.y + .5) * image.height / sampled.height
-                }
-                if (tankShape != null) return@use tankOutline(frame, fullSize(found.trace)) { point, outwards ->
-                    ContourEdgeRefinement.refinePoint(point, outwards, image.width, image.height, radius, luma)
+                if (tankShape != null) return@use tankOutline(frame, found.trace) { point, outwards ->
+                    ContourEdgeRefinement.refinePoint(point, outwards, image.width, image.height, found.searchRadius, luma)
                 }
                 DetectedOutline(toView(frame,
-                    ContourEdgeRefinement.refine(fullSize(found.corners), image.width, image.height, radius, luma)))
+                    ContourEdgeRefinement.refine(found.corners, image.width, image.height, found.searchRadius, luma)))
             }
             if (outline == null) {
                 selectedTrace = emptyList()
