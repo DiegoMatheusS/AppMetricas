@@ -79,3 +79,30 @@ jobs:
       - name: Remove temporary keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/appmetricas-release.jks"
+
+  # Separate job: only this one can write to the repository, and it never runs the build or sees the signing secrets.
+  direct-download:
+    needs: signed-apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: appmetricas-signed-release-${{ github.run_number }}
+      - name: Publish the APK as a test pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: 0.1.${{ github.run_number }}
+          COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          APK="AppMetricas-$VERSION.apk"
+          mv app-release.apk "$APK"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" "$APK" --clobber
+          else
+            gh release create "v$VERSION" "$APK" --prerelease --target "$COMMIT" \
+              --title "App Métricas $VERSION (teste)" \
+              --notes "Versão de teste assinada, gerada do commit $COMMIT. No celular Android, baixe o arquivo $APK abaixo e abra para instalar."
+          fi

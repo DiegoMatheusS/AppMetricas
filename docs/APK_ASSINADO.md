@@ -34,7 +34,12 @@ Copie o conteúdo do arquivo base64 como secret e **exclua o arquivo base64 temp
 
 ## 3. Gerar APK
 
-Após um merge aprovado na `main`, aguarde o **Android CI** e depois o **Signed release APK**. Baixe o artifact `appmetricas-signed-release-<numero>`. O número de versão aumenta por execução do workflow.
+Após um merge aprovado na `main`, aguarde o **Android CI** e depois o **Signed release APK**. O número de versão aumenta por execução do workflow.
+
+O mesmo APK sai de duas formas:
+
+- **Link direto**, para instalar no celular sem login e sem zip: a pré-versão `v0.1.<numero>` na página [Releases](https://github.com/DiegoMatheusS/AppMetricas/releases), arquivo `AppMetricas-0.1.<numero>.apk`. O repositório é público, então qualquer pessoa com o link pode baixar. Para retirar uma versão, exclua a pré-versão.
+- **Artifact** `appmetricas-signed-release-<numero>` da execução, em zip, com login no GitHub, por 30 dias.
 
 Para gerar novamente de forma manual, abra **Actions > Signed release APK > Run workflow**, selecione `main` e execute.
 
