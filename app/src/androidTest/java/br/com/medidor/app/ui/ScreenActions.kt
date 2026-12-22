@@ -46,7 +46,7 @@ internal class ScreenActions {
 
     /** Replaces the text of the only field on screen. */
     fun type(value: String) {
-        val fields = nodes().filter { it.isEditable && it.isEnabled }
+        val fields = nodes().filter { it.isEditable && it.isEnabled }.toList()
         assertTrue("Um campo na tela, e não ${fields.size}", fields.size == 1)
         val text = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
         assertTrue("Digitar $value", fields.single().performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text))
