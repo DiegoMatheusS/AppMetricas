@@ -14,6 +14,7 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.os.SystemClock
@@ -27,6 +28,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -80,6 +82,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private lateinit var result: TextView
     private lateinit var confirm: Button
     private lateinit var undo: Button
+    private lateinit var discard: ImageButton
     private lateinit var mark: Button
     private lateinit var automatic: Button
     private lateinit var manual: Button
@@ -150,11 +153,24 @@ internal class ArMeasurementActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(INK)
         }
+        // Always in the same corner: a button that followed the object would run away from the finger.
+        discard = ImageButton(this).apply {
+            contentDescription = "Tirar esta medida e medir outro objeto"
+            setImageDrawable(ContextCompat.getDrawable(context, android.R.drawable.ic_menu_close_clear_cancel)?.mutate()?.apply { setTint(LIME) })
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(INK)
+                setStroke(dp(2), LIME)
+            }
+            visibility = View.GONE
+            setOnClickListener { measureAnother() }
+        }
         val cameraFrame = FrameLayout(this).apply {
             contentDescription = "Visor livre da câmera"
             clipChildren = true
             addView(surface, FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
             addView(this@ArMeasurementActivity.overlay, FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
+            addView(discard, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(12), dp(12), 0) })
         }
         root.addView(cameraFrame,LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
         val footer = panel().apply {
@@ -269,7 +285,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
                             "Tamanho do ponto" -> choosePointSize()
                             "Refazer medição" -> startOver()
                             else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle(if (tankShape == null) "Medição automática" else "Medir o tanque")
-                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. O app marca as pontas do objeto e liga com retas, que ficam presas nele enquanto a câmera se move. Em branco, a medida ainda não é conhecida; quando ela firma, as linhas ficam verdes, os centímetros aparecem e a medida se fixa sozinha, sem congelar a câmera. Medir fixa antes disso, Medir de novo recomeça e Salvar guarda no histórico. Arraste uma ponta para corrigir. Auto mede o que está no centro; Objeto mede o que você tocar. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
+                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. O app marca as pontas do objeto e liga com retas, que ficam presas nele enquanto a câmera se move. Em branco, a medida ainda não é conhecida; quando ela firma, as linhas ficam verdes, os centímetros aparecem e a medida se fixa sozinha, sem congelar a câmera. Medir fixa antes disso e Salvar guarda no histórico. Arraste uma ponta para corrigir. O X no canto tira a medida e o app já procura outro objeto; em Auto isso também acontece quando o objeto medido sai da tela. Objeto mede o que você tocar. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
                                     else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar; Voltar retira o último ponto. O valor depois de ± é uma margem aproximada.\n\nVocê também pode voltar e digitar as dimensões.")
                                 .setPositiveButton("Entendi",null).show()
                         }
@@ -416,6 +432,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
 
     private fun updateControls(frame: ArMeasurementFrame) {
         if (!running) return
+        // The saved object left the view and another one is being looked for.
+        if (saved && frame.automatic && !frame.live) saved = false
         val dimension = dimensions.getOrNull(frame.dimensionIndex)
         val measurement = measurementText(frame)
         val caption = listOfNotNull(
@@ -456,16 +474,13 @@ internal class ArMeasurementActivity : ComponentActivity() {
         showMain(mark, marking || holding, enabled = !saved && (marking || frame.live && frame.canConfirm), primary = true)
         // Live outlines have no points to take back; the fixed ones and the confirmed dimensions do.
         val undoable = !frame.live && frame.points.isNotEmpty() || tankShape != null && frame.dimensionIndex > 0
-        // A whole object is measured again; only separate points are taken back one by one.
-        val again = tankShape == null && inputMode != InputMode.POINTS
-        val undoText = if (again) "Medir de novo" else "Voltar"
-        if (undo.text != undoText) {
-            undo.text = undoText
-            undo.contentDescription = if (again) "Medir o objeto de novo" else "Voltar um ponto"
-        }
-        showMain(undo, inputMode == InputMode.POINTS || undoable, enabled = undoable, primary = false)
+        // Separate points are taken back one by one; a whole object is discarded with the X.
+        val whole = tankShape == null && inputMode != InputMode.POINTS
+        showMain(undo, inputMode == InputMode.POINTS || !whole && undoable, enabled = undoable, primary = false)
+        val discardable = if (whole && !frame.live && frame.points.isNotEmpty()) View.VISIBLE else View.GONE
+        if (discard.visibility != discardable) discard.visibility = discardable
         // The measurement was fixed: the hand feels it even when the eyes are on the object.
-        val fixed = again && !frame.live && frame.area != null
+        val fixed = whole && !frame.live && frame.area != null
         if (fixed && !wasFixed) surface.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         wasFixed = fixed
         // A saved measurement made of fixed points stays on screen until another one is started.
@@ -532,6 +547,11 @@ internal class ArMeasurementActivity : ComponentActivity() {
             if (tankShape != null) renderer.restartTankMeasurement()
             renderer.setAutomatic(inputMode != InputMode.POINTS)
         }
+    }
+
+    private fun measureAnother() {
+        saved = false
+        surface.queueEvent { renderer.setAutomatic(true) }
     }
 
     private fun undoLast() {

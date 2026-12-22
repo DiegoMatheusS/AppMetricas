@@ -21,6 +21,7 @@ import br.com.medidor.app.domain.NormalizedPoint
 import br.com.medidor.app.domain.KnownSheet
 import br.com.medidor.app.domain.OutlineCorners
 import br.com.medidor.app.domain.OutlineSurvey
+import br.com.medidor.app.domain.OutlineVisibility
 import br.com.medidor.app.domain.PendingOutline
 import br.com.medidor.app.domain.ReferenceSheet
 import br.com.medidor.app.domain.SheetReference
@@ -117,6 +118,7 @@ internal class ArMeasurementRenderer(
     private var liveError = 0.0
     private val survey = OutlineSurvey()
     private val pending = PendingOutline()
+    private val visibility = OutlineVisibility()
     /** Card or sheet that the person placed beside the object, and where it was found. */
     private var referenceSheet: ReferenceSheet? = null
     private val reference = SheetReference()
@@ -259,6 +261,7 @@ internal class ArMeasurementRenderer(
         unknownSince = 0L
         aimHistory.reset()
         polygonMeasure = false
+        visibility.reset()
         tankLine = false
         markedFromDepth = false
         markedDistance = 0.0
@@ -358,6 +361,7 @@ internal class ArMeasurementRenderer(
                 showUnavailable("Rastreamento dos pontos pausado. Aponte de volta para a superfície.")
                 return
             }
+            releaseWhenGone()
             findReference(frame)
             trackAim(frame)
             val moved = edit.getAndSet(null)
@@ -643,7 +647,17 @@ internal class ArMeasurementRenderer(
         selectedTrace = emptyList()
         live.reset()
         anchorStability.reset()
-        notice = "Medida fixada no objeto. Salve, arraste uma ponta para ajustar ou toque em Medir de novo."
+        notice = "Medida fixada no objeto. Salve, arraste uma ponta para ajustar ou toque no X para medir outro objeto."
+    }
+
+    /** In Auto the next object is measured as soon as the fixed one is out of sight. */
+    private fun releaseWhenGone() {
+        if (!polygonMeasure || !preferAutomatic || waitForSelection || tankShape != null) return
+        val origin = anchors.firstOrNull()?.pose ?: return
+        val points = corners.map { (x, z) ->
+            project(origin.transformPoint(floatArrayOf(x.toFloat(), 0f, z.toFloat())))?.let { it.x to it.y }
+        }
+        if (visibility.left(points, viewportWidth, viewportHeight, SystemClock.elapsedRealtime())) setAutomatic(true)
     }
 
     /** A corner that is dragged fixes the live outline, so it can be corrected. */
@@ -895,7 +909,7 @@ internal class ArMeasurementRenderer(
             dimension != null && worldPoints.isEmpty() && automatic -> "Enquadre o tanque inteiro para detectar ${dimension.lowercase()}."
             dimension != null && worldPoints.isEmpty() -> "Mire no primeiro extremo de ${dimension.lowercase()} e toque em Marcar."
             dimension != null -> "Mire no extremo oposto, no mesmo eixo, e toque em Marcar."
-            area != null && polygonMeasure -> "Medida fixada no objeto. Salve ou toque em Medir de novo."
+            area != null && polygonMeasure -> "Medida fixada no objeto. Salve ou toque no X para medir outro objeto."
             area != null -> "Área fechada. Marque mais cantos, em sequência, ou salve."
             areaMode && corners.size >= 3 -> "As linhas se cruzam. Toque em Voltar e marque os cantos em sequência."
             automatic && selectedView != null -> "Procurando as bordas do objeto escolhido…"
