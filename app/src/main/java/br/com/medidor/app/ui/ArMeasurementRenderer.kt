@@ -9,6 +9,7 @@ import br.com.medidor.app.domain.ArFrameValidity
 import br.com.medidor.app.domain.ArMeasurementChecks
 import br.com.medidor.app.domain.ArMeasurementStability
 import br.com.medidor.app.domain.AutomaticContourGeometry
+import br.com.medidor.app.domain.ContourEdgeRefinement
 import br.com.medidor.app.domain.LiveContourTracking
 import br.com.medidor.app.domain.PlanarContourResult
 import br.com.medidor.app.domain.Point3d
@@ -315,14 +316,21 @@ internal class ArMeasurementRenderer(
                     frame.transformCoordinates2d(Coordinates2d.IMAGE_PIXELS,input,Coordinates2d.VIEW,output)
                     selectedTrace = List(found.trace.size) { PointF(output[it*2],output[it*2+1]) }
                 }
-                val source = FloatArray(found.corners.size * 2)
-                found.corners.forEachIndexed { index, corner ->
-                    source[index * 2] = (corner.x + .5f) * image.width / sampled.width
-                    source[index * 2 + 1] = (corner.y + .5f) * image.height / sampled.height
+                // The contour comes from a 192 px frame; recover the edges from the full camera image.
+                val plane = image.planes[0]
+                val luma = plane.buffer
+                val refined = ContourEdgeRefinement.refine(
+                    found.corners.map { (it.x + .5) * image.width / sampled.width to (it.y + .5) * image.height / sampled.height },
+                    image.width, image.height, ContourEdgeRefinement.searchRadius(image.width, sampled.width)
+                ) { x, y -> luma.get(y * plane.rowStride + x * plane.pixelStride).toInt() and 255 }
+                val source = FloatArray(refined.size * 2)
+                refined.forEachIndexed { index, (x, y) ->
+                    source[index * 2] = x.toFloat()
+                    source[index * 2 + 1] = y.toFloat()
                 }
                 val screen = FloatArray(source.size)
                 frame.transformCoordinates2d(Coordinates2d.IMAGE_PIXELS, source, Coordinates2d.VIEW, screen)
-                found to List(found.corners.size) { PointF(screen[it * 2], screen[it * 2 + 1]) }
+                found to List(refined.size) { PointF(screen[it * 2], screen[it * 2 + 1]) }
             }
             if (boundary == null) {
                 selectedTrace = emptyList()
