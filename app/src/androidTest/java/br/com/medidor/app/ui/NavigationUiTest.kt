@@ -64,6 +64,57 @@ class NavigationUiTest {
         }
     }
 
+    @Test fun architectKeepsCameraAboveButtonsThatCanBeHidden() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val permission = instrumentation.uiAutomation.executeShellCommand(
+            "pm grant ${context.packageName} android.permission.CAMERA")
+        ParcelFileDescriptor.AutoCloseInputStream(permission).use { it.readBytes() }
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            waitForText("Arquiteto")
+            clickText("Arquiteto")
+            waitForText("Abrir editor de plantas")
+            val camera = bounds("Visor da planta")
+            val labels = listOf("Voltar", "Câmera para escanear a planta", "Sobrepor a maquete no papel em AR",
+                "Revisar planta em 2D e 3D", "Abrir editor de plantas", "Alternar botões de medição")
+            labels.forEach { label ->
+                val button = bounds(label)
+                assertTrue("$label fica visível abaixo da câmera: $button, visor $camera",
+                    button.height() > 0 && button.width() > 0 && button.top >= camera.bottom)
+            }
+            screenshot("arquiteto-botoes")
+            clickText("Alternar botões de medição")
+            waitUntilGone("Abrir editor de plantas")
+            val enlarged = bounds("Visor da planta")
+            assertTrue("Esconder botões amplia a câmera: $camera -> $enlarged",
+                enlarged.height() > camera.height() + 100)
+            assertTrue("Escanear continua à mão", bounds("Escanear").top >= enlarged.bottom)
+            screenshot("arquiteto-camera")
+            clickText("Alternar botões de medição")
+            waitForText("Abrir editor de plantas")
+            clickText("Abrir editor de plantas")
+            waitForText("Modo Arquiteto")
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            waitForText("Visor da planta")
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
+    private fun bounds(text: String) = android.graphics.Rect().also { node(text)!!.getBoundsInScreen(it) }
+
+    /** Saved with the CI test reports so the layout can be reviewed without a device. */
+    private fun screenshot(name: String) {
+        val folder = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir") ?: return
+        val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+        java.io.File(folder).mkdirs()
+        java.io.File(folder, "$name.png").outputStream().use {
+            image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
     private fun node(text: String): AccessibilityNodeInfo? {
         val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow ?: return null
         val pending = ArrayDeque<AccessibilityNodeInfo>()
