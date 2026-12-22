@@ -52,7 +52,7 @@ class RoomToPlanUiTest {
             screen.click("Cômodo")
             screen.click(NAME)
             screen.click("Editar planta")
-            screen.waitFor("Térreo · Ajustar paredes")
+            screen.waitFor("Ajustar paredes")
             screen.screenshot("comodo-no-arquiteto")
 
             assertEquals(NAME, projects.list().first { it.id == projects.activeId() }.name)

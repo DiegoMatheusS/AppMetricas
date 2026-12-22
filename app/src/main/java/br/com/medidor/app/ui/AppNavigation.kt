@@ -2,8 +2,9 @@ package br.com.medidor.app.ui
 
 internal object AppNavigation {
     fun open(history: List<String>, destination: Destination): List<String> = when {
-        history.lastOrNull() == destination.name -> history
         destination == Destination.HOME -> listOf(destination.name)
+        // Going to a screen that is already open returns to it, so that going back never repeats a screen.
+        destination.name in history -> history.take(history.indexOf(destination.name) + 1)
         else -> history + destination.name
     }
 

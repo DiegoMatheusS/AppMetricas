@@ -86,11 +86,11 @@ internal fun WallPanel(floor: PlanFloor, session: WallSession, onStep: (WallStep
         }
         MeasurementToolRow(listOf(
             MeasureAction("Terminar", "Terminar de desenhar", MeasureIcon.DONE,
-                enabled = session.chainFrom != null) { change(session.stopDrawing()) },
-            MeasureAction("Desfazer", icon = MeasureIcon.UNDO, enabled = session.history.canUndo) {
+                enabled = session.chain != null) { change(session.stopDrawing()) },
+            MeasureAction("Desfazer", icon = MeasureIcon.UNDO, enabled = session.canUndo) {
                 onStep(session.undo(floor))
             },
-            MeasureAction("Refazer", icon = MeasureIcon.REDO, enabled = session.history.canRedo) {
+            MeasureAction("Refazer", icon = MeasureIcon.REDO, enabled = session.canRedo) {
                 onStep(session.redo(floor))
             },
             MeasureAction("Lado fixo", "Trocar a ponta que fica parada", MeasureIcon.SWAP,

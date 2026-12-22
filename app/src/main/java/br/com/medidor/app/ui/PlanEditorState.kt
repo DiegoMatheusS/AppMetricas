@@ -10,6 +10,7 @@ import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.data.ArchitectProjectManager
 import br.com.medidor.app.domain.ArchitectPlan
 import br.com.medidor.app.domain.PlanFloor
+import br.com.medidor.app.domain.PlanGuide
 import br.com.medidor.app.domain.PlanPoint
 import br.com.medidor.app.domain.PlanRoom
 import br.com.medidor.app.domain.PlanRooms
@@ -41,7 +42,25 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
 
     var tool by mutableStateOf(PlanTool.starting(floor)); private set
 
+    /** Set while the person follows the way from a photo to its model; choosing another tool ends it. */
+    var guide by mutableStateOf<PlanGuide?>(null); private set
+
+    fun followGuide() {
+        val step = PlanGuide.next(floor) ?: return
+        open(step.tool)
+        guide = step
+        if (step == PlanGuide.MODEL) message = PlanGuide.summary(floor)
+    }
+
+    /** The guide goes straight to the model; without it the suggested walls stay on the plan. */
+    fun use(suggestions: PlanRecognitionState) {
+        if (!edit(suggestions.preview(floor))) return
+        suggestions.discard("Sugestões aplicadas. Ajuste paredes e aberturas no editor.")
+        if (guide != null) followGuide()
+    }
+
     fun open(target: PlanTool) {
+        guide = null
         val choice = PlanTool.open(target, floor)
         tool = choice.tool
         message = choice.reason
@@ -58,7 +77,8 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
     fun edit(step: WallStep) {
         val before = floor.walls
         if (step.floor != floor && !save(step.floor)) return
-        select(step.session)
+        // Undoing can bring back a wall that was being drawn; only the drawing tool goes on with it.
+        select(if (tool == PlanTool.DRAW || step.session.chain == null) step.session else step.session.stopDrawing())
         if (tool == PlanTool.DRAW && floor.walls.size > before.size) message = closedBy(floor.walls.lastIndex)
     }
 
@@ -100,7 +120,7 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         val next = if (start == null || end == null || marks.size == 1) null
             else floor.copy(referenceStart = start, referenceEnd = end, knownMeters = meters).takeIf { it.calibrated }
         if (next == null) message = "Toque nas duas pontas da medida, afastadas uma da outra."
-        else if (edit(next)) open(PlanTool.starting(next))
+        else if (edit(next)) { if (guide != null) followGuide() else open(PlanTool.starting(next)) }
     }
 
     fun setLandmark(point: PlanPoint) {

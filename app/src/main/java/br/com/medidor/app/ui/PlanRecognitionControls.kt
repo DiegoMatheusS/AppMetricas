@@ -21,6 +21,7 @@ import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanPoint
 import br.com.medidor.app.domain.PlanRecognition
 import br.com.medidor.app.domain.PlanRecognitionDraft
+import br.com.medidor.app.domain.counted
 import br.com.medidor.app.vision.PlanImageRecognition
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -94,20 +95,24 @@ internal fun rememberPlanRecognition(): PlanRecognitionState {
 
 @Composable
 internal fun PlanRecognitionPanel(
-    state: PlanRecognitionState, bitmap: Bitmap, floor: PlanFloor, onApply: (PlanFloor) -> Unit
+    state: PlanRecognitionState, bitmap: Bitmap, floor: PlanFloor, applyLabel: String,
+    onApply: () -> Unit, onDraw: () -> Unit
 ) {
     val suggestions = state.suggestions(floor)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (suggestions == null) {
-            Button(enabled = floor.calibrated && !state.busy, onClick = { state.analyze(bitmap, floor) }) {
-                Text(if (state.busy) "Analisando planta…" else "Reconhecer paredes, portas e janelas")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = floor.calibrated && !state.busy, onClick = { state.analyze(bitmap, floor) }) {
+                    Text(if (state.busy) "Analisando planta…" else "Reconhecer paredes, portas e janelas")
+                }
+                SecondaryButton(enabled = !state.busy, onClick = onDraw) { Text("Desenhar eu mesmo") }
             }
             if (!floor.calibrated) Text("Marque a escala antes, para reconhecer as dimensões.",
                 style = MaterialTheme.typography.bodySmall)
         } else {
-            Text("${state.selected.size} de ${suggestions.walls.size} paredes • " +
-                "${suggestions.openings.count { it.type == OpeningType.DOOR }} portas • " +
-                "${suggestions.openings.count { it.type == OpeningType.WINDOW }} janelas sugeridas",
+            Text("Sugestões: ${state.selected.size} de ${counted(suggestions.walls.size, "parede", "paredes")} • " +
+                counted(suggestions.openings.count { it.type == OpeningType.DOOR }, "porta", "portas") + " • " +
+                counted(suggestions.openings.count { it.type == OpeningType.WINDOW }, "janela", "janelas"),
                 style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = state.doors, onClick = { state.doors = !state.doors }, label = { Text("Portas") })
@@ -118,25 +123,9 @@ internal fun PlanRecognitionPanel(
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = state.selected.isNotEmpty(), onClick = {
-                    onApply(state.preview(floor))
-                    state.discard("Sugestões aplicadas. Ajuste paredes e aberturas no editor.")
-                }) { Text("Aplicar seleção") }
+                Button(enabled = state.selected.isNotEmpty(), onClick = onApply) { Text(applyLabel) }
                 SecondaryButton(onClick = { state.discard() }) { Text("Descartar") }
             }
         }
-    }
-}
-
-/** Recognition with its own view of the plan, for pages that scroll. */
-@Composable
-internal fun PlanRecognitionControls(bitmap: Bitmap, floor: PlanFloor, onApply: (PlanFloor) -> Unit) {
-    val state = rememberPlanRecognition()
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        state.message(floor)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        if (state.suggestions(floor) != null) ZoomablePlanCanvas(bitmap, state.preview(floor), showMeasurements = false) {
-            state.toggle(floor, it.point)
-        }
-        PlanRecognitionPanel(state, bitmap, floor, onApply)
     }
 }

@@ -36,7 +36,8 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 
 ### Modo Arquiteto
 - Mesma organização da câmera: a planta fica em cima, sem nada sobre ela, e os botões ficam embaixo e podem ser escondidos. Cada etapa (paredes, ajustes, portas, áreas, 3D) tem o próprio botão e, quando falta uma etapa anterior, o app abre a etapa que falta e explica o motivo.
-- Escaneamento da planta impressa pela câmera: encontra a folha, recorta e corrige a perspectiva, com ajuste manual dos cantos. Se a escala impressa for informada, a planta já sai calibrada.
+- **Da planta ao 3D em três passos:** escaneie a planta impressa ou abra uma foto da galeria. O app encontra a folha, recorta e corrige a perspectiva, com ajuste manual dos cantos, e segue direto para a escala, as paredes sugeridas e a maquete 3D. Se a escala impressa for informada, o primeiro passo já vem pronto. Uma imagem que não é foto de folha pode ser usada inteira.
+- Ao desenhar paredes, **Desfazer** fica sempre à vista e volta um toque por vez, inclusive o primeiro ponto.
 - Importação de imagens e páginas de PDF como referência visual para traçar plantas.
 - **Cômodo medido no Scanner 3D:** vira uma planta editável com as mesmas medidas, o pé-direito e o nome, sobre uma folha com quadrados de 1 m. Pode abrir como projeto novo, pelo botão **Editar planta** do cômodo, ou substituir a planta de um andar, em Mais > Planta > **Cômodo 3D**. As paredes seguem as linhas marcadas no chão.
 - Importação de **DXF ASCII** com entidades `LINE` e `LWPOLYLINE` de segmentos retos. Permite visualizar as camadas (layers) e escolher **uma camada** para transformá-la em paredes editáveis; também é possível usar o desenho apenas como imagem de referência.

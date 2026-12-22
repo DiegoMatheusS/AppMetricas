@@ -42,20 +42,6 @@ import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Interactive orthographic 3D wall model, rendered entirely offline in Compose.
- * Drag = orbit camera, pinch = zoom. This is not AR and not a CAD/BIM model.
- */
-@Composable
-fun OrbitModelPreview(plan: ArchitectPlan, allFloors: Boolean, showLines: Boolean) {
-    val model = rememberPlanModel(plan, allFloors)
-    OrbitPreview { view ->
-        PlanModelCanvas(model, view, Modifier.fillMaxWidth().height(340.dp), showLines)
-        if (model?.isEmpty == true) Text("Desenhe e calibre pelo menos uma parede para visualizar o modelo.")
-    }
-    Text("Prévia 3D do projeto. Confira a escala, as paredes e as aberturas.")
-}
-
 @Composable
 internal fun MeshModelPreview(faces: List<ModelFace>) =
     OrbitPreview { view -> MeshModelCanvas(faces, view, Modifier.fillMaxWidth().height(340.dp)) }

@@ -46,6 +46,8 @@ internal data class MeasureAction(
  * The tool buttons can be hidden so the viewfinder takes most of the screen; the
  * choice is remembered between camera screens and app launches. [collapsedAction]
  * keeps the main action of the screen within reach while the buttons are hidden.
+ * [needsControls] shows them for a step that cannot go on without them, such as typing a number;
+ * afterwards the choice of the person applies again.
  */
 @Composable
 internal fun MeasurementDock(
@@ -53,31 +55,39 @@ internal fun MeasurementDock(
     message: String?,
     modifier: Modifier = Modifier,
     collapsedAction: (@Composable () -> Unit)? = null,
+    needsControls: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val context = LocalContext.current
     val preferences = remember(context) { MeasurementPreferences(context.applicationContext) }
-    var collapsed by remember { mutableStateOf(runCatching { preferences.controlsCollapsed }.getOrDefault(true)) }
+    var collapsed by remember(needsControls) {
+        mutableStateOf(!needsControls && runCatching { preferences.controlsCollapsed }.getOrDefault(true))
+    }
     Column(modifier.fillMaxWidth().clipToBounds()
         .background(Color(0xFF14251F), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
         .padding(horizontal = 10.dp, vertical = if (collapsed) 6.dp else 10.dp)
         .semantics { contentDescription = "Controles inferiores de medição" },
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp)
-                if (collapsed && !message.isNullOrBlank()) Text(message, color = Color.White.copy(alpha = .85f),
-                    fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            if (collapsed && collapsedAction != null) {
-                collapsedAction()
-                Spacer(Modifier.width(8.dp))
-            }
-            ControlsToggle(collapsed) {
-                collapsed = !collapsed
-                runCatching { preferences.controlsCollapsed = collapsed }
+        BoxWithConstraints {
+            // Without the word on it, the toggle leaves the title enough room on small screens.
+            val compact = collapsed && collapsedAction != null && maxWidth < 340.dp
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp)
+                    if (collapsed && collapsedAction == null) ShortMessage(message)
+                }
+                if (collapsed && collapsedAction != null) {
+                    collapsedAction()
+                    Spacer(Modifier.width(8.dp))
+                }
+                ControlsToggle(collapsed, showLabel = !compact) {
+                    collapsed = !collapsed
+                    runCatching { preferences.controlsCollapsed = collapsed }
+                }
             }
         }
+        // Beside the buttons there would be no room to read it. The height is fixed so that the view above does not move.
+        if (collapsed && collapsedAction != null) ShortMessage(message, minLines = 2)
         if (!collapsed) {
             val messageHeight = with(LocalDensity.current) { 54.sp.toDp() } + 6.dp
             Box(Modifier.fillMaxWidth().heightIn(min = messageHeight)) {
@@ -90,7 +100,13 @@ internal fun MeasurementDock(
 }
 
 @Composable
-private fun ControlsToggle(collapsed: Boolean, onToggle: () -> Unit) {
+private fun ShortMessage(message: String?, minLines: Int = 1) {
+    if (!message.isNullOrBlank()) Text(message, color = Color.White.copy(alpha = .85f), fontSize = 12.sp,
+        lineHeight = 16.sp, minLines = minLines, maxLines = 2, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun ControlsToggle(collapsed: Boolean, showLabel: Boolean, onToggle: () -> Unit) {
     Surface(onClick = onToggle,
         modifier = Modifier.height(40.dp).semantics {
             contentDescription = "Alternar botões de medição"
@@ -106,8 +122,16 @@ private fun ControlsToggle(collapsed: Boolean, onToggle: () -> Unit) {
                 drawLine(Color(0xFFC0F565), Offset(0f, bottom), Offset(size.width / 2, top), stroke, StrokeCap.Round)
                 drawLine(Color(0xFFC0F565), Offset(size.width / 2, top), Offset(size.width, bottom), stroke, StrokeCap.Round)
             }
-            Text(if (collapsed) "Botões" else "Esconder", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (showLabel) Text(if (collapsed) "Botões" else "Esconder", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
+    }
+}
+
+/** Buttons that stay within reach while the others are hidden, always in the same place. */
+@Composable
+internal fun MeasurementQuickActions(actions: List<MeasureAction>) {
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        actions.forEach { ToolButton(it, Modifier.size(width = 58.dp, height = 46.dp)) }
     }
 }
 
@@ -118,22 +142,25 @@ internal fun MeasurementToolRow(actions: List<MeasureAction>, columns: Int = 6) 
         repeat(columns) { index ->
             val item = actions.getOrNull(index)
             if (item == null) Spacer(Modifier.weight(1f).height(54.dp))
-            else {
-                val ink = if (item.selected) Color(0xFF14251F) else Color(0xFFEAF3EC)
-                Surface(onClick = item.action, enabled = item.enabled,
-                    modifier = Modifier.weight(1f).height(54.dp).semantics { contentDescription = item.description },
-                    shape = RoundedCornerShape(11.dp),
-                    color = if (item.selected) Color(0xFFC0F565) else Color(0xFF26392E),
-                    contentColor = if (item.enabled) ink else ink.copy(alpha = .35f)) {
-                    Column(Modifier.fillMaxSize().padding(2.dp), verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        item.icon?.let { MeasurementIcon(it, if (item.enabled) ink else ink.copy(alpha = .35f)) }
-                        Text(item.label, fontSize = if (item.icon == null) 15.sp else 10.sp,
-                            lineHeight = if (item.icon == null) 19.sp else 13.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
+            else ToolButton(item, Modifier.weight(1f).height(54.dp))
+        }
+    }
+}
+
+@Composable
+private fun ToolButton(item: MeasureAction, modifier: Modifier) {
+    val ink = if (item.selected) Color(0xFF14251F) else Color(0xFFEAF3EC)
+    Surface(onClick = item.action, enabled = item.enabled,
+        modifier = modifier.semantics { contentDescription = item.description },
+        shape = RoundedCornerShape(11.dp),
+        color = if (item.selected) Color(0xFFC0F565) else Color(0xFF26392E),
+        contentColor = if (item.enabled) ink else ink.copy(alpha = .35f)) {
+        Column(Modifier.fillMaxSize().padding(2.dp), verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            item.icon?.let { MeasurementIcon(it, if (item.enabled) ink else ink.copy(alpha = .35f)) }
+            Text(item.label, fontSize = if (item.icon == null) 15.sp else 10.sp,
+                lineHeight = if (item.icon == null) 19.sp else 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

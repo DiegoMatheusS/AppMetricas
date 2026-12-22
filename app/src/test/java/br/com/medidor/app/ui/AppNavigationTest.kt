@@ -4,15 +4,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class AppNavigationTest {
-    @Test fun backReturnsThroughScanReviewAndEditorAndHomeClearsHistory() {
-        var history = listOf(Destination.HOME.name)
-        history = AppNavigation.open(history, Destination.ARCHITECT_SCAN)
-        history = AppNavigation.open(history, Destination.ARCHITECT_REVIEW)
-        history = AppNavigation.open(history, Destination.ARCHITECT)
-        history = AppNavigation.back(history)
-        assertEquals(Destination.ARCHITECT_REVIEW.name, history.last())
-        assertEquals(history, AppNavigation.open(history, Destination.ARCHITECT_REVIEW))
-        assertEquals(listOf(Destination.HOME.name), AppNavigation.open(history, Destination.HOME))
-        assertEquals(listOf(Destination.HOME.name), AppNavigation.back(emptyList()))
+    private fun open(vararg screens: Destination) =
+        screens.fold(listOf(Destination.HOME.name)) { history, screen -> AppNavigation.open(history, screen) }
+
+    @Test fun backReturnsThroughWhatWasOpenedAndHomeClearsHistory() {
+        val history = open(Destination.ARCHITECT_SCAN, Destination.ARCHITECT)
+        assertEquals(open(Destination.ARCHITECT_SCAN), AppNavigation.back(history))
+        assertEquals(history, AppNavigation.open(history, Destination.ARCHITECT))
+        assertEquals(open(), AppNavigation.open(history, Destination.HOME))
+        assertEquals(open(), AppNavigation.back(emptyList()))
+    }
+
+    @Test fun scanningAgainFromTheEditorDoesNotPileUpScreens() {
+        val scan = open(Destination.ARCHITECT_SCAN, Destination.ARCHITECT, Destination.ARCHITECT_SCAN)
+        assertEquals(open(Destination.ARCHITECT_SCAN), scan)
+        assertEquals(open(Destination.ARCHITECT_SCAN, Destination.ARCHITECT), AppNavigation.open(scan, Destination.ARCHITECT))
     }
 }

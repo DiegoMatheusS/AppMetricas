@@ -132,7 +132,7 @@ internal fun PlanSheetActions(
         Text(if (busy) "Salvando planta..." else "Recortar e usar", fontWeight = FontWeight.SemiBold)
     }
     MeasurementToolRow(listOf(
-        MeasureAction("Refazer", "Escanear de novo", MeasureIcon.RESET, enabled = !busy, action = onRetake),
+        MeasureAction("Outra foto", "Escolher outra foto", MeasureIcon.RESET, enabled = !busy, action = onRetake),
         MeasureAction("Foto inteira", "Usar a foto inteira sem recortar", MeasureIcon.GALLERY,
             enabled = !busy, action = onWholePhoto)
     ), columns = 2)

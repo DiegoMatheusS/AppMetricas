@@ -77,8 +77,8 @@ class NavigationUiTest {
             clickText("Arquiteto")
             waitForText("Abrir editor de plantas")
             val camera = bounds("Visor da planta")
-            val labels = listOf("Voltar", "Câmera para escanear a planta", "Sobrepor a maquete no papel em AR",
-                "Revisar planta em 2D e 3D", "Abrir editor de plantas", "Alternar botões de medição")
+            val labels = listOf("Escanear planta", "Abrir da galeria", "Voltar", "Sobrepor a maquete no papel em AR",
+                "Abrir editor de plantas", "Alternar botões de medição")
             labels.forEach { label ->
                 val button = bounds(label)
                 assertTrue("$label fica visível abaixo da câmera: $button, visor $camera",
@@ -90,8 +90,10 @@ class NavigationUiTest {
             val enlarged = bounds("Visor da planta")
             assertTrue("Esconder botões amplia a câmera: $camera -> $enlarged",
                 enlarged.height() > camera.height() + 100)
-            val scan = bounds("Escanear")
-            assertTrue("Escanear continua à mão: $scan, visor $enlarged", scan.height() > 0 && scan.top >= enlarged.bottom)
+            listOf("Escanear planta", "Abrir da galeria").forEach { label ->
+                val button = bounds(label)
+                assertTrue("$label continua à mão: $button, visor $enlarged", button.height() > 0 && button.top >= enlarged.bottom)
+            }
             screenshot("arquiteto-camera")
             clickText("Alternar botões de medição")
             waitForText("Abrir editor de plantas")

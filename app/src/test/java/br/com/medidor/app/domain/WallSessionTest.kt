@@ -20,7 +20,7 @@ class WallSessionTest {
     @Test fun fiveRoughTapsCloseARectangularRoom() {
         val room = taps(at(100, 100), at(605, 112), at(590, 492), at(108, 505), at(93, 108))
         assertEquals(4, room.floor.walls.size)
-        assertNull("O canto inicial encerra o desenho", room.session.chainFrom)
+        assertNull("O canto inicial encerra o desenho", room.session.chain?.from)
         val (top, right, bottom, left) = room.floor.walls
         assertEquals("Reta", top.start.y, top.end.y, .0005f)
         assertEquals("Reta", right.start.x, right.end.x, .0005f)
@@ -31,15 +31,15 @@ class WallSessionTest {
 
     @Test fun tappingTheSamePlaceStopsWithoutAWall() {
         val stopped = taps(at(100, 100), at(105, 102))
-        assertNull(stopped.session.chainFrom)
+        assertNull(stopped.session.chain?.from)
         assertTrue(stopped.floor.walls.isEmpty())
-        assertFalse(stopped.session.history.canUndo)
+        assertFalse(stopped.session.canUndo)
     }
 
     @Test fun theNextWallContinuesFromATypedLength() {
         val drawn = taps(at(100, 100), at(600, 100))
         val sized = drawn.session.resize(drawn.floor, 4.2)
-        assertEquals(sized.floor.walls[0].end, sized.session.chainFrom)
+        assertEquals(sized.floor.walls[0].end, sized.session.chain?.from)
         val next = taps(at(520, 500), from = sized)
         assertEquals("A segunda parede sai da ponta corrigida", sized.floor.walls[0].end, next.floor.walls[1].start)
     }
@@ -62,8 +62,42 @@ class WallSessionTest {
     @Test fun undoingWhileDrawingGoesBackToTheStartOfThatWall() {
         val drawn = taps(at(100, 100), at(600, 100), at(600, 500))
         val undone = drawn.session.undo(drawn.floor)
-        assertEquals(drawn.floor.walls[1].start, undone.session.chainFrom)
+        assertEquals(drawn.floor.walls[1].start, undone.session.chain?.from)
         assertEquals(1, undone.floor.walls.size)
+    }
+
+    @Test fun eachUndoTakesBackOnlyOneTouch() {
+        val points = listOf(at(100, 100), at(600, 100), at(600, 500), at(100, 500))
+        val steps = points.runningFold(WallStep(WallSession(), empty)) { step, point -> taps(point, from = step) }
+        steps.zipWithNext().reversed().fold(steps.last()) { now, (before, _) ->
+            now.session.undo(now.floor).also {
+                assertEquals(before.floor, it.floor)
+                assertEquals(before.session.chain, it.session.chain)
+                assertEquals("A medida mostrada volta a ser a da parede anterior", before.session.selected, it.session.selected)
+            }
+        }.let { assertFalse("Nada mais para desfazer", it.session.canUndo) }
+    }
+
+    @Test fun undoingTheWallThatClosedTheRoomGoesOnFromItsStart() {
+        val open = taps(at(100, 100), at(600, 100), at(600, 500), at(100, 500))
+        val closed = taps(at(100, 100), from = open)
+        assertNull(closed.session.chain)
+        val undone = closed.session.undo(closed.floor)
+        assertEquals(open.floor, undone.floor)
+        assertEquals(open.session.chain, undone.session.chain)
+        val again = undone.session.redo(undone.floor)
+        assertEquals(closed.floor, again.floor)
+        assertNull(again.session.chain)
+    }
+
+    @Test fun undoingANewStartKeepsTheWallsAlreadyDrawn() {
+        val finished = taps(at(100, 100), at(600, 100)).let { it.copy(session = it.session.stopDrawing()) }
+        val started = taps(at(300, 700), from = finished)
+        assertTrue(started.session.canUndo)
+        val undone = started.session.undo(started.floor)
+        assertNull(undone.session.chain)
+        assertEquals("A parede de antes fica", finished.floor, undone.floor)
+        assertTrue("e sai só no próximo toque", undone.session.undo(undone.floor).floor.walls.isEmpty())
     }
 
     @Test fun undoingAnAdjustmentKeepsTheWallSelected() {
@@ -86,7 +120,7 @@ class WallSessionTest {
         val refused = drawn.session.resize(drawn.floor, 50.0)
         assertEquals(WallRefusal.OUTSIDE_PLAN.message, refused.session.notice)
         assertEquals(drawn.floor, refused.floor)
-        assertEquals(drawn.session.history, refused.session.history)
+        assertEquals("Só o aviso muda", drawn.session, refused.session.copy(notice = null))
         assertNull("O aviso some na próxima ação", refused.session.select(0).notice)
         assertNotNull(WallSession().draw(empty.copy(referenceEnd = null), at(1, 1), 20.0).session.notice)
     }

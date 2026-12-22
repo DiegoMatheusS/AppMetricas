@@ -41,7 +41,6 @@ enum class Destination(val label: String) {
     PRO("Pro completo"),
     ARCHITECT("Modo Arquiteto"),
     ARCHITECT_SCAN("Escanear planta pela câmera"),
-    ARCHITECT_REVIEW("Revisão 2D e modelo 3D"),
     SCANNER("Scanner 3D"),
     COUNT("Contador de objetos"),
     MORE("Ferramentas e ajustes")
@@ -68,6 +67,8 @@ fun AppShell() {
         ?: Destination.HOME
     val screenState = rememberSaveableStateHolder()
     var records by remember { mutableStateOf(store.load()) }
+    /** The editor was opened by a new photo of a plan, to turn it into a model. */
+    var guidedPlan by rememberSaveable { mutableStateOf(false) }
     var capturedTank by remember { mutableStateOf<TankCameraCapture?>(null) }
     LaunchedEffect(destination) {
         if (destination == Destination.HISTORY || destination == Destination.HOME) {
@@ -76,6 +77,10 @@ fun AppShell() {
     }
     fun navigate(to: Destination) {
         navigation = AppNavigation.open(navigation, to)
+    }
+    fun openEditor() {
+        guidedPlan = false
+        navigate(Destination.ARCHITECT)
     }
     fun goBack() {
         navigation = AppNavigation.back(navigation)
@@ -91,12 +96,11 @@ fun AppShell() {
         destination == Destination.TANK_CAMERA ||
         destination == Destination.ARCHITECT_SCAN ||
         destination == Destination.ARCHITECT ||
-        destination == Destination.ARCHITECT_REVIEW ||
         destination == Destination.COUNT ||
         destination == Destination.PHOTO
 
     val requiresPro = destination in setOf(Destination.SCANNER, Destination.ARCHITECT,
-        Destination.ARCHITECT_SCAN, Destination.ARCHITECT_REVIEW, Destination.COUNT, Destination.TANK_CAMERA)
+        Destination.ARCHITECT_SCAN, Destination.COUNT, Destination.TANK_CAMERA)
     // The offer has its own back button, so the top bar would repeat it.
     val showsProOffer = destination == Destination.PRO ||
         requiresPro && billingState.configured && !billingState.owned
@@ -166,20 +170,19 @@ fun AppShell() {
                 Destination.PRO -> ProScreen(billing, ::goBack)
                 Destination.ARCHITECT -> ArchitectScreen(
                     onBack = ::goBack,
-                    onScan = { navigate(Destination.ARCHITECT_SCAN) }
+                    onScan = { navigate(Destination.ARCHITECT_SCAN) },
+                    guided = guidedPlan,
+                    onGuideEnd = { guidedPlan = false }
                 )
                 Destination.ARCHITECT_SCAN -> ArchitectScanScreen(
                     onBack = ::goBack,
-                    onCaptured = { /* Remain in the live camera after scanning. */ },
-                    onReview = { navigate(Destination.ARCHITECT_REVIEW) },
-                    onEdit = { navigate(Destination.ARCHITECT) }
+                    onCaptured = {
+                        guidedPlan = true
+                        navigate(Destination.ARCHITECT)
+                    },
+                    onEdit = { openEditor() }
                 )
-                Destination.SCANNER -> ScannerCaptureScreen(onEditPlan = { navigate(Destination.ARCHITECT) })
-                Destination.ARCHITECT_REVIEW -> ArchitectReviewScreen(
-                    onBack = ::goBack,
-                    onEdit = { navigate(Destination.ARCHITECT) },
-                    onScan = { navigate(Destination.ARCHITECT_SCAN) }
-                )
+                Destination.SCANNER -> ScannerCaptureScreen(onEditPlan = { openEditor() })
                 Destination.COUNT -> ObjectCountHome(
                     onSave = ::addRecord,
                     onBack = ::goBack
