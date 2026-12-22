@@ -144,6 +144,10 @@ class PointMeasurementUiTest {
             fun centimeters(value: String) = Regex("Distância: ([0-9,]+) cm").find(value)!!.groupValues[1].replace(',','.').toDouble()
             assertEquals(5.0,centimeters(saved[0]),.2)
             assertEquals(10.0,centimeters(saved[1]),.2)
+            // An empty place selects nothing and does not become a point of the measurement.
+            tapPhoto(.5f,.93f)
+            waitFor("Não encontrei um objeto inteiro nesse lugar. Toque no meio dele ou use Pontos.")
+            waitFor("Distância: 10 cm")
             click("Ponto")
             waitFor("Tamanho do ponto")
             click("Fino")

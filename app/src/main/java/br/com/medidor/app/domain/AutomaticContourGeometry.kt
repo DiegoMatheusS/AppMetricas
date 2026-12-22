@@ -40,6 +40,44 @@ internal object AutomaticContourGeometry {
         }
         return null
     }
+
+    fun contains(polygon: List<Pair<Double, Double>>, point: Pair<Double, Double>): Boolean {
+        var inside = false
+        var before = polygon.lastOrNull() ?: return false
+        for (corner in polygon) {
+            if ((corner.second > point.second) != (before.second > point.second) && point.first < corner.first +
+                (before.first - corner.first) * (point.second - corner.second) / (before.second - corner.second)) inside = !inside
+            before = corner
+        }
+        return inside
+    }
+
+    /** Area in common over the area of both, 1 when the shapes are equal. */
+    fun agreement(a: List<Pair<Double, Double>>, b: List<Pair<Double, Double>>): Double {
+        val first = thinned(a, 120)
+        val second = thinned(b, 120)
+        val all = first + second
+        val left = all.minOf { it.first }
+        val top = all.minOf { it.second }
+        val cells = 64
+        val stepX = (all.maxOf { it.first } - left) / cells
+        val stepY = (all.maxOf { it.second } - top) / cells
+        var common = 0
+        var either = 0
+        for (row in 0 until cells) for (column in 0 until cells) {
+            val point = left + (column + .5) * stepX to top + (row + .5) * stepY
+            val inFirst = contains(first, point)
+            val inSecond = contains(second, point)
+            if (inFirst && inSecond) common++
+            if (inFirst || inSecond) either++
+        }
+        return if (either == 0) 0.0 else common.toDouble() / either
+    }
+
+    /** At most [count] points, evenly spread along the outline. */
+    fun thinned(points: List<Pair<Double, Double>>, count: Int) =
+        if (points.size <= count) points else List(count) { points[it * points.size / count] }
+
     fun centroid(polygon: List<Pair<Double, Double>>): Pair<Double, Double>? {
         if (polygon.size < 3 || polygon.any { !it.first.isFinite() || !it.second.isFinite() }) return null
         var twiceArea = 0.0

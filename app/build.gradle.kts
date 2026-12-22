@@ -52,6 +52,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
+    // The models are mapped straight from the APK.
+    androidResources { noCompress += "tflite" }
 }
 
 dependencies {
@@ -72,6 +74,7 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("com.google.ar:core:1.56.0")
     implementation("org.opencv:opencv:4.13.0")
+    implementation("com.google.ai.edge.litert:litert:1.4.2")
     implementation("com.android.billingclient:billing:9.1.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

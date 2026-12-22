@@ -133,7 +133,7 @@ internal abstract class LiveScanRenderer(private val displayRotation: () -> Int)
                 PointF((it % VIEW_COLUMNS + .5f) * width / VIEW_COLUMNS, (it / VIEW_COLUMNS + .5f) * height / VIEW_ROWS)
             }
         return ArReliablePoints(frame, point(pose.translation), point(pose.rotateVector(floatArrayOf(0f, 0f, -1f))),
-            { direction(pose, it.x, it.y) }, { null }).toward(looks)
+            { direction(pose, it.x, it.y) }).toward(looks)
     }
 
     /** True a few times per second: checking the surfaces in every frame would only repeat the same readings. */
