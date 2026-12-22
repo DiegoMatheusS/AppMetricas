@@ -20,6 +20,11 @@ class MeasurementMarginTest {
         assertEquals(.0204, MeasurementMargin.area(1.0, 1.0, 0.0, false)!!, .0001)
     }
 
+    @Test fun knownDistanceErrorWidensTheMarginButNeverNarrowsIt() {
+        assertEquals(.0153, MeasurementMargin.length(.3, .5, 0.0, true, .05)!!, .0004)
+        assertEquals(margin(depth = true), MeasurementMargin.length(.3, 1.0, 0.0, true, .001)!!, 1e-9)
+    }
+
     @Test fun invalidValuesHaveNoMargin() {
         assertNull(MeasurementMargin.length(Double.NaN, 1.0, 0.0, false))
         assertNull(MeasurementMargin.length(1.0, -1.0, 0.0, false))
