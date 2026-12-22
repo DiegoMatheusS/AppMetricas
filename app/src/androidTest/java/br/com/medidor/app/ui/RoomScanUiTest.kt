@@ -6,6 +6,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import br.com.medidor.app.MainActivity
 import br.com.medidor.app.data.RoomScan
 import br.com.medidor.app.data.RoomScanStore
+import br.com.medidor.app.domain.OpeningType
+import br.com.medidor.app.domain.RoomOpening
 import br.com.medidor.app.domain.RoomPoint
 import br.com.medidor.app.domain.RoomShape
 import org.junit.After
@@ -22,7 +24,8 @@ class RoomScanUiTest {
     private val store by lazy { RoomScanStore(instrumentation.targetContext) }
     private val room = RoomScan("Sala de teste", 1_766_000_000_000, RoomShape(listOf(
         RoomPoint(0.0, 0.0), RoomPoint(5.0, 0.0), RoomPoint(5.0, 2.0),
-        RoomPoint(2.0, 2.0), RoomPoint(2.0, 4.0), RoomPoint(0.0, 4.0)), 2.7), .04)
+        RoomPoint(2.0, 2.0), RoomPoint(2.0, 4.0), RoomPoint(0.0, 4.0)), 2.7,
+        listOf(RoomOpening(5, OpeningType.DOOR, 2.6, .8, 0.0, 2.1), RoomOpening(0, OpeningType.WINDOW, 1.6, 1.8, 1.0, 1.1))), .04)
 
     @Before @After fun removeRooms() = store.list().forEach { store.delete(it.id) }
 
@@ -51,6 +54,7 @@ class RoomScanUiTest {
             screen.click("3D")
             screen.waitFor("Modelo 3D do cômodo")
             screen.screenshot("comodo-3d")
+            screen.scrollTo("1 porta e 1 janela")
             screen.scrollTo("Excluir")
             screen.click("Excluir")
             screen.waitFor("Excluir este cômodo?")

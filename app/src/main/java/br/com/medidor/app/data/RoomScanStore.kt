@@ -1,6 +1,8 @@
 package br.com.medidor.app.data
 
 import android.content.Context
+import br.com.medidor.app.domain.OpeningType
+import br.com.medidor.app.domain.RoomOpening
 import br.com.medidor.app.domain.RoomPoint
 import br.com.medidor.app.domain.RoomShape
 import java.util.UUID
@@ -41,14 +43,25 @@ internal class RoomScanStore(context: Context) {
         .put("height", scan.shape.height).put("closingGap", scan.closingGap)
         .put("corners", JSONArray().also { array ->
             scan.shape.corners.forEach { array.put(JSONArray().put(it.x).put(it.z)) }
+        })
+        .put("openings", JSONArray().also { array ->
+            scan.shape.openings.forEach {
+                array.put(JSONObject().put("wall", it.wall).put("type", it.type.name).put("start", it.start)
+                    .put("width", it.width).put("sill", it.sill).put("height", it.height))
+            }
         }).toString()
 
     private fun read(value: String): RoomScan {
         val root = JSONObject(value)
         require(root.getInt("version") == 1)
         val corners = root.getJSONArray("corners")
+        // Rooms saved before doors and windows existed do not have the list.
+        val openings = root.optJSONArray("openings") ?: JSONArray()
         return RoomScan(root.getString("name"), root.getLong("createdAt"), RoomShape(
             List(corners.length()) { i -> corners.getJSONArray(i).let { RoomPoint(it.getDouble(0), it.getDouble(1)) } },
-            root.getDouble("height")), root.getDouble("closingGap"))
+            root.getDouble("height"), List(openings.length()) { i -> opening(openings.getJSONObject(i)) }), root.getDouble("closingGap"))
     }
+
+    private fun opening(value: JSONObject) = RoomOpening(value.getInt("wall"), OpeningType.valueOf(value.getString("type")),
+        value.getDouble("start"), value.getDouble("width"), value.getDouble("sill"), value.getDouble("height"))
 }

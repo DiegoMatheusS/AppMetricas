@@ -72,11 +72,12 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 
 ### Scanner 3D ao vivo — cômodo
 - Marque o primeiro canto no chão, suba a mira até o teto para medir a altura e siga marcando os cantos até voltar ao primeiro. Cada parede mostra o comprimento ao vivo.
-- Um canto escondido por um móvel pode ser marcado no teto.
+- Os móveis não entram na medida: a mira é cruzada só com o chão e com o teto. Um canto do chão tapado por um móvel é marcado no teto, e o ângulo entre as paredes aparece ao vivo.
+- **Portas e janelas:** com o cômodo fechado, mire em um canto da abertura e toque em **Marcar**, depois no canto oposto, na diagonal. O que chega ao chão é porta; o resto é janela. A área das paredes desconta as aberturas.
 - O app calcula área do piso, altura, perímetro, área das paredes e volume, e mostra a planta com medidas e o modelo 3D. Informa também a diferença encontrada ao voltar ao primeiro canto.
 - Usa o rastreamento e a superfície do chão do ARCore; não exige suporte a profundidade. O chão só é aceito quando pontos confiáveis, vistos de posições diferentes, confirmam a altura dele, porque um chão errado mudaria a escala de todo o cômodo. Até 30 cômodos salvos no aparelho.
 
-**Limitações:** supõe paredes verticais, piso e teto planos. Portas e janelas ainda não são marcadas nem descontadas. A precisão precisa ser validada com trena em celulares físicos. O backup geral do Modo Arquiteto não inclui esses cômodos.
+**Limitações:** supõe paredes verticais, piso e teto planos. O primeiro canto precisa estar à vista no chão. A precisão precisa ser validada com trena em celulares físicos. O backup geral do Modo Arquiteto não inclui esses cômodos.
 
 ### Scanner 3D — fotografias e reconstrução
 - Captura guiada de **20 posições** (12 fotografias horizontais e 8 elevadas) por objeto, com câmera ou galeria.

@@ -48,14 +48,14 @@ internal fun RoomScanScreen(openId: String?, onOpen: (String?) -> Unit, onEditPl
     }
     ScanList(
         title = "Medir um cômodo em 3D",
-        description = "Marque cada canto com a mira e volte ao primeiro. O app mostra as paredes ao vivo e monta o cômodo.",
+        description = "Marque os cantos com a mira e depois as portas e janelas. Os móveis não entram na medida.",
         action = "Escanear cômodo",
         limitMessage = "Limite de ${RoomScanStore.MAX_SCANS} cômodos atingido. Exclua um para continuar."
             .takeIf { scans.size >= RoomScanStore.MAX_SCANS },
         problem = launcher.problem,
         tips = listOf("Acenda a luz e abra as cortinas.",
             "Ande até perto de cada canto antes de marcar.",
-            "Se um móvel esconder o canto do chão, mire no canto do teto."),
+            "Se um móvel tapar o canto do chão, mire no canto do teto, logo acima."),
         savedTitle = "Cômodos salvos",
         items = scans.map { ScanListItem(it.id, it.scan.name, ScanText.summary(it.scan.shape)) },
         onStart = { launcher.start(RoomScanActivity.intent(context)) },
@@ -103,8 +103,10 @@ private fun RoomScanDetail(saved: SavedRoomScan, store: RoomScanStore, onChanged
         if (solid) RoomModel(room) else RoomPlan(room)
         ScanFacts("Perímetro" to ScanText.length(room.perimeter),
             "Área das paredes" to ScanText.area(room.wallArea),
-            "Volume" to ScanText.volume(room.volume))
+            "Volume" to ScanText.volume(room.volume),
+            "Portas e janelas" to (ScanText.count(room.openings) ?: "nenhuma marcada"))
         ScanNote("Medidas estimadas. Ao voltar ao primeiro canto, a diferença foi de ${ScanText.length(scan.closingGap)}. " +
-            "A área das paredes inclui portas e janelas. No Modo Arquiteto você acrescenta as aberturas e exporta em PDF ou DXF.")
+            (if (room.openings.isEmpty()) "" else "A área das paredes já desconta portas e janelas. ") +
+            "No Modo Arquiteto você acrescenta as aberturas e exporta em PDF ou DXF.")
     }
 }

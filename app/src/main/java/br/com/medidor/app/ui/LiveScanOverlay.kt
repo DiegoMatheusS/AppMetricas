@@ -16,6 +16,9 @@ internal interface LiveScanFrame {
     val primaryLabel: String
     val primaryEnabled: Boolean
     val secondaryEnabled: Boolean
+    /** Button that ends the scan while the primary one still marks something else; null hides it. */
+    val finishLabel: String? get() = null
+    val finishEnabled: Boolean get() = false
 }
 
 /** Drawings over the camera, with the look shared by the live scanners. */

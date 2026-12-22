@@ -47,6 +47,7 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
     protected abstract fun createRenderer(displayRotation: () -> Int, publish: (F) -> Unit): R
     protected abstract fun onPrimary(frame: F)
     protected abstract fun onSecondary()
+    protected open fun onFinish() = Unit
 
     private val lime = Color.rgb(192, 245, 101)
     private val ink = Color.rgb(20, 37, 31)
@@ -57,6 +58,7 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
     private lateinit var status: TextView
     private lateinit var secondary: Button
     private lateinit var primary: Button
+    private lateinit var finishing: Button
     private var saving = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,6 +104,7 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
         button(actions, "Sair", 1f) { finish() }
         secondary = button(actions, secondaryLabel, 1.2f) { onSecondary() }
         primary = button(actions, guide.frame.primaryLabel, 1.6f) { onPrimary(guide.frame) }
+        finishing = button(actions, "", 1.2f) { onFinish() }.apply { visibility = View.GONE }
         secondary.contentDescription = secondaryDescription
         secondary.isEnabled = false
         primary.isEnabled = false
@@ -137,6 +140,9 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
         measures.visibility = if (frame.measures == null) View.GONE else View.VISIBLE
         setText(primary, frame.primaryLabel)
         secondary.isEnabled = frame.secondaryEnabled
+        setText(finishing, frame.finishLabel.orEmpty())
+        finishing.visibility = if (frame.finishLabel == null) View.GONE else View.VISIBLE
+        finishing.isEnabled = frame.finishEnabled
         enablePrimary(frame.primaryEnabled)
     }
 
@@ -152,11 +158,12 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
     }
 
     /** Runs [store] in the background, then returns the id that it gives. */
-    protected fun save(onFailure: () -> Unit = {}, store: (Context) -> String) {
+    protected fun save(store: (Context) -> String) {
         if (saving) return
         saving = true
         enablePrimary(false)
         secondary.isEnabled = false
+        finishing.isEnabled = false
         status.text = "Salvando…"
         lifecycleScope.launch {
             try {
@@ -167,7 +174,6 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
                 throw e
             } catch (e: Exception) {
                 saving = false
-                onFailure()
                 AlertDialog.Builder(this@LiveScanActivity).setTitle("Não foi possível salvar")
                     .setMessage(e.localizedMessage ?: "Verifique o espaço livre e tente de novo.")
                     .setPositiveButton("Entendi", null).show()

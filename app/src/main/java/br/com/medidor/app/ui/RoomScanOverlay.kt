@@ -2,6 +2,7 @@ package br.com.medidor.app.ui
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import br.com.medidor.app.domain.RoomPoint
 
@@ -38,7 +39,10 @@ internal class RoomScanOverlay(context: Context) : LiveScanOverlay<RoomScanFrame
             line(frame.corners.last(), it)
         }
         wall.color = lime
-        frame.corners.zipWithNext().forEach { (a, b) -> line(a, b) }
+        (frame.room?.walls ?: frame.corners.zipWithNext()).forEach { (a, b) -> line(a, b) }
+        wall.color = Color.WHITE
+        frame.room?.let { room -> room.openings.map(room::ends).forEach { (a, b) -> line(a, b) } }
+        wall.color = lime
         frame.corners.first().let { canvas.drawCircle(x(it), y(it), 4 * density, wall) }
     }
 }

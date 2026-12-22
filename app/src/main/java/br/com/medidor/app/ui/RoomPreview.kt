@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,6 +22,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -30,10 +32,12 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import br.com.medidor.app.domain.OpeningType
 import br.com.medidor.app.domain.RoomPoint
 import br.com.medidor.app.domain.RoomShape
 import br.com.medidor.app.domain.ScanText
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -43,12 +47,12 @@ private fun path(points: List<Offset>) = Path().apply {
     close()
 }
 
-/** Floor plan seen from above, with the length of every wall. */
+/** Floor plan seen from above, with the length of every wall outside the room. */
 @Composable
 internal fun RoomPlan(room: RoomShape) {
     val colors = MaterialTheme.colorScheme
     val measurer = rememberTextMeasurer()
-    val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, color = colors.onSurface)
+    val style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, color = colors.onSurface)
     val lengths = room.wallLengths.joinToString { ScanText.length(it) }
     Canvas(Modifier.fillMaxWidth().aspectRatio(1.15f).clip(ScanCardShape).background(colors.surfaceVariant)
         .semantics { contentDescription = "Planta do cômodo. Paredes: $lengths" }) {
@@ -56,25 +60,56 @@ internal fun RoomPlan(room: RoomShape) {
         val minZ = room.corners.minOf { it.z }
         val spanX = room.corners.maxOf { it.x } - minX
         val spanZ = room.corners.maxOf { it.z } - minZ
-        val scale = minOf(size.width * .72 / spanX, size.height * .72 / spanZ)
+        val padding = 5.dp.toPx()
+        val away = 6.dp.toPx()
+        val labels = room.wallLengths.map { measurer.measure(ScanText.length(it), style) }
+        val boxes = labels.map { Size(it.size.width + padding * 2, it.size.height + padding) }
+        // Room for the lengths on every side.
+        val scale = minOf((size.width - 2 * (boxes.maxOf { it.width } + 1.5f * away)) / spanX,
+            (size.height - 2 * (boxes.maxOf { it.height } + 1.5f * away)) / spanZ)
         fun place(point: RoomPoint) = Offset(
             (size.width / 2 + (point.x - minX - spanX / 2) * scale).toFloat(),
             (size.height / 2 + (point.z - minZ - spanZ / 2) * scale).toFloat())
         val outline = path(room.corners.map(::place))
         drawPath(outline, colors.primaryContainer)
         drawPath(outline, colors.onSurface, style = Stroke(5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        room.walls.forEach { (a, b) ->
-            val text = measurer.measure(ScanText.length(a.distanceTo(b)), style)
-            val padding = 5.dp.toPx()
-            val box = Size(text.size.width + padding * 2, text.size.height + padding)
-            val middle = (place(a) + place(b)) / 2f
+        room.openings.forEach { opening ->
+            val (a, b) = room.ends(opening)
+            val inward = room.inward(room.walls[opening.wall]).let { Offset(it.x.toFloat(), it.z.toFloat()) }
+            drawOpening(opening.type, place(a), place(b), inward, colors)
+        }
+        room.walls.forEachIndexed { index, wall ->
+            val box = boxes[index]
+            val inward = room.inward(wall)
+            val reach = (abs(inward.x) * box.width / 2 + abs(inward.z) * box.height / 2).toFloat() + away
+            val middle = (place(wall.first) + place(wall.second)) / 2f - Offset(inward.x.toFloat(), inward.z.toFloat()) * reach
             val corner = Offset(
                 (middle.x - box.width / 2).coerceIn(0f, (size.width - box.width).coerceAtLeast(0f)),
                 (middle.y - box.height / 2).coerceIn(0f, (size.height - box.height).coerceAtLeast(0f)))
             drawRoundRect(colors.surface, corner, box, CornerRadius(box.height / 2))
-            drawText(text, topLeft = corner + Offset(padding, padding / 2))
+            drawText(labels[index], topLeft = corner + Offset(padding, padding / 2))
         }
     }
+}
+
+/** Usual symbols of a floor plan: a door with its swing and a window with two lines. */
+private fun DrawScope.drawOpening(type: OpeningType, a: Offset, b: Offset, inward: Offset, colors: ColorScheme) {
+    val gap = 5.dp.toPx()
+    val thin = 1.5.dp.toPx()
+    drawLine(colors.surface, a, b, gap)
+    if (type == OpeningType.WINDOW) {
+        for (side in listOf(-1, 1)) {
+            val shift = inward * (side * (gap - thin) / 2)
+            drawLine(colors.onSurface, a + shift, b + shift, thin)
+        }
+        return
+    }
+    val width = (b - a).getDistance()
+    drawLine(colors.onSurface, a, a + inward * width, thin * 1.4f)
+    val from = Math.toDegrees(atan2(b.y - a.y, b.x - a.x).toDouble()).toFloat()
+    val clockwise = (b.x - a.x) * inward.y - (b.y - a.y) * inward.x > 0
+    drawArc(colors.onSurface, from, if (clockwise) 90f else -90f, false,
+        a - Offset(width, width), Size(width * 2, width * 2), style = Stroke(thin))
 }
 
 /** The room as an open box: walls between the viewer and the floor are only outlined. */
@@ -112,15 +147,22 @@ internal fun RoomModel(room: RoomShape) {
             val line = Stroke(1.5.dp.toPx(), join = StrokeJoin.Round)
             drawPath(path(room.corners.map { place(it, 0.0) }), colors.primaryContainer)
             // Farther walls first, so that the nearer ones of an L-shaped room cover them.
-            room.walls.sortedBy { (a, b) -> toward(a) + toward(b) }.forEach { wall ->
+            room.walls.withIndex().sortedBy { (_, wall) -> toward(wall.first) + toward(wall.second) }.forEach { (index, wall) ->
                 val (a, b) = wall
+                val visible = room.innerFaceVisible(wall, turnSin, turnCos)
                 val face = path(listOf(place(a, 0.0), place(b, 0.0), place(b, room.height), place(a, room.height)))
-                if (room.innerFaceVisible(wall, turnSin, turnCos)) {
+                if (visible) {
                     // A little shade on the walls seen from the side separates them at the corners.
                     val shade = .10f * abs((b.x - a.x) * turnSin + (b.z - a.z) * turnCos).toFloat() / a.distanceTo(b).toFloat()
                     drawPath(face, lerp(colors.surface, colors.onSurface, shade))
                     drawPath(face, colors.onSurface, style = line)
                 } else drawPath(face, colors.onSurface.copy(alpha = .3f), style = line)
+                room.openings.filter { it.wall == index }.forEach { opening ->
+                    val (from, to) = room.ends(opening)
+                    val hole = path(listOf(place(from, opening.sill), place(to, opening.sill), place(to, opening.top), place(from, opening.top)))
+                    if (visible) drawPath(hole, if (opening.type == OpeningType.DOOR) colors.secondaryContainer else colors.surfaceVariant)
+                    drawPath(hole, colors.onSurface.copy(alpha = if (visible) 1f else .3f), style = line)
+                }
             }
         }
         ScanNote("Arraste para girar e use dois dedos para aproximar.")
