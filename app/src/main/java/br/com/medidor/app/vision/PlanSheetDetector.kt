@@ -22,6 +22,9 @@ import kotlin.math.roundToInt
 internal object PlanSheetDetector {
     private const val WORK_SIZE = 800.0
     private const val MIN_CONTRAST = 12.0
+    private const val INSIDE = .02
+    /** Several distances: beyond a thick drawn wall the paper is bright again, beyond the sheet it is not. */
+    private val OUTSIDE = listOf(.02, .035, .05, .07)
 
     fun detect(photo: Bitmap): List<PlanPoint>? {
         NativeVision.requireAvailable()
@@ -97,7 +100,7 @@ internal object PlanSheetDetector {
     private fun brighterInside(corners: List<Point>, luma: ByteArray, width: Int, height: Int): Boolean {
         val centerX = corners.sumOf { it.x } / 4
         val centerY = corners.sumOf { it.y } / 4
-        val step = minOf(width, height) * .02
+        val unit = minOf(width, height)
         fun value(x: Double, y: Double): Int? {
             val column = x.roundToInt()
             val row = y.roundToInt()
@@ -114,8 +117,9 @@ internal object PlanSheetDetector {
             val differences = (1..19).mapNotNull { part ->
                 val x = a.x + (b.x - a.x) * part / 20
                 val y = a.y + (b.y - a.y) * part / 20
-                val inside = value(x + normalX * step, y + normalY * step)
-                val outside = value(x - normalX * step, y - normalY * step)
+                val inside = value(x + normalX * unit * INSIDE, y + normalY * unit * INSIDE)
+                val outside = OUTSIDE.mapNotNull { value(x - normalX * unit * it, y - normalY * unit * it) }
+                    .maxOrNull()
                 if (inside == null || outside == null) null else inside - outside
             }.sorted()
             differences.size >= 5 && differences[differences.size / 2] >= MIN_CONTRAST
