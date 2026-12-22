@@ -96,7 +96,7 @@ class NavigationUiTest {
             clickText("Alternar botões de medição")
             waitForText("Abrir editor de plantas")
             clickText("Abrir editor de plantas")
-            waitForText("Modo Arquiteto")
+            waitForText("Área da planta")
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             waitForText("Visor da planta")
         } finally {

@@ -1,6 +1,7 @@
 package br.com.medidor.app.ui
 
 import android.graphics.Rect
+import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -13,15 +14,17 @@ import org.junit.Assert.assertTrue
 internal class ScreenActions {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
 
-    fun find(text: String): AccessibilityNodeInfo? {
-        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return null
+    fun find(text: String): AccessibilityNodeInfo? =
+        nodes().firstOrNull { it.text?.toString() == text || it.contentDescription?.toString() == text }
+
+    private fun nodes(): Sequence<AccessibilityNodeInfo> = sequence {
+        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return@sequence
         val pending = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
         while (pending.isNotEmpty()) {
             val current = pending.removeFirst()
-            if (current.text?.toString() == text || current.contentDescription?.toString() == text) return current
+            yield(current)
             repeat(current.childCount) { current.getChild(it)?.let(pending::addLast) }
         }
-        return null
     }
 
     fun node(text: String): AccessibilityNodeInfo {
@@ -39,6 +42,21 @@ internal class ScreenActions {
         while (target != null && !target.isClickable) target = target.parent
         assertTrue("Botão: $text", target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
         instrumentation.waitForIdleSync()
+    }
+
+    /** Replaces the text of the only field on screen. */
+    fun type(value: String) {
+        val fields = nodes().filter { it.isEditable && it.isEnabled }
+        assertTrue("Um campo na tela, e não ${fields.size}", fields.size == 1)
+        val text = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value) }
+        assertTrue("Digitar $value", fields.single().performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text))
+        settle()
+    }
+
+    /** Sizes change one frame after the state that caused it. */
+    fun settle() {
+        instrumentation.waitForIdleSync()
+        SystemClock.sleep(300)
     }
 
     fun tap(x: Float, y: Float) {

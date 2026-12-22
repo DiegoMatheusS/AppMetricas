@@ -125,9 +125,6 @@ fun ArchitectReviewScreen(onBack: () -> Unit, onEdit: () -> Unit, onScan: () -> 
                             bitmap = bitmap,
                             floor = floor,
                             pending = pending,
-                            perspectiveCorners = emptyList(),
-                            showLines = true,
-                            showMeasurements = true,
                             onTap = { (point) ->
                                 if (pending == null) pending = point
                                 else {

@@ -386,7 +386,7 @@ fun ArchitectScanScreen(
                                 ),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                             )
-                            Button(onClick = ::applyPaperWidth, colors = limeButton) { Text("Aplicar") }
+                            Button(onClick = { applyPaperWidth() }, colors = limeButton) { Text("Aplicar") }
                         }
                     } else {
                         Button(

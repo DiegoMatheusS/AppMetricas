@@ -30,7 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal enum class MeasureIcon { BACK, RULER, AREA, AUTO, PHOTO, MORE, POINT, GALLERY, OBJECT, UNDO, RESET, SAVE, EDGES, SCALE, HELP, PLAN, MODEL, EDIT }
+internal enum class MeasureIcon { BACK, RULER, AREA, AUTO, PHOTO, MORE, POINT, GALLERY, OBJECT, UNDO, RESET, SAVE, EDGES, SCALE, HELP, PLAN, MODEL, EDIT, MOVE, DOOR, REDO, DELETE, SWAP, DONE }
 
 internal data class MeasureAction(
     val label: String,
@@ -175,6 +175,25 @@ private fun MeasurementIcon(icon: MeasureIcon, color: Color) {
             MeasureIcon.EDIT -> {
                 line(4f,20f,5f,15f); line(5f,15f,16f,4f); line(16f,4f,20f,8f); line(20f,8f,9f,19f); line(9f,19f,4f,20f)
             }
+            MeasureIcon.MOVE -> {
+                line(12f,3f,12f,21f); line(3f,12f,21f,12f)
+                line(12f,3f,9f,6f); line(12f,3f,15f,6f); line(12f,21f,9f,18f); line(12f,21f,15f,18f)
+                line(3f,12f,6f,9f); line(3f,12f,6f,15f); line(21f,12f,18f,9f); line(21f,12f,18f,15f)
+            }
+            MeasureIcon.DOOR -> { box(6f,3f,12f,18f); line(3f,21f,21f,21f); drawCircle(color,1.3f*unit,Offset(15*unit,12.5f*unit)) }
+            MeasureIcon.REDO -> {
+                val path = Path().apply { moveTo(18*unit,8*unit); cubicTo(1*unit,2*unit,-1*unit,23*unit,16*unit,19*unit) }
+                drawPath(path,color,style=Stroke(1.7f*unit)); line(18f,8f,18f,3f); line(18f,8f,13f,9f)
+            }
+            MeasureIcon.DELETE -> {
+                line(4f,7f,20f,7f); line(9f,7f,9f,4f); line(9f,4f,15f,4f); line(15f,4f,15f,7f)
+                line(6f,7f,7f,21f); line(7f,21f,17f,21f); line(17f,21f,18f,7f); line(10f,11f,10f,17f); line(14f,11f,14f,17f)
+            }
+            MeasureIcon.SWAP -> {
+                line(4f,8f,20f,8f); line(20f,8f,16f,4f); line(20f,8f,16f,12f)
+                line(20f,17f,4f,17f); line(4f,17f,8f,13f); line(4f,17f,8f,21f)
+            }
+            MeasureIcon.DONE -> { line(4f,13f,10f,19f); line(10f,19f,20f,6f) }
             MeasureIcon.HELP -> { drawCircle(color,9*unit,Offset(12*unit,12*unit),style=Stroke(1.7f*unit)); line(12f,11f,12f,17f); drawCircle(color,unit,Offset(12*unit,7*unit)) }
         }
     }

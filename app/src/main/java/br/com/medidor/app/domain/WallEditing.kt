@@ -62,6 +62,12 @@ object WallEditing {
             ?.takeIf { floor.segment(floor.walls[it]).distanceTo(target) <= tolerance }
     }
 
+    /** How far along a wall a touch is, from 0 at the start to 1 at the end, and the length of the wall in meters. */
+    fun positionOn(floor: PlanFloor, index: Int, point: PlanPoint): Pair<Double, Double>? {
+        val length = FloorPlanMath.wallLengthMeters(floor, floor.walls[index]) ?: return null
+        return floor.segment(floor.walls[index]).fractionOf(floor.pixel(point)) to length
+    }
+
     /** Walls that meet at one end of a wall, including that wall. */
     fun joinedAt(floor: PlanFloor, index: Int, end: WallEnd): Map<Int, WallEnd> {
         val corner = floor.pixel(floor.walls[index].at(end))
