@@ -3,86 +3,154 @@ package br.com.medidor.app.domain
 import br.com.medidor.app.data.MeasurementRecord
 import java.util.Locale
 
-/** Plain report content, independent of Android PDF APIs, so it can be tested. */
+/** Pages of the PDF reports, independent of Android, so they can be tested. */
 object ReportContent {
-    private fun meters(value: Double) = String.format(Locale("pt", "BR"), "%.2f", value)
+    const val NOTICE = "Medidas estimadas. Este documento não é laudo técnico nem projeto executivo."
 
-    fun measurements(records: List<MeasurementRecord>): List<String> {
-        val lines = mutableListOf(
-            "MEDIDOR - RELATORIO DE MEDICOES",
-            "Registros salvos neste dispositivo: ${records.size}",
-            ""
-        )
-        if (records.isEmpty()) lines += "Nenhuma medicao registrada."
+    private fun number(value: Double) = String.format(Locale.forLanguageTag("pt-BR"), "%.2f", value)
+
+    fun measurements(records: List<MeasurementRecord>): List<SheetPage> {
+        val report = ReportPages("Relatório de medições", "Registros salvos neste aparelho: ${records.size}")
+        if (records.isEmpty()) report.text("Nenhuma medição registrada.")
         records.forEachIndexed { index, record ->
-            lines += "${index + 1}. ${record.title}"
-            lines += "Data: ${record.createdAt}"
-            lines += "Resultado: ${record.details}"
-            lines += ""
+            report.heading("${index + 1}. ${record.title}")
+            report.text(record.createdAt, SheetTone.SOFT, keepWithNext = true)
+            report.text(record.details)
         }
-        lines += "ATENCAO: Medidas e volumes sao estimativas. Este documento nao e laudo tecnico."
-        return lines
+        return SheetPage.numbered(report.pages())
     }
 
-    fun architect(title: String, plan: ArchitectPlan): List<String> {
-        val lines = mutableListOf(
-            "MEDIDOR - RESUMO DO MODO ARQUITETO",
-            "Projeto: $title",
-            "Pavimentos: ${plan.floors.size}",
-            ""
-        )
-        plan.floors.forEachIndexed { i, floor ->
-            lines += "${i + 1}. ${floor.title}"
-            lines += "Paredes desenhadas: ${floor.walls.size}; portas/janelas: ${floor.openings.size}"
-            lines += if (floor.calibrated) {
-                "Extensao das paredes: ${meters(FloorPlanMath.totalWallMeters(floor) ?: 0.0)} m"
-            } else "Escala pendente - comprimentos indisponiveis."
-            val rooms = PlanRooms.find(floor)
-            if (rooms.all.isNotEmpty()) {
-                lines += "Comodos: ${rooms.all.size}; area total: ${meters(rooms.totalM2)} m2"
-                rooms.all.forEachIndexed { number, room ->
-                    lines += "- ${room.name ?: "Comodo ${number + 1}"}: ${meters(room.areaM2)} m2; " +
-                        "perimetro: ${meters(room.perimeterMeters)} m"
-                }
-            }
-            lines += "Pe-direito: ${meters(floor.wallHeightMeters)} m"
-            lines += "Posicao X/Y: ${meters(floor.offsetXMeters)} / ${meters(floor.offsetYMeters)} m"
-            lines += "Rotacao: ${meters(floor.rotationDegrees)} graus"
-            lines += ""
+    /** A drawing for each floor that can be drawn, followed by the tables of areas and openings. */
+    fun architect(title: String, plan: ArchitectPlan, date: String): List<SheetPage> {
+        val schedule = OpeningSchedule(plan)
+        val drawings = plan.floors.mapNotNull { PlanSheet.of(title, it, schedule, date)?.page }
+        val report = ReportPages(title, "Quadros do projeto · $date")
+        plan.floors.forEach { floor -> report.floor(floor) }
+        if (schedule.rows.isNotEmpty()) {
+            report.heading("Portas e janelas do projeto")
+            fun meters(centimeters: Int) = "${number(centimeters / 100.0)} m"
+            report.table(OPENING_COLUMNS, listOf("Código", "Tipo", "Largura", "Altura", "Peitoril", "Quantidade"),
+                schedule.rows.map { (code, kind, count) -> listOf(code, kind.type.label, meters(kind.width), meters(kind.height),
+                    if (kind.type == OpeningType.DOOR) "" else meters(kind.sill), "$count") })
         }
-        lines += "ATENCAO: Maquete esquematica e escala manual. Nao e planta executiva, CAD/BIM ou laudo."
-        return lines
+        return SheetPage.numbered(drawings + report.pages())
     }
+
+    private fun ReportPages.floor(floor: PlanFloor) {
+        heading(floor.title)
+        if (!floor.calibrated) {
+            text("Escala pendente: as medidas deste andar ainda não estão disponíveis.")
+            return
+        }
+        text("Paredes: ${floor.walls.size}, com ${number(FloorPlanMath.totalWallMeters(floor) ?: 0.0)} m no total. " +
+            "Pé-direito: ${number(floor.wallHeightMeters)} m.")
+        if (floor.offsetXMeters != 0.0 || floor.offsetYMeters != 0.0 || floor.rotationDegrees != 0.0)
+            text("Posição sobre o primeiro andar: ${number(floor.offsetXMeters)} m para a direita, " +
+                "${number(floor.offsetYMeters)} m para baixo, giro de ${number(floor.rotationDegrees)}°.")
+        val rooms = PlanRooms.find(floor)
+        if (rooms.all.isEmpty()) return
+        table(ROOM_COLUMNS, listOf("Nº", "Cômodo", "Área", "Perímetro"),
+            rooms.all.mapIndexed { index, room ->
+                listOf("${index + 1}", rooms.title(index), "${number(room.areaM2)} m²", "${number(room.perimeterMeters)} m")
+            },
+            total = listOf("", "Total", "${number(rooms.totalM2)} m²", ""))
+        text("Área medida pelas linhas das paredes, sem descontar a espessura.", SheetTone.SOFT)
+    }
+
+    /** Where each column starts, as a fraction of the width of the page. */
+    private val ROOM_COLUMNS = listOf(0.0, .08, .6, .8)
+    private val OPENING_COLUMNS = listOf(0.0, .14, .32, .48, .64, .82)
 }
 
-/** Lines for an A4 report with automatic word wrapping and deterministic pages. */
-object ReportPagination {
-    fun wrap(lines: List<String>, lineLimit: Int = 76): List<String> {
-        require(lineLimit >= 12)
-        return lines.flatMap { original ->
-            val line = original.replace("\r", "").replace("\n", " ")
-            if (line.isBlank()) return@flatMap listOf("")
-            val output = mutableListOf<String>()
-            var current = ""
-            for (word in line.split(Regex("\\s+")).filter { it.isNotEmpty() }) {
-                if (word.length > lineLimit) {
-                    if (current.isNotEmpty()) { output += current; current = "" }
-                    word.chunked(lineLimit).let { chunks ->
-                        output.addAll(chunks.dropLast(1))
-                        current = chunks.last()
-                    }
-                } else if (current.isEmpty()) current = word
-                else if (current.length + 1 + word.length <= lineLimit) current += " $word"
-                else { output += current; current = word }
-            }
-            if (current.isNotEmpty()) output += current
-            output
-        }
+/** Text and tables that flow from one A4 page to the next. */
+class ReportPages(private val title: String, private val subtitle: String) {
+    /** [header] is the row to repeat when the table goes on to another page. */
+    private class Block(
+        val height: Double, val keepWithNext: Boolean = false, val header: Block? = null, val marks: (Double) -> List<SheetMark>
+    )
+
+    private val blocks = mutableListOf<Block>()
+
+    fun heading(text: String) = wrapped(text, 4.0, bold = true).forEachIndexed { index, line ->
+        val above = if (index == 0) 5.0 else 0.0
+        blocks += Block(above + 6.0, keepWithNext = true) { y -> listOf(caption(line, LEFT, y + above + 3, 4.0, bold = true)) }
     }
 
-    fun pages(lines: List<String>, linesPerPage: Int = 42): List<List<String>> {
-        require(linesPerPage > 0)
-        val wrapped = wrap(lines)
-        return wrapped.chunked(linesPerPage).ifEmpty { listOf(emptyList()) }
+    fun text(text: String, tone: SheetTone = SheetTone.INK, keepWithNext: Boolean = false) = wrapped(text, TEXT).forEach { line ->
+        blocks += Block(5.2, keepWithNext) { y -> listOf(caption(line, LEFT, y + 2.6, TEXT, tone = tone)) }
+    }
+
+    /** Rows of one table; the first is its header, and [total] adds a last one in bold. */
+    fun table(columns: List<Double>, header: List<String>, rows: List<List<String>>, total: List<String>? = null) {
+        val first = row(columns, header, bold = true, header = null)
+        blocks += first
+        rows.forEach { blocks += row(columns, it, bold = false, header = first) }
+        total?.let { blocks += row(columns, it, bold = true, header = first) }
+    }
+
+    private fun row(columns: List<Double>, cells: List<String>, bold: Boolean, header: Block?) =
+        Block(6.4, keepWithNext = header == null, header = header) { y ->
+            cells.mapIndexed { index, cell ->
+                val next = columns.getOrNull(index + 1) ?: 1.0
+                val limit = ((next - columns[index]) * WIDTH / SheetPage.textWidth("x", TEXT, bold)).toInt().coerceAtLeast(2)
+                caption(if (cell.length <= limit) cell else cell.take(limit - 1).trimEnd() + "…",
+                    LEFT + columns[index] * WIDTH, y + 3.2, TEXT, bold)
+            } + SheetMark.Line(listOf(SheetPoint(LEFT, y + 6.4), SheetPoint(LEFT + WIDTH, y + 6.4)), .15, SheetTone.FAINT)
+        }
+
+    fun pages(): List<SheetPage> {
+        val pages = mutableListOf<List<SheetMark>>()
+        var marks = frame()
+        var y = TOP
+        blocks.forEachIndexed { index, block ->
+            // A heading alone at the end of a page belongs to the next one.
+            val rest = blocks.subList(index, blocks.size)
+            val tied = rest.asSequence().takeWhile { it.keepWithNext }.sumOf { it.height }
+            val together = tied + (rest.firstOrNull { !it.keepWithNext }?.height ?: 0.0)
+            if (y > TOP && y + minOf(together, BOTTOM - TOP) > BOTTOM) {
+                pages += marks
+                marks = frame()
+                y = TOP
+                block.header?.let { marks = marks + it.marks(y); y += it.height }
+            }
+            marks = marks + block.marks(y)
+            y += block.height
+        }
+        pages += marks
+        return pages.map { SheetPage(SheetPage.A4_SHORT, SheetPage.A4_LONG, it) }
+    }
+
+    private fun frame(): List<SheetMark> = listOf(
+        caption(wrapped(title, 5.0, bold = true).firstOrNull().orEmpty(), LEFT, 17.0, 5.0, bold = true),
+        caption(subtitle, LEFT, 23.5, 3.0, tone = SheetTone.SOFT),
+        SheetMark.Line(listOf(SheetPoint(LEFT, 28.0), SheetPoint(LEFT + WIDTH, 28.0)), .4, SheetTone.ACCENT),
+        SheetMark.Caption(ReportContent.NOTICE, SheetPoint(SheetPage.MARGIN, SheetPage.A4_LONG - SheetPage.MARGIN / 2), 2.4,
+            tone = SheetTone.SOFT, align = SheetAlign.LEFT)
+    )
+
+    private fun caption(text: String, x: Double, y: Double, size: Double, bold: Boolean = false, tone: SheetTone = SheetTone.INK) =
+        SheetMark.Caption(text, SheetPoint(x, y), size, bold, tone, SheetAlign.LEFT)
+
+    private fun wrapped(text: String, size: Double, bold: Boolean = false) =
+        wrap(text, (WIDTH / SheetPage.textWidth("x", size, bold)).toInt())
+
+    companion object {
+        private const val LEFT = 15.0
+        private const val WIDTH = SheetPage.A4_SHORT - 2 * LEFT
+        private const val TOP = 31.0
+        private const val BOTTOM = SheetPage.A4_LONG - 15
+        private const val TEXT = 3.3
+
+        /** Breaks between words; a word longer than the line is cut, so that nothing is lost. */
+        fun wrap(text: String, limit: Int): List<String> {
+            require(limit >= 12)
+            val output = mutableListOf<String>()
+            var current = ""
+            for (word in text.split(Regex("\\s+")).filter { it.isNotEmpty() }.flatMap { it.chunked(limit) }) {
+                if (current.isNotEmpty() && current.length + 1 + word.length > limit) { output += current; current = "" }
+                current = if (current.isEmpty()) word else "$current $word"
+            }
+            return if (current.isEmpty() && output.isNotEmpty()) output else output + current
+        }
     }
 }

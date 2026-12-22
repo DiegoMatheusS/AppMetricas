@@ -25,6 +25,9 @@ data class PlanRoom(
 data class PlanRooms(val all: List<PlanRoom> = emptyList(), val looseEnds: List<PlanPoint> = emptyList()) {
     val totalM2: Double get() = all.sumOf { it.areaM2 }
 
+    /** Name for lists and drawings, where every room needs one. */
+    fun title(index: Int): String = all[index].name ?: "Cômodo ${index + 1}"
+
     fun at(point: PlanPoint): PlanRoom? = all.firstOrNull { it.contains(point) }
 
     companion object {

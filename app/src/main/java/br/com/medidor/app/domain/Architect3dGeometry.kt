@@ -11,7 +11,7 @@ data class ModelFace(val corners: List<Point3d>, val floorIndex: Int, val shade:
 /** Geometric 3D surfaces constructed locally from manually traced 2D walls. */
 object Architect3dGeometry {
     private const val epsilon = 1e-6
-    private const val wallThickness = 0.14
+    const val WALL_THICKNESS = 0.14
 
     fun wallPieces(floor: PlanFloor, wallIndex: Int): List<WallPiece> {
         val wall = floor.walls.getOrNull(wallIndex) ?: return emptyList()
@@ -78,8 +78,8 @@ object Architect3dGeometry {
                 if (length <= epsilon) return@forEachIndexed
                 val ux = dx / length
                 val uy = dy / length
-                val perpendicularX = -uy * wallThickness / 2
-                val perpendicularY = ux * wallThickness / 2
+                val perpendicularX = -uy * WALL_THICKNESS / 2
+                val perpendicularY = ux * WALL_THICKNESS / 2
                 fun corner(distance: Double, side: Double, z: Double): Point3d {
                     val localX = a.first - origin.first + ux * distance + perpendicularX * side
                     val localY = a.second - origin.second + uy * distance + perpendicularY * side
