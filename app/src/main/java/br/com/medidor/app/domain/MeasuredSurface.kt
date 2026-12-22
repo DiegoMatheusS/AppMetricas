@@ -2,6 +2,7 @@ package br.com.medidor.app.domain
 
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.hypot
 import kotlin.math.sqrt
 
 /** A plane in world coordinates; [normal] has unit length. */
@@ -31,6 +32,7 @@ internal object MeasuredSurface {
     private const val MIN_AROUND = 4
     private const val MIN_INLIERS = .6
     private val MIN_INCLINATION = Math.toRadians(15.0)
+    private val STRAIGHT = Math.toRadians(18.0)
 
     data class Result(val plane: SurfacePlane, val raised: Boolean)
 
@@ -114,6 +116,29 @@ internal object MeasuredSurface {
         val plane = best ?: return null
         if (bestCount < MIN_SAMPLES || bestCount < points.size * MIN_INLIERS) return null
         return refine(plane, points.filter { abs(plane.height(it)) <= tolerance })
+    }
+
+    /** Plane that best follows a few [corners], however uneven they are. */
+    fun through(corners: List<Point3d>): SurfacePlane? {
+        var widest: SurfacePlane? = null
+        var size = 0.0
+        for (i in corners.indices) for (j in i + 1 until corners.size) for (k in j + 1 until corners.size) {
+            val normal = cross(minus(corners[j], corners[i]), minus(corners[k], corners[i]))
+            val area = dot(normal, normal)
+            if (area > size) through(corners[i], corners[j], corners[k])?.let { widest = it; size = area }
+        }
+        return widest?.let { refine(it, corners) }
+    }
+
+    /**
+     * Almost every surface lies flat or stands upright, so a direction measured close to that, or to
+     * one of the [known] directions, is taken as exactly that: a few points give it with little precision.
+     */
+    fun straightened(normal: Point3d, known: List<Point3d> = emptyList()): Point3d {
+        val size = hypot(normal.x, normal.z)
+        val upright = if (size > .5) Point3d(normal.x / size, 0.0, normal.z / size) else null
+        val usual = known + Point3d(0.0, 1.0, 0.0) + listOfNotNull(upright)
+        return usual.firstOrNull { angle(it, normal) <= STRAIGHT } ?: normal
     }
 
     private fun through(a: Point3d, b: Point3d, c: Point3d): SurfacePlane? {
