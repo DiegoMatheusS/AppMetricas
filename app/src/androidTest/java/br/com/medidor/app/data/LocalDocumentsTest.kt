@@ -83,7 +83,7 @@ class LocalDocumentsTest {
             val store = ArchitectPlanStore(context)
             val bitmap = Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888)
             val image = try { store.saveImage(bitmap) } finally { bitmap.recycle() }
-            store.save(ArchitectPlan(listOf(PlanFloor("Piso", imageFile = image, imageWidth = 40, imageHeight = 30))))
+            store.save(ArchitectPlan(listOf(PlanFloor("Piso", imageFile = image, imageWidth = 40, imageHeight = 30, sheetWidthCm = 29.7))))
             manager.create("Planta B", true)
             LocalHistory(context).save("Régua", "20 cm")
             val bytes = ByteArrayOutputStream().also { ArchitectBackupManager(context).export(it) }.toByteArray()
@@ -93,6 +93,7 @@ class LocalDocumentsTest {
             assertEquals(setOf("Planta A", "Planta B"), manager.list().map { it.name }.toSet())
             assertEquals("20 cm", LocalHistory(context).load().single().details)
             assertNotNull(store.readImage(store.load().floors.single().imageFile))
+            assertEquals(29.7, store.load().floors.single().sheetWidthCm!!, 1e-9)
             val currentProjects = projects.all
             val currentHistory = history.all
             val invalid = ByteArrayOutputStream().also { output ->
