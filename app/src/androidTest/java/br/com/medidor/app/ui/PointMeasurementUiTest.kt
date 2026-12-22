@@ -261,6 +261,13 @@ class PointMeasurementUiTest {
             assertEquals(1,saved.size)
             val centimeters = Regex("Distância: ([0-9,]+) cm ").find(saved[0])!!.groupValues[1].replace(',','.').toDouble()
             assertEquals(40.0,centimeters,.8)
+            // Exchanging the sides measures the same line with the other proportion of the sheet.
+            click("Definir escala da foto"); click("Trocar os lados")
+            click("Salvar")
+            instrumentation.waitForIdleSync()
+            assertEquals(2,saved.size)
+            val turned = Regex("Distância: ([0-9,]+) cm ").find(saved[1])!!.groupValues[1].replace(',','.').toDouble()
+            assertEquals(40.0*210/297,turned,.8)
         } finally { instrumentation.runOnMainSync { activity.finish() } }
     }
 

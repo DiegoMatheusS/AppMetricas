@@ -106,9 +106,7 @@ internal fun PointPhotoMeasurementScreen(
                         saved = true
                     } })
             ),
-            trailingActions = listOfNotNull(
-                if (sheet != null && sheetReady) MeasureAction("Girar", "Trocar os lados da ${sheet!!.label}", MeasureIcon.SCALE,
-                    selected = sheetTurned, action = { sheetTurned = !sheetTurned; saved = false; notice = null }) else null,
+            trailingActions = listOf(
                 MeasureAction("Desfaz.", "Desfazer", MeasureIcon.UNDO, enabled = reference.isNotEmpty(), action = {
                     if (points.isNotEmpty()) points.removeAt(points.lastIndex)
                     else { scaleMm = null; sheetReady = false; referencePicking = true; if (reference.isNotEmpty()) reference.removeAt(reference.lastIndex) }
@@ -168,8 +166,11 @@ internal fun PointPhotoMeasurementScreen(
                     FilterChip(selected = chosenSheet == choice, onClick = { chosenSheet = choice }, label = { Text(choice.label) })
                 }
             }
-            if (chosenSheet != null) Text("Toque nos quatro cantos, em qualquer ordem. A foto inclinada também é corrigida. A referência precisa estar no mesmo plano do objeto.\n\nSe os lados amarelos aparecerem trocados, use Girar.")
+            if (chosenSheet != null) Text("Toque nos quatro cantos, em qualquer ordem. A foto inclinada também é corrigida. A referência precisa estar no mesmo plano do objeto.\n\nAs medidas dos lados aparecem em amarelo. Se estiverem trocadas, volte aqui para corrigir.")
             else Text("Na foto, marque uma linha sobre uma referência de tamanho conhecido e informe seu valor. A referência precisa estar no mesmo plano do objeto.\n\nPara medir sem digitar um tamanho, use Auto no ambiente. O zoom e o ponto fino ajudam a ajustar as pontas.")
+            if (sheetReady && chosenSheet == sheet) OutlinedButton(onClick = {
+                sheetTurned = !sheetTurned; farHelp = false; saved = false; notice = null
+            }) { Text("Trocar os lados") }
         } },
         confirmButton = { TextButton(onClick = { farHelp = false; sheet = chosenSheet; referencePicking = true; reference.clear(); scaleMm = null; sheetReady = false; notice = null }) { Text("Marcar referência") } },
         dismissButton = { if (onAutomatic != null) TextButton(onClick = { farHelp = false; onAutomatic() }) { Text("Usar Auto") } }
