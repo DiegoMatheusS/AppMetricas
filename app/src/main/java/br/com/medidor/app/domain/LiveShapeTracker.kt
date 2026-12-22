@@ -29,11 +29,21 @@ internal class LiveShapeTracker(
         val current = shape ?: return false
         if (samples.size < requiredSamples) return false
         return samples.takeLast(requiredSamples).all { sample ->
-            current.indices.all { index ->
+            sides(current).all { index ->
                 val next = (index + 1) % current.size
                 val expected = MeshGeometry.distance(current[index], current[next])
                 abs(MeshGeometry.distance(sample[index], sample[next]) - expected) <= max(.005, expected * .025)
             }
+        }
+    }
+
+    /** Largest typical disagreement, in meters, between the shown sides and the recent readings. */
+    val spread: Double get() {
+        val current = shape ?: return 0.0
+        return sides(current).maxOf { index ->
+            val next = (index + 1) % current.size
+            val expected = MeshGeometry.distance(current[index], current[next])
+            samples.map { abs(MeshGeometry.distance(it[index], it[next]) - expected) }.sorted()[samples.size / 2]
         }
     }
 
@@ -45,7 +55,7 @@ internal class LiveShapeTracker(
     }
 
     fun observe(points: List<Point3d>, nowMillis: Long) {
-        if (points.size !in 3..12 || points.any { !it.x.isFinite() || !it.y.isFinite() || !it.z.isFinite() }) {
+        if (points.size !in 2..12 || points.any { !it.x.isFinite() || !it.y.isFinite() || !it.z.isFinite() }) {
             miss(nowMillis)
             return
         }
@@ -83,10 +93,13 @@ internal class LiveShapeTracker(
         lastSeenAt = nowMillis
     }
 
+    /** Two points are a single line; three or more close an outline. */
+    private fun sides(points: List<Point3d>) = if (points.size == 2) 0..0 else points.indices
+
     private fun matching(points: List<Point3d>, reference: List<Point3d>): List<Point3d>? {
         if (points.size != reference.size) return null
         val span = reference.maxOf { a -> reference.maxOf { b -> MeshGeometry.distance(a, b) } }
-        val aligned = CornerAlignment.align(points, reference, closed = true)
+        val aligned = CornerAlignment.align(points, reference, closed = points.size > 2)
         val tolerance = max(.015, span * .06)
         return aligned.takeIf { it.indices.all { i -> MeshGeometry.distance(it[i], reference[i]) <= tolerance } }
     }

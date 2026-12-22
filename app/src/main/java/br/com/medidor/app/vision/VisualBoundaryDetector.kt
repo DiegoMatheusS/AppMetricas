@@ -71,7 +71,7 @@ internal object VisualBoundaryDetector {
                             box.x <= 2 || box.y <= 2 ||
                             box.x + box.width >= width - 2 ||
                             box.y + box.height >= height - 2 ||
-                            area / pixels.size !in (if (allObjects) .002.. .85 else .008.. .65)) continue
+                            area / pixels.size !in (if (allObjects) .002.. .85 else .004.. .65)) continue
                         val fill = area / (box.width * box.height).coerceAtLeast(1)
                         if (fill !in .28..1.02) continue
                         val curve = scope.own(MatOfPoint2f(*contour.toArray()))

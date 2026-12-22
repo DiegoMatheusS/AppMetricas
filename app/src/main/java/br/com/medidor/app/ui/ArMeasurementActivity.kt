@@ -237,7 +237,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
                                 }
                             }
                             else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle("Medição automática")
-                                .setMessage("Aponte para o objeto e mova a câmera devagar. Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Salvar guarda a medida do momento. Arrastar uma ponta fixa o contorno para corrigir; Desfaz. volta ao vivo. O toque só seleciona objetos ou marca pontos quando Objeto ou Pontos estiver ativo. A medida aparece nas linhas, sem pedir uma referência amarela.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano.")
+                                .setMessage("Aponte para o objeto e mova a câmera devagar. Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Salvar guarda a medida do momento. Arrastar uma ponta fixa o contorno para corrigir; Desfaz. volta ao vivo. Em Pontos, mire com a cruz no centro e toque na tela: a medida acompanha a mira. Objeto escolhe por toque o que medir. O valor depois de ± é uma margem aproximada. A medida aparece nas linhas, sem pedir uma referência amarela.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano.")
                                 .setPositiveButton("Entendi",null).show()
                         }
                     }.show()
@@ -291,7 +291,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
                     newSession.configure(Config(newSession).apply {
                         focusMode = Config.FocusMode.AUTO
                         planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
-                        if (depthAvailable && !areaMode) depthMode = Config.DepthMode.AUTOMATIC
+                        if (depthAvailable) depthMode = Config.DepthMode.AUTOMATIC
                     })
                     session = newSession
                 } catch (e: Exception) {
@@ -366,10 +366,16 @@ internal class ArMeasurementActivity : ComponentActivity() {
     }
 
     /** Auto outlines a whole object (several edges + area); Pontos measures a single distance. */
-    private fun measurementText(frame: ArMeasurementFrame): String? = when {
-        areaMode -> frame.area?.let(::formatArArea)
-        frame.area != null -> "Área ${formatArArea(frame.area)} · Lados " + frame.sides.joinToString(" × ") { formatArLength(it) }
-        else -> frame.sides.singleOrNull()?.let(::formatArLength)
+    private fun measurementText(frame: ArMeasurementFrame): String? {
+        val margin = frame.margin?.let { " ± ${formatArMargin(it)}" }.orEmpty()
+        return when {
+            areaMode -> frame.area?.let { area ->
+                formatArArea(area) + frame.areaMargin?.let { " ± ${formatArArea(it)}" }.orEmpty()
+            }
+            frame.area != null -> "Área ${formatArArea(frame.area)} · Lados " +
+                frame.sides.joinToString(" × ") { formatArLength(it) } + margin
+            else -> frame.sides.singleOrNull()?.let { formatArLength(it) + margin }
+        }
     }
 
     private fun updateControls(frame: ArMeasurementFrame) {
@@ -469,11 +475,18 @@ private val arNumber = NumberFormat.getNumberInstance(Locale("pt", "BR")).apply 
     maximumFractionDigits = 2
 }
 
+private val arCentimeters = NumberFormat.getNumberInstance(Locale("pt", "BR")).apply {
+    maximumFractionDigits = 1
+}
+
 private fun formatArLength(meters: Double) = if (meters >= 1) "${arNumber.format(meters)} m"
-    else "${arNumber.format(meters * 100)} cm"
+    else "${arCentimeters.format(meters * 100)} cm"
+
+/** Rounded up, so the margin never looks smaller than it is. */
+private fun formatArMargin(meters: Double) = "${arCentimeters.format(kotlin.math.ceil(meters * 1000) / 10)} cm"
 
 private fun formatArArea(squareMeters: Double) =
-    if (squareMeters < .01) "${arNumber.format(squareMeters * 10_000)} cm²"
+    if (squareMeters < .01) "${arCentimeters.format(squareMeters * 10_000)} cm²"
     else "${arNumber.format(squareMeters)} m²"
 
 private class ArMeasurementOverlay(
@@ -492,6 +505,10 @@ private class ArMeasurementOverlay(
     private val lime = Color.rgb(192, 245, 101)
     private val density = resources.displayMetrics.density
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = lime; strokeWidth = 3 * density }
+    private val aimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2 * density }
+    private val aimBacking = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 5 * density; color = Color.argb(150, 20, 37, 31)
+    }
     private val backing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(20, 37, 31) }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -566,11 +583,25 @@ private class ArMeasurementOverlay(
             canvas.drawCircle(point.x, point.y, radius + 2*density, backing)
             canvas.drawCircle(point.x, point.y, radius, line)
         }
-        drawCaptions(canvas, current, points, visible)
+        val aim = current.aim?.let(::map)
+        if (aim != null) drawAim(canvas, aim, current, points.lastOrNull())
+        drawCaptions(canvas, current, points, visible, aim)
+    }
+
+    /** Crosshair of the Pontos mode, with a live line from the last marked point. */
+    private fun drawAim(canvas: Canvas, aim: PointF, current: ArMeasurementFrame, last: PointF?) {
+        if (last != null && current.aimLength != null) canvas.drawLine(last.x, last.y, aim.x, aim.y, line)
+        for (paint in listOf(aimBacking, aimPaint)) {
+            aimPaint.color = if (current.aimOnSurface) lime else Color.WHITE
+            canvas.drawCircle(aim.x, aim.y, 16 * density, paint)
+            canvas.drawLine(aim.x - 6 * density, aim.y, aim.x + 6 * density, aim.y, paint)
+            canvas.drawLine(aim.x, aim.y - 6 * density, aim.x, aim.y + 6 * density, paint)
+        }
     }
 
     /** Captions are drawn last and kept apart, so points and other values never cover them. */
-    private fun drawCaptions(canvas: Canvas, current: ArMeasurementFrame, points: List<PointF?>, visible: List<PointF>) {
+    private fun drawCaptions(canvas: Canvas, current: ArMeasurementFrame, points: List<PointF?>,
+                             visible: List<PointF>, aim: PointF?) {
         if (visible.isEmpty()) return
         val centerX = visible.map { it.x }.average().toFloat()
         val centerY = visible.map { it.y }.average().toFloat()
@@ -587,6 +618,10 @@ private class ArMeasurementOverlay(
             val x = (start.x + end.x) / 2
             val y = (start.y + end.y) / 2
             add(formatArLength(meters), x, y, x - centerX, y - centerY)
+        }
+        val last = points.lastOrNull()
+        if (aim != null && last != null) current.aimLength?.let {
+            add(formatArLength(it), (last.x + aim.x) / 2, (last.y + aim.y) / 2, 0f, -1f)
         }
         if (current.area != null && visible.size >= 3) add(formatArArea(current.area), centerX, centerY, 0f, 0f)
         MeasurementLabelLayout.place(labels, width.toFloat(), height.toFloat(), 3 * density).forEachIndexed { index, center ->
