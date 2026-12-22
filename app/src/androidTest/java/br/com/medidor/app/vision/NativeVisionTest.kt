@@ -70,6 +70,25 @@ class NativeVisionTest {
         } finally { bitmap.recycle() }
     }
 
+    @Test fun smallObjectsKeepTheirFourCornersDespiteImageNoise() {
+        val random = kotlin.random.Random(3)
+        repeat(12) { scene ->
+            val angle = -.5 + scene * .09
+            val pixels = IntArray(192 * 144) { index ->
+                val x = index % 192 - 90.0
+                val y = index / 192 - 70.0
+                val inside = kotlin.math.abs(x * kotlin.math.cos(angle) + y * kotlin.math.sin(angle)) <= 7.5 + scene * .25 &&
+                    kotlin.math.abs(-x * kotlin.math.sin(angle) + y * kotlin.math.cos(angle)) <= 7
+                val gray = (if (inside) 70 else 180) + random.nextInt(-4, 5)
+                Color.rgb(gray, gray, gray)
+            }
+            val boundary = VisualBoundaryDetector.find(pixels, 192, 144)
+            assertNotNull("Cena $scene", boundary)
+            assertEquals("Cena $scene", 4, boundary!!.corners.size)
+            assertTrue("Cena $scene", boundary.region.maxX - boundary.region.minX in 15..27)
+        }
+    }
+
     @Test fun findsTheSheetAroundAPlanAndIgnoresDrawnFrames() {
         val corners = floatArrayOf(105f,125f, 490f,90f, 545f,685f, 65f,725f)
         val cutOff = floatArrayOf(105f,-60f, 490f,-80f, 545f,685f, 65f,725f)

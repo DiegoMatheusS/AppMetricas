@@ -16,6 +16,9 @@ internal data class VisualBoundary(val corners: List<ContourPixel>, val region: 
     val trace: List<ContourPixel> = corners)
 
 internal object VisualBoundaryDetector {
+    /** Steps of the pixel grid on a small contour are not corners. */
+    private const val MIN_CORNER_PIXELS = 2.5
+
     /**
      * Multiple controlled edge passes improve detection under uneven
      * illumination; this remains a 2D outline candidate, not object recognition.
@@ -56,6 +59,8 @@ internal object VisualBoundaryDetector {
                 20.0 to 60.0
             ).distinct()
             for ((pass, thresholds) in (passes + (25.0 to 75.0)).withIndex()) {
+                // Equalizing also amplifies noise into larger false outlines: use it only as a last resort.
+                if (pass == passes.size && !allObjects && found.isNotEmpty()) break
                 val (low, high) = thresholds
                 Imgproc.Canny(if (pass == passes.size) equalized else blurred, edges, low, high)
                 Imgproc.morphologyEx(edges, edges, Imgproc.MORPH_CLOSE, kernel)
@@ -71,13 +76,13 @@ internal object VisualBoundaryDetector {
                             box.x <= 2 || box.y <= 2 ||
                             box.x + box.width >= width - 2 ||
                             box.y + box.height >= height - 2 ||
-                            area / pixels.size !in (if (allObjects) .002.. .85 else .008.. .65)) continue
+                            area / pixels.size !in (if (allObjects) .002.. .85 else .004.. .65)) continue
                         val fill = area / (box.width * box.height).coerceAtLeast(1)
                         if (fill !in .28..1.02) continue
                         val curve = scope.own(MatOfPoint2f(*contour.toArray()))
                         val polygon = scope.own(MatOfPoint2f())
                         Imgproc.approxPolyDP(curve, polygon,
-                            Imgproc.arcLength(curve, true) * .025, true)
+                            maxOf(MIN_CORNER_PIXELS, Imgproc.arcLength(curve, true) * .025), true)
                         val corners = polygon.toArray().map {
                             ContourPixel(it.x.toInt(), it.y.toInt())
                         }
