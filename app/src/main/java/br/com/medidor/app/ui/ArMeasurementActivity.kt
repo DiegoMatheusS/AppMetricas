@@ -9,7 +9,6 @@ import android.content.res.ColorStateList
 import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
@@ -98,6 +97,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private var askedForInstall = false
     private var askedForPermission = false
     private var saved = false
+    private var wasFixed = false
     /** A touch on the camera does not mark points; it reminds which button does. */
     private var markHintUntil = 0L
     private var areaMode = false
@@ -269,7 +269,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
                             "Tamanho do ponto" -> choosePointSize()
                             "Refazer medição" -> startOver()
                             else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle(if (tankShape == null) "Medição automática" else "Medir o tanque")
-                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. Enquanto ela não é conhecida, as bordas aparecem tracejadas e sem valor. Depois, Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Medir fixa no objeto a medida do momento, sem congelar a câmera, e Salvar guarda no histórico. Arrastar uma ponta também fixa o contorno para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Objeto escolhe por toque o que medir. A medida aparece nas linhas, sem pedir uma referência amarela. Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
+                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. O app marca as pontas do objeto e liga com retas, que ficam presas nele enquanto a câmera se move. Em branco, a medida ainda não é conhecida; quando ela firma, as linhas ficam verdes, os centímetros aparecem e a medida se fixa sozinha, sem congelar a câmera. Medir fixa antes disso, Medir de novo recomeça e Salvar guarda no histórico. Arraste uma ponta para corrigir. Auto mede o que está no centro; Objeto mede o que você tocar. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
                                     else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar; Voltar retira o último ponto. O valor depois de ± é uma margem aproximada.\n\nVocê também pode voltar e digitar as dimensões.")
                                 .setPositiveButton("Entendi",null).show()
                         }
@@ -456,7 +456,18 @@ internal class ArMeasurementActivity : ComponentActivity() {
         showMain(mark, marking || holding, enabled = !saved && (marking || frame.live && frame.canConfirm), primary = true)
         // Live outlines have no points to take back; the fixed ones and the confirmed dimensions do.
         val undoable = !frame.live && frame.points.isNotEmpty() || tankShape != null && frame.dimensionIndex > 0
+        // A whole object is measured again; only separate points are taken back one by one.
+        val again = tankShape == null && inputMode != InputMode.POINTS
+        val undoText = if (again) "Medir de novo" else "Voltar"
+        if (undo.text != undoText) {
+            undo.text = undoText
+            undo.contentDescription = if (again) "Medir o objeto de novo" else "Voltar um ponto"
+        }
         showMain(undo, inputMode == InputMode.POINTS || undoable, enabled = undoable, primary = false)
+        // The measurement was fixed: the hand feels it even when the eyes are on the object.
+        val fixed = again && !frame.live && frame.area != null
+        if (fixed && !wasFixed) surface.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        wasFixed = fixed
         // A saved measurement made of fixed points stays on screen until another one is started.
         val finished = saved && !frame.live
         val action = when {
@@ -672,9 +683,10 @@ private class ArMeasurementOverlay(
     private val density = resources.displayMetrics.density
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = lime; strokeWidth = 3 * density }
     private val pending = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = 2 * density; color = Color.WHITE
-        pathEffect = DashPathEffect(floatArrayOf(8 * density, 6 * density), 0f)
+        style = Paint.Style.STROKE; strokeWidth = 2.5f * density; color = Color.WHITE
+        strokeJoin = Paint.Join.ROUND
     }
+    private val pendingPoint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val outline = Path()
     private val referencePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 3 * density; color = Color.rgb(125, 211, 252)
@@ -746,7 +758,9 @@ private class ArMeasurementOverlay(
             ObjectSelectionEffect.draw(canvas,selection,RectF(0f,0f,width.toFloat(),height.toFloat()),progress,density)
             if (progress < 1) postInvalidateOnAnimation()
         }
-        drawClosed(canvas, current.pendingOutline.mapNotNull(::map), pending)
+        val recognized = current.pendingOutline.mapNotNull(::map)
+        drawClosed(canvas, recognized, pending)
+        if (points.isEmpty()) for (corner in recognized) drawPoint(canvas, corner, pendingPoint)
         drawClosed(canvas, current.referenceOutline.mapNotNull(::map), referencePaint)
         val visible = points.filterNotNull()
         current.sides.indices.forEach { index ->
@@ -754,19 +768,21 @@ private class ArMeasurementOverlay(
             val end = points[(index + 1) % points.size] ?: return@forEach
             canvas.drawLine(start.x, start.y, end.x, end.y, line)
         }
-        for (point in visible) {
-            val radius = pointSize.radiusDp * density
-            canvas.drawCircle(point.x, point.y, radius + 2*density, backing)
-            canvas.drawCircle(point.x, point.y, radius, line)
-        }
+        for (point in visible) drawPoint(canvas, point, line)
         val aim = current.aim?.let(::map)
         if (aim != null) drawAim(canvas, aim, current, points.lastOrNull())
         drawCaptions(canvas, current, points, visible, aim)
     }
 
+    private fun drawPoint(canvas: Canvas, point: PointF, paint: Paint) {
+        val radius = pointSize.radiusDp * density
+        canvas.drawCircle(point.x, point.y, radius + 2 * density, backing)
+        canvas.drawCircle(point.x, point.y, radius, paint)
+    }
+
     /**
-     * Edges without a value: dashed while the distance of the object is still being measured, and
-     * blue around the card or sheet that gives the size.
+     * Edges without a value: white while the object is still being measured, and blue around the
+     * card or sheet that gives the size.
      */
     private fun drawClosed(canvas: Canvas, edges: List<PointF>, paint: Paint) {
         if (edges.size < 3) return

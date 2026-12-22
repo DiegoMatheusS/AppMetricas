@@ -14,9 +14,10 @@ import kotlin.math.max
 internal class LiveShapeTracker(
     private val window: Int = 8,
     private val requiredSamples: Int = 3,
+    private val settledSamples: Int = 6,
     private val holdMillis: Long = 1500
 ) {
-    init { require(requiredSamples in 2..window) }
+    init { require(requiredSamples in 2..settledSamples && settledSamples <= window) }
 
     private val samples = mutableListOf<List<Point3d>>()
     private var candidate: List<Point3d>? = null
@@ -27,10 +28,19 @@ internal class LiveShapeTracker(
         private set
 
     /** True when recent observations agree on the length of every side. */
-    val stable: Boolean get() {
+    val stable: Boolean get() = agree(requiredSamples)
+
+    /** True when enough observations agree for the measurement to be kept without anyone checking it. */
+    val settled: Boolean get() = agree(settledSamples)
+
+    /** Became stable at least once since this object appeared, so its values may be shown. */
+    var confirmed = false
+        private set
+
+    private fun agree(count: Int): Boolean {
         val current = shape ?: return false
-        if (samples.size < requiredSamples) return false
-        return samples.takeLast(requiredSamples).all { sample ->
+        if (samples.size < count) return false
+        return samples.takeLast(count).all { sample ->
             sides(current).all { index ->
                 val next = (index + 1) % current.size
                 val expected = MeshGeometry.distance(current[index], current[next])
@@ -53,6 +63,7 @@ internal class LiveShapeTracker(
         samples.clear()
         candidate = null
         shape = null
+        confirmed = false
         lastSeenAt = 0L
     }
 
@@ -74,6 +85,7 @@ internal class LiveShapeTracker(
             if (samples.size > window) samples.removeAt(0)
             shape = if (aligned.size == 2) typicalLine(samples) else typicalOutline(samples)
             lastSeenAt = nowMillis
+            confirmed = confirmed || stable
             return
         }
         // One odd contour (a reflection, a hand) must not make the lines jump.
@@ -92,6 +104,7 @@ internal class LiveShapeTracker(
         samples += points.toList()
         candidate = null
         shape = points.toList()
+        confirmed = false
         lastSeenAt = nowMillis
     }
 

@@ -18,6 +18,24 @@ class LiveShapeTrackerTest {
         assertEquals(book, tracker.shape)
     }
 
+    @Test fun valuesAreShownOnceStableAndKeptOnlyWhenManyReadingsAgree() {
+        val tracker = LiveShapeTracker()
+        repeat(2) { tracker.observe(book, 1000L + it * 220) }
+        assertFalse(tracker.confirmed)
+        tracker.observe(book, 1440)
+        assertTrue(tracker.confirmed)
+        assertFalse(tracker.settled)
+        tracker.observe(book.map { if (it.x > 0) it.copy(x = .312) else it }, 1660)
+        assertFalse(tracker.stable)
+        assertTrue(tracker.confirmed)
+        repeat(5) { tracker.observe(book, 1880L + it * 220) }
+        assertFalse(tracker.settled)
+        tracker.observe(book, 2980)
+        assertTrue(tracker.settled)
+        repeat(2) { tracker.observe(moved(book, 1.0), 3200L + it * 220) }
+        assertFalse(tracker.confirmed)
+    }
+
     @Test fun medianIgnoresASmallWrongCorner() {
         val tracker = LiveShapeTracker()
         repeat(4) { tracker.observe(book, 1000L + it * 250) }
