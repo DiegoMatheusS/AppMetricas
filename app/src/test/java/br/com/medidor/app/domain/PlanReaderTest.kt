@@ -132,6 +132,11 @@ class PlanReaderTest {
 
     private fun Sheet.wallDot(x: Double, y: Double) = wall(x, y, x, y)
 
+    @Test(timeout = 30_000) fun aFabricWithAWrongScaleStillEnds() {
+        val fabric = PlanRaster(1200, 900, ByteArray(1200 * 900) { if (it % 1200 % 24 < 14 && it / 1200 % 6 < 2) -1 else 0 })
+        assertTrue(PlanReader(fabric, fabric, 5.0).read().walls.size <= 300)
+    }
+
     @Test fun aBlankSheetHasNoWalls() {
         assertEquals(PlanRecognitionDraft(emptyList(), emptyList()), Sheet(200, 200).read())
     }

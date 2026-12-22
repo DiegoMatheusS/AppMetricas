@@ -39,9 +39,14 @@ internal class WallFinder(private val pixelsPerMeter: Double) {
         else withBody(views, bodies)
     }
 
+    /** A wrong scale or a photo of something else must not give so many pieces that the reading never ends. */
+    private fun pieces(mask: PlanRaster): List<WallBar> =
+        WallBars.find(mask, px(.25).roundToInt().coerceAtLeast(SHORTEST), px(1.0).roundToInt().coerceAtLeast(SHORTEST * 4))
+            .sortedByDescending { it.length }.take(MOST)
+
     /** Thick strokes and pairs of close lines. */
     private fun bodies(view: PlanView): List<WallBar> =
-        WallBars.find(view.material, px(.25).roundToInt(), px(1.0).roundToInt()).filter {
+        pieces(view.material).filter {
             it.length >= it.thickness * 1.5 && it.thickness <= px(.42) &&
                 // A line blurred by the photo is wide but pale, so what counts is how much ink it has.
                 if (isSolid(view, it)) it.thickness >= px(.08) || WallSection.weight(view.ink, it) >= px(.05)
@@ -49,7 +54,7 @@ internal class WallFinder(private val pixelsPerMeter: Double) {
         }
 
     private fun lines(view: PlanView): List<WallBar> =
-        WallBars.find(view.ink.drawn(), px(.25).roundToInt(), px(1.0).roundToInt()).map {
+        pieces(view.ink.drawn()).map {
             // Blurred, the lines of a window touch the line of its wall: the wall is as thick as it is without them.
             if (it.thickness < px(MAX_LINE)) it else it.copy(thickness = drawnAcross(view, it, .25))
         }.filter { it.thickness < px(MAX_LINE) }
@@ -119,5 +124,8 @@ internal class WallFinder(private val pixelsPerMeter: Double) {
     private companion object {
         /** Meters. A thicker line is the body of a wall. */
         const val MAX_LINE = .11
+        /** Pixels. */
+        const val SHORTEST = 10
+        const val MOST = 600
     }
 }
