@@ -106,13 +106,14 @@ internal class ArMeasurementRenderer(
     private val aimHistory = AimHistory()
     private val aiming get() = !automatic && !polygonMeasure &&
         (if (areaMode) corners.size < 12 else anchors.size < 2)
-    /** Answers a drag that could not be applied; live messages would replace it too quickly. */
-    private var dragNotice: String? = null
-    private var dragNoticeUntil = 0L
+    /** Answers an action that could not be applied; the running messages would replace it too quickly. */
+    private var briefNotice: String? = null
+    private var briefNoticeUntil = 0L
     private var lastAnalysisTimestamp = 0L
     private val background = ArCameraBackground()
-    private data class PointTap(val normalized: PointF, val selectObject: Boolean, val touchedAt: Long)
-    private val tap = AtomicReference<PointTap?>()
+    private val selection = AtomicReference<PointF?>()
+    /** When the finger came down on the button that marks the point under the crosshair. */
+    private val mark = AtomicReference<Long?>()
     private data class PointEdit(val index: Int, val normalized: PointF)
     private val edit = AtomicReference<PointEdit?>()
     private val anchors = mutableListOf<Anchor>()
@@ -141,21 +142,29 @@ internal class ArMeasurementRenderer(
     private val clipPoint = FloatArray(4)
     private val worldPoint = floatArrayOf(0f, 0f, 0f, 1f)
 
-    /**
-     * Coordinates are normalized in the actual camera View, independent of the GL buffer size.
-     * [touchAgeMillis]: how long ago the finger came down.
-     */
-    fun requestPoint(x: Float, y: Float, selectObject: Boolean = false, touchAgeMillis: Long = 0) {
+    /** Measures the object under a touch; normalized in the actual camera View, independent of the GL buffer size. */
+    fun requestSelection(x: Float, y: Float) {
         if (x in 0f..1f && y in 0f..1f) {
             latest = latest.copy(canConfirm = false)
-            tap.set(PointTap(PointF(x,y),selectObject,SystemClock.elapsedRealtime()-touchAgeMillis.coerceAtLeast(0)))
+            selection.set(PointF(x, y))
         }
+    }
+
+    /** Marks the point under the crosshair. [touchAgeMillis]: how long ago the finger came down. */
+    fun requestMark(touchAgeMillis: Long) {
+        latest = latest.copy(canConfirm = false)
+        mark.set(SystemClock.elapsedRealtime() - touchAgeMillis.coerceAtLeast(0))
     }
     fun requestMove(index: Int, x: Float, y: Float) {
         if (x in 0f..1f && y in 0f..1f) {
             latest = latest.copy(canConfirm = false)
             edit.set(PointEdit(index,PointF(x,y)))
         }
+    }
+
+    private fun forgetRequests() {
+        selection.set(null)
+        mark.set(null)
     }
 
     fun setAutomatic(enabled: Boolean) {
@@ -181,7 +190,11 @@ internal class ArMeasurementRenderer(
             corners.clear()
             areaPlane = null
         }
-        tap.set(null)
+        if (anchors.isEmpty()) {
+            markedFromDepth = false
+            markedDistance = 0.0
+        }
+        forgetRequests()
         anchorStability.reset()
         latest = ArMeasurementFrame()
         notice = null
@@ -203,7 +216,7 @@ internal class ArMeasurementRenderer(
         tankLine = false
         markedFromDepth = false
         markedDistance = 0.0
-        tap.set(null)
+        forgetRequests()
         latest = ArMeasurementFrame()
         notice = null
         resetStability()
@@ -247,7 +260,7 @@ internal class ArMeasurementRenderer(
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         edit.set(null)
-        tap.set(null)
+        forgetRequests()
         viewportWidth = width.coerceAtLeast(1)
         viewportHeight = height.coerceAtLeast(1)
         GLES20.glViewport(0, 0, viewportWidth, viewportHeight)
@@ -275,7 +288,7 @@ internal class ArMeasurementRenderer(
             val camera = frame.camera
             val tracking = camera.trackingState == TrackingState.TRACKING
             if (!frameValidity.update(frame.timestamp, tracking, SystemClock.elapsedRealtime())) {
-                tap.set(null)
+                forgetRequests()
                 resetStability()
                 showUnavailable(if (tracking) "Aguardando uma nova imagem da câmera…"
                     else "Mova devagar a câmera em um local bem iluminado até recuperar o rastreamento.")
@@ -285,8 +298,8 @@ internal class ArMeasurementRenderer(
             camera.getProjectionMatrix(projection, 0, .05f, 100f)
             camera.getViewMatrix(view, 0)
             Matrix.multiplyMM(projectionView, 0, projection, 0, view, 0)
-            val requested = tap.getAndSet(null)
-            val touch = requested?.normalized?.let { PointF(it.x*viewportWidth,it.y*viewportHeight) }
+            val selected = selection.getAndSet(null)
+            val markedAt = mark.getAndSet(null)
             if (anchors.any { it.trackingState == TrackingState.STOPPED }) {
                 clear()
                 notice = "A referência foi perdida. Marque os pontos novamente."
@@ -300,15 +313,15 @@ internal class ArMeasurementRenderer(
             val moved = edit.getAndSet(null)
             if (moved != null) {
                 moveRequested(frame,moved.index,PointF(moved.normalized.x*viewportWidth,moved.normalized.y*viewportHeight))
-            } else if (requested != null && touch != null) {
-                if (automatic || requested.selectObject) {
-                    clear()
-                    automatic = true
-                    selectedView = PointF(touch.x/viewportWidth,touch.y/viewportHeight)
-                    selectionSerial++
-                    lastAnalysis = 0L; lastAnalysisTimestamp = 0L
-                    detectAutomatically(frame)
-                } else placePoint(requested.touchedAt)
+            } else if (selected != null) {
+                clear()
+                automatic = true
+                selectedView = selected
+                selectionSerial++
+                lastAnalysis = 0L; lastAnalysisTimestamp = 0L
+                detectAutomatically(frame)
+            } else if (markedAt != null) {
+                placePoint(markedAt)
             } else if (automatic && anchors.isEmpty() && (!waitForSelection || selectedView != null)) {
                 detectAutomatically(frame)
             }
@@ -562,7 +575,7 @@ internal class ArMeasurementRenderer(
         } else {
             val pose = livePose ?: return
             if (liveRaised) {
-                showDragNotice("Objeto elevado: o ajuste por arraste não está disponível. A medida continua ao vivo.")
+                showBriefly("Objeto elevado: o ajuste por arraste não está disponível. A medida continua ao vivo.")
                 return
             }
             val toLocal = pose.inverse()
@@ -579,14 +592,16 @@ internal class ArMeasurementRenderer(
             // The new position was not on the surface: keep measuring live.
             val message = notice
             clear()
-            message?.let(::showDragNotice)
+            message?.let(::showBriefly)
         } else live.reset()
     }
 
-    private fun showDragNotice(message: String) {
-        dragNotice = message
-        dragNoticeUntil = SystemClock.elapsedRealtime() + 2500
+    private fun showBriefly(message: String) {
+        briefNotice = message
+        briefNoticeUntil = SystemClock.elapsedRealtime() + 2500
     }
+
+    private fun briefMessage() = briefNotice?.takeIf { SystemClock.elapsedRealtime() < briefNoticeUntil }
 
     private fun rejectAutomatic(message: String) {
         live.miss(SystemClock.elapsedRealtime())
@@ -601,12 +616,12 @@ internal class ArMeasurementRenderer(
         if (!aiming) return
         val hit = aimHit
         if (hit == null) {
-            notice = when {
-                areaMode && areaPlane == null -> "Mova a câmera para detectar uma superfície plana."
-                areaMode -> "Marque todos os cantos na mesma superfície."
+            showBriefly(when {
+                areaMode && areaPlane == null -> "Ainda não reconheci uma superfície plana aqui. Mova o celular devagar para os lados."
+                areaMode -> "Este ponto está fora da superfície do primeiro canto. Mire na mesma superfície."
                 tankDimensions.isNotEmpty() -> "Sem profundidade nesse ponto. Aproxime-se e aponte para a superfície do tanque."
-                else -> "Mova a câmera até detectar a superfície e toque novamente."
-            }
+                else -> "Ainda não reconheci a superfície aqui. Mova o celular devagar até a mira ficar verde."
+            })
             return
         }
         val position = aimHistory.at(touchedAt)?.let(::floatPoint) ?: hit.hitPose.translation
@@ -615,17 +630,17 @@ internal class ArMeasurementRenderer(
             val x = local[0].toDouble()
             val z = local[2].toDouble()
             if (abs(local[1]) > .03f || hypot(x, z) > 8.0) {
-                notice = "Escolha um canto da mesma superfície a até 8 m do primeiro ponto."
+                showBriefly("Escolha um canto da mesma superfície a até 8 m do primeiro ponto.")
                 return
             }
             if (corners.any { hypot(x - it.first, z - it.second) < .01 }) {
-                notice = "Marque um canto diferente, afastado pelo menos 1 cm."
+                showBriefly("Marque um canto diferente, afastado pelo menos 1 cm.")
                 return
             }
             corners += x to z
         } else {
             if (anchors.isNotEmpty() && distance(anchors.first().pose.translation, position) < .01) {
-                notice = "Mire em um ponto a pelo menos 1 cm do primeiro."
+                showBriefly("Mire em um ponto a pelo menos 1 cm do primeiro.")
                 return
             }
             val pose = Pose(position, hit.hitPose.rotationQuaternion)
@@ -758,30 +773,32 @@ internal class ArMeasurementRenderer(
         val canConfirm = hasMeasurement && anchorStability.stable && frameValidity.canConfirm(SystemClock.elapsedRealtime())
         val dimensionIndex = measuredDimensions.size
         val dimension = tankDimensions.getOrNull(dimensionIndex)
-        val message = if (hasMeasurement && !canConfirm) "Conferindo estabilidade da medida (${anchorStability.count}/3)…"
+        val aimed = if (aiming && aimHit != null) aimHistory.at(SystemClock.elapsedRealtime()) else null
+        val message = briefMessage() ?: if (hasMeasurement && !canConfirm) "Conferindo estabilidade da medida (${anchorStability.count}/3)…"
             else notice ?: when {
             dimension != null && sides.isNotEmpty() -> "Confira os dois extremos e confirme a medida."
             dimension != null && worldPoints.isEmpty() && automatic -> "Enquadre o tanque inteiro para detectar ${dimension.lowercase()}."
-            dimension != null && worldPoints.isEmpty() -> "Mire no primeiro extremo de ${dimension.lowercase()} e toque na tela."
-            dimension != null -> "Mire no extremo oposto, no mesmo eixo, e toque na tela."
+            dimension != null && worldPoints.isEmpty() -> "Mire no primeiro extremo de ${dimension.lowercase()} e toque em Marcar."
+            dimension != null -> "Mire no extremo oposto, no mesmo eixo, e toque em Marcar."
             area != null && polygonMeasure ->
-                "Medida ajustada. Salve ou toque em Desfaz. para voltar à medição ao vivo."
-            area != null -> "Área fechada. Você pode adicionar cantos em sequência ou salvar."
-            areaMode && corners.size >= 3 -> "Confira a ordem dos cantos e desfaça os cruzamentos."
-            automatic && selectedView == null -> if (waitForSelection) "Objeto ativo: toque para selecionar o que deseja medir."
+                "Medida ajustada. Salve ou toque em Voltar para medir ao vivo de novo."
+            area != null -> "Área fechada. Marque mais cantos, em sequência, ou salve."
+            areaMode && corners.size >= 3 -> "As linhas se cruzam. Toque em Voltar e marque os cantos em sequência."
+            automatic && selectedView != null -> "Procurando as bordas do objeto escolhido…"
+            automatic -> if (waitForSelection) "Toque no objeto que deseja medir."
                 else "Aponte para o objeto. As linhas e os centímetros aparecem nas bordas, sem tocar."
-            areaMode -> "Mire em cada canto, em sequência, e toque na tela para marcar."
-            sides.isNotEmpty() -> "Confira a medida na linha ou desfaça o último ponto."
-            worldPoints.isEmpty() -> "Mire no início da medida e toque na tela."
-            else -> "Mova a mira: a medida aparece ao vivo. Toque na tela para marcar o fim."
+            sides.isNotEmpty() && !areaMode -> "Medida pronta. Salve, ou toque em Voltar para refazer o último ponto."
+            aimed == null -> "Mova o celular devagar até a mira ficar verde."
+            areaMode -> "Mire em cada canto, em sequência, e toque em Marcar."
+            worldPoints.isEmpty() -> "Mire no início da medida e toque em Marcar."
+            else -> "Mire no fim: a medida aparece ao vivo. Toque em Marcar para fixar."
         }
-        val selection = if (selectedView == null) emptyList() else if (anchors.isEmpty()) selectedTrace
+        val highlighted = if (selectedView == null) emptyList() else if (anchors.isEmpty()) selectedTrace
             else worldPoints.map(::project).let { projected ->
                     if (projected.any { it == null }) emptyList() else projected.filterNotNull()
                 }
-        val aimed = if (aiming && aimHit != null) aimHistory.at(SystemClock.elapsedRealtime()) else null
         latest = ArMeasurementFrame(worldPoints.map(::project), sides, area,
-            message, dimensionIndex, automatic, canConfirm, viewportWidth, viewportHeight, selection, selectionSerial,
+            message, dimensionIndex, automatic, canConfirm, viewportWidth, viewportHeight, highlighted, selectionSerial,
             aim = if (aiming) center() else null, aimOnSurface = aimed != null,
             aimLength = aimed?.let { target -> worldPoints.lastOrNull()?.let { distance(it, floatPoint(target)) } },
             margin = sides.maxOrNull()?.let { MeasurementMargin.length(it, markedDistance, 0.0, markedFromDepth) },
@@ -805,16 +822,16 @@ internal class ArMeasurementRenderer(
         val fromDepth = liveRaised || tankShape != null
         val points = outline.map { project(floatPoint(it)) }
         val canConfirm = (line || area != null) && live.stable && frameValidity.canConfirm(SystemClock.elapsedRealtime())
-        val warning = dragNotice?.takeIf { SystemClock.elapsedRealtime() < dragNoticeUntil }
+        val warning = briefMessage()
         val dimension = tankDimensions.getOrNull(measuredDimensions.size)?.lowercase()
         val message = warning ?: if (dimension != null) {
             if (canConfirm) "Medindo $dimension ao vivo. Toque em Confirmar para usar esta medida."
             else "Medindo $dimension ao vivo. Continue apontando para o tanque para firmar a medida."
         } else if (canConfirm) "Medindo ao vivo. Mova a câmera à vontade e toque em Salvar para guardar."
             else "Medindo ao vivo. Continue apontando para o objeto para firmar a medida."
-        val selection = if (selectedView == null || points.any { it == null }) emptyList() else points.filterNotNull()
+        val highlighted = if (selectedView == null || points.any { it == null }) emptyList() else points.filterNotNull()
         latest = ArMeasurementFrame(points, sides, area, message, measuredDimensions.size, automatic, canConfirm,
-            viewportWidth, viewportHeight, selection, selectionSerial, live = true,
+            viewportWidth, viewportHeight, highlighted, selectionSerial, live = true,
             margin = sides.maxOrNull()?.let { MeasurementMargin.length(it, away, live.spread, fromDepth) },
             areaMargin = area?.let { MeasurementMargin.area(it, away, live.spread, fromDepth) })
         publish(latest)
