@@ -17,7 +17,7 @@ import kotlin.math.sqrt
  */
 internal class ArReliablePoints(
     private val frame: Frame, private val eye: Point3d, private val forward: Point3d,
-    private val direction: (PointF) -> Point3d?, private val project: (Point3d) -> PointF?
+    private val direction: (PointF) -> Point3d?
 ) {
     private companion object {
         /** Of 255. */
@@ -29,12 +29,16 @@ internal class ArReliablePoints(
         const val MOST = 24
     }
 
-    /** Points [first] on the object and [second] on its edges and just outside them. */
-    fun near(outline: List<PointF>): Pair<List<Point3d>, List<Point3d>> {
+    /**
+     * Points [first] on the object and [second] on its edges and just outside them. The outline may
+     * come from an earlier image: [project] tells where a point was in it.
+     */
+    fun near(outline: List<PointF>, project: (Point3d) -> PointF?): Pair<List<Point3d>, List<Point3d>> {
         val zones = OutlineZones(outline.map { it.x.toDouble() to it.y.toDouble() })
         val inside = mutableListOf<Point3d>()
         val around = mutableListOf<Point3d>()
-        fun keep(point: Point3d, at: PointF, edges: Boolean) {
+        fun keep(point: Point3d, edges: Boolean) {
+            val at = project(point) ?: return
             when (zones.of(at.x.toDouble(), at.y.toDouble())) {
                 OutlineZones.Zone.INSIDE -> inside += point
                 OutlineZones.Zone.EDGE -> if (edges) around += point
@@ -43,8 +47,8 @@ internal class ArReliablePoints(
             }
         }
         val samples = zones.grid(GRID).map { (x, y) -> PointF(x.toFloat(), y.toFloat()) }
-        depth(samples).forEachIndexed { index, point -> if (point != null) keep(point, samples[index], edges = false) }
-        for (point in features()) project(point)?.let { keep(point, it, edges = true) }
+        for (point in depth(samples)) if (point != null) keep(point, edges = false)
+        for (point in features()) keep(point, edges = true)
         return thinned(inside) to thinned(around)
     }
 
