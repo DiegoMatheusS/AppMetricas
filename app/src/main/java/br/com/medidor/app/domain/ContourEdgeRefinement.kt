@@ -19,6 +19,7 @@ internal object ContourEdgeRefinement {
     private const val INLIER_PIXELS = 1.0
     private const val MIN_INLIERS = .6
     private const val MIN_CORNER_SINE = .25
+    private const val NEIGHBOURS = 4
 
     private class Line(val x: Double, val y: Double, val dx: Double, val dy: Double)
 
@@ -50,6 +51,33 @@ internal object ContourEdgeRefinement {
             if (hypot(x - original.first, y - original.second) > searchRadius * 3 ||
                 x < 0 || y < 0 || x > width || y > height) original else x to y
         }
+    }
+
+    /**
+     * The same correction for one point of a curved contour, such as the side of a round tank.
+     * [outwards] crosses the edge; neighbouring profiles are averaged to reduce the noise.
+     */
+    fun refinePoint(
+        point: Pair<Double, Double>, outwards: Pair<Double, Double>, width: Int, height: Int, searchRadius: Double,
+        luma: (x: Int, y: Int) -> Int
+    ): Pair<Double, Double> {
+        val size = hypot(outwards.first, outwards.second)
+        if (width < 8 || height < 8 || !searchRadius.isFinite() || searchRadius < 1 || !size.isFinite() || size < 1e-9 ||
+            !point.first.isFinite() || !point.second.isFinite()) return point
+        val dx = outwards.first / size
+        val dy = outwards.second / size
+        val reach = ceil(searchRadius).toInt()
+        val profile = DoubleArray(2 * reach + 3) { k ->
+            val offset = k - reach - 1
+            (-NEIGHBOURS..NEIGHBOURS).sumOf { across ->
+                interpolate(point.first + dx * offset - dy * across, point.second + dy * offset + dx * across,
+                    width, height, luma)
+            } / (2 * NEIGHBOURS + 1)
+        }
+        val step = DoubleArray(2 * reach + 1) { profile[it + 2] - profile[it] }
+        val strongest = step.maxByOrNull { if (it.isNaN()) 0.0 else abs(it) } ?: return point
+        val offset = peak(step, if (strongest < 0) -1.0 else 1.0, reach) ?: return point
+        return (point.first + dx * offset) to (point.second + dy * offset)
     }
 
     private fun side(a: Pair<Double, Double>, b: Pair<Double, Double>): Line? {

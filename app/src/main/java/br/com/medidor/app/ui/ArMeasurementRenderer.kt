@@ -11,7 +11,7 @@ import br.com.medidor.app.domain.ArMeasurementChecks
 import br.com.medidor.app.domain.ArMeasurementStability
 import br.com.medidor.app.domain.AutomaticContourGeometry
 import br.com.medidor.app.domain.ContourEdgeRefinement
-import br.com.medidor.app.domain.LiveContourTracking
+import br.com.medidor.app.domain.ContourPixel
 import br.com.medidor.app.domain.LiveShapeTracker
 import br.com.medidor.app.domain.MeasuredSurface
 import br.com.medidor.app.domain.MeshGeometry
@@ -22,6 +22,8 @@ import br.com.medidor.app.domain.SurfacePlane
 import br.com.medidor.app.domain.ObjectOutline
 import br.com.medidor.app.domain.ObjectSelectionGeometry
 import br.com.medidor.app.domain.NormalizedPoint
+import br.com.medidor.app.domain.TankShape
+import br.com.medidor.app.domain.TankSurvey
 import br.com.medidor.app.vision.VisualBoundaryDetector
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.HitResult
@@ -64,6 +66,7 @@ internal data class ArMeasurementFrame(
 internal class ArMeasurementRenderer(
     private val rotation: () -> Int,
     private val areaToolMode: Boolean,
+    private val tankShape: TankShape?,
     private val tankDimensions: List<String>,
     private val publish: (ArMeasurementFrame) -> Unit
 ) : GLSurfaceView.Renderer {
@@ -87,14 +90,15 @@ internal class ArMeasurementRenderer(
         }
     @Volatile private var resetStabilityRequested = false
     private var worldSession: Session? = null
-    private val automaticStability = ArMeasurementStability()
     private val anchorStability = ArMeasurementStability()
-    /** Ruler and area outline, measured again continuously while the camera moves. */
+    /** Outline of the object or dimension of the tank, measured again continuously while the camera moves. */
     private val live = LiveShapeTracker()
     private var livePlane: Plane? = null
     private var livePose: Pose? = null
     /** The outline lies on the object's own surface, away from any plane tracked by ARCore. */
     private var liveRaised = false
+    /** Both anchors hold a line measured from the outline of the tank, not two points of its surface. */
+    private var tankLine = false
     /** Surface under the crosshair of the Pontos mode in this frame, and where it was before. */
     private var aimHit: HitResult? = null
     private val aimHistory = AimHistory()
@@ -123,9 +127,11 @@ internal class ArMeasurementRenderer(
     @Volatile var waitForSelection = false
     @Volatile private var latest = ArMeasurementFrame()
     private var automatic = true
+    /** The chosen mode; dragging a point stops [automatic] only until that measurement is used. */
+    private var preferAutomatic = true
     private var lastAnalysis = 0L
     private var pendingBoundary: PlanarContourResult? = null
-    private var confirmations = 0
+    private var cameraPosition = Point3d(0.0, 0.0, 0.0)
     private val projection = FloatArray(16)
     private val view = FloatArray(16)
     private val projectionView = FloatArray(16)
@@ -153,6 +159,7 @@ internal class ArMeasurementRenderer(
     fun setAutomatic(enabled: Boolean) {
         clear()
         automatic = enabled
+        preferAutomatic = enabled
     }
 
     fun undo() {
@@ -174,7 +181,6 @@ internal class ArMeasurementRenderer(
         }
         tap.set(null)
         anchorStability.reset()
-        automaticStability.reset()
         latest = ArMeasurementFrame()
         notice = null
     }
@@ -192,6 +198,7 @@ internal class ArMeasurementRenderer(
         aimHit = null
         aimHistory.reset()
         polygonMeasure = false
+        tankLine = false
         tap.set(null)
         latest = ArMeasurementFrame()
         notice = null
@@ -203,8 +210,6 @@ internal class ArMeasurementRenderer(
         livePlane = null
         livePose = null
         pendingBoundary = null
-        confirmations = 0
-        automaticStability.reset()
         anchorStability.reset()
     }
 
@@ -223,6 +228,7 @@ internal class ArMeasurementRenderer(
         if (measuredDimensions.size >= tankDimensions.size) return null
         measuredDimensions += length
         clear()
+        automatic = preferAutomatic
         return measuredDimensions.toList().takeIf { it.size == tankDimensions.size }
     }
 
@@ -271,6 +277,7 @@ internal class ArMeasurementRenderer(
                     else "Mova devagar a câmera em um local bem iluminado até recuperar o rastreamento.")
                 return
             }
+            cameraPosition = point3d(camera.pose.translation)
             camera.getProjectionMatrix(projection, 0, .05f, 100f)
             camera.getViewMatrix(view, 0)
             Matrix.multiplyMM(projectionView, 0, projection, 0, view, 0)
@@ -310,15 +317,13 @@ internal class ArMeasurementRenderer(
     }
 
     private fun detectAutomatically(frame: Frame) {
-        // Ruler and area outline the whole object: every edge with its length plus the area.
-        val polygonMode = tankDimensions.isEmpty()
         followSelection()
         val now = SystemClock.elapsedRealtime()
-        if (now - lastAnalysis < (if (tankDimensions.isEmpty()) LIVE_INTERVAL_MILLIS else 650L) || frame.timestamp <= lastAnalysisTimestamp) return
+        if (now - lastAnalysis < LIVE_INTERVAL_MILLIS || frame.timestamp <= lastAnalysisTimestamp) return
         lastAnalysis = now
         lastAnalysisTimestamp = frame.timestamp
         try {
-            val boundary = frame.acquireCameraImage().use { image ->
+            val outline = frame.acquireCameraImage().use { image ->
                 val sampled = ArCameraImageSampler.sample(image)
                 val target = selectedView
                 val found = if (target == null) VisualBoundaryDetector.find(sampled.pixels, sampled.width, sampled.height, pendingBoundary)
@@ -330,13 +335,13 @@ internal class ArMeasurementRenderer(
                     val boundaries = VisualBoundaryDetector.findAll(sampled.pixels,sampled.width,sampled.height)
                         .filter { it.corners.size >= 3 }
                     if (nx !in 0f..1f || ny !in 0f..1f) null else {
-                        fun normalized(p: br.com.medidor.app.domain.ContourPixel) = NormalizedPoint(
+                        fun normalized(p: ContourPixel) = NormalizedPoint(
                             ((p.x+.5f)/sampled.width).coerceIn(0f,1f),((p.y+.5f)/sampled.height).coerceIn(0f,1f))
                         val outlines = boundaries.map { boundary ->
                             ObjectOutline(boundary.corners.map(::normalized),boundary.trace.map(::normalized))
                         }
                         val chosen = ObjectSelectionGeometry.hits(outlines,NormalizedPoint(nx,ny),sampled.width,sampled.height,
-                            (selectionRadiusFraction * maxOf(sampled.width,sampled.height)).toDouble(),polygonMode).firstOrNull()
+                            (selectionRadiusFraction * maxOf(sampled.width,sampled.height)).toDouble(),tankShape == null).firstOrNull()
                         chosen?.let { boundaries[outlines.indexOf(it)] }
                     }
                 } ?: return@use null
@@ -350,96 +355,129 @@ internal class ArMeasurementRenderer(
                     frame.transformCoordinates2d(Coordinates2d.IMAGE_PIXELS,input,Coordinates2d.VIEW,output)
                     selectedTrace = List(found.trace.size) { PointF(output[it*2],output[it*2+1]) }
                 }
+                pendingBoundary = found.region
                 // The contour comes from a 192 px frame; recover the edges from the full camera image.
                 val plane = image.planes[0]
-                val luma = plane.buffer
-                val refined = ContourEdgeRefinement.refine(
-                    found.corners.map { (it.x + .5) * image.width / sampled.width to (it.y + .5) * image.height / sampled.height },
-                    image.width, image.height, ContourEdgeRefinement.searchRadius(image.width, sampled.width)
-                ) { x, y -> luma.get(y * plane.rowStride + x * plane.pixelStride).toInt() and 255 }
-                val source = FloatArray(refined.size * 2)
-                refined.forEachIndexed { index, (x, y) ->
-                    source[index * 2] = x.toFloat()
-                    source[index * 2 + 1] = y.toFloat()
+                val brightness = plane.buffer
+                val radius = ContourEdgeRefinement.searchRadius(image.width, sampled.width)
+                val luma = { x: Int, y: Int -> brightness.get(y * plane.rowStride + x * plane.pixelStride).toInt() and 255 }
+                fun fullSize(points: List<ContourPixel>) = points.map {
+                    (it.x + .5) * image.width / sampled.width to (it.y + .5) * image.height / sampled.height
                 }
-                val screen = FloatArray(source.size)
-                frame.transformCoordinates2d(Coordinates2d.IMAGE_PIXELS, source, Coordinates2d.VIEW, screen)
-                found to List(refined.size) { PointF(screen[it * 2], screen[it * 2 + 1]) }
+                if (tankShape != null) return@use tankOutline(frame, fullSize(found.trace)) { point, outwards ->
+                    ContourEdgeRefinement.refinePoint(point, outwards, image.width, image.height, radius, luma)
+                }
+                DetectedOutline(toView(frame,
+                    ContourEdgeRefinement.refine(fullSize(found.corners), image.width, image.height, radius, luma)))
             }
-            if (boundary == null) {
+            if (outline == null) {
                 selectedTrace = emptyList()
-                if (polygonMode) live.miss(now) else resetStability()
-                notice = "Enquadre um objeto inteiro, com bordas visíveis e fundo contrastante."
+                live.miss(now)
+                notice = if (tankShape == null) "Enquadre um objeto inteiro, com bordas visíveis e fundo contrastante."
+                    else "Enquadre o tanque inteiro, visto de lado, com fundo contrastante."
                 return
             }
-            val (found, screen) = boundary
-            val sameContour = LiveContourTracking.overlap(pendingBoundary, found.region) >= .6
-            if (!sameContour) automaticStability.reset()
-            confirmations = if (sameContour) confirmations + 1 else 1
-            pendingBoundary = found.region
-            if (!polygonMode && confirmations < 3) {
-                notice = "Contorno encontrado. Mantenha o celular firme para confirmar."
+            if (outline.tank != null) {
+                measureTank(frame, outline.tank, now)
                 return
             }
-            val polygonOnScreen = screen.map { it.x.toDouble() to it.y.toDouble() }
-            val centroid = AutomaticContourGeometry.centroid(polygonOnScreen) ?: run {
+            val centroid = AutomaticContourGeometry.centroid(outline.corners.map { it.x.toDouble() to it.y.toDouble() }) ?: run {
                 rejectAutomatic("Enquadre uma superfície com contorno fechado e sem cruzamentos.")
                 return
             }
-            val center = PointF(centroid.first.toFloat(), centroid.second.toFloat())
-            fun hits(point: PointF): List<HitResult> {
-                val inset = if (tankDimensions.isEmpty()) 0f else .01f
-                val x = point.x * (1 - inset) + center.x * inset
-                val y = point.y * (1 - inset) + center.y * inset
-                return frame.hitTest(x, y).filter { it.distance in .2f..8f }
-            }
-            if (polygonMode) {
-                measureOutline(frame, screen, center, now)
-                return
-            } else {
-                val centerHit = hits(center).firstOrNull {
-                    it.trackable is DepthPoint && it.trackable.trackingState == TrackingState.TRACKING
-                } ?: run {
-                    rejectAutomatic("Mova-se devagar até reconhecer a profundidade do tanque.")
-                    return
-                }
-                val centerWorld = centerHit.hitPose.translation
-                val up = project(centerWorld.copyOf().also { it[1] += .25f })
-                val down = project(centerWorld.copyOf().also { it[1] -= .25f })
-                if (up == null || down == null || hypot((up.x - down.x).toDouble(), (up.y - down.y).toDouble()) < 4) {
-                    rejectAutomatic("Enquadre a lateral do tanque para medir suas dimensões.")
-                    return
-                }
-                val vertical = (tankDimensions.firstOrNull() == "Diâmetro" &&
-                    tankDimensions.lastOrNull() == "Comprimento" && measuredDimensions.isEmpty()) ||
-                    (tankDimensions.lastOrNull() == "Altura" && measuredDimensions.isNotEmpty())
-                val gravity = (up.x - down.x).toDouble() to (up.y - down.y).toDouble()
-                val direction = if (vertical) gravity else -gravity.second to gravity.first
-                val axis = AutomaticContourGeometry.axisEndpoints(polygonOnScreen, direction) ?: run {
-                    rejectAutomatic("Enquadre o tanque inteiro, com as duas extremidades visíveis.")
-                    return
-                }
-                val ends = axis.map { (x, y) -> PointF(x.toFloat(), y.toFloat()) }.map { point ->
-                    hits(point).firstOrNull { it.trackable is DepthPoint &&
-                        it.trackable.trackingState == TrackingState.TRACKING } ?: run {
-                        rejectAutomatic("Mova-se devagar até reconhecer a profundidade dos extremos.")
-                        return
-                    }
-                }.map { point3d(it.hitPose.translation) }
-                if (!ArMeasurementChecks.tankSection(ends, point3d(centerWorld), vertical)) {
-                    rejectAutomatic("Confira o enquadramento. Os extremos precisam pertencer ao tanque e ao eixo da medida.")
-                    return
-                }
-                val stable = stableAutomatic(ends, frame) ?: return
-                anchors += checkNotNull(session).createAnchor(Pose.makeTranslation(floatPoint(stable[0])))
-                try {
-                    anchors += checkNotNull(session).createAnchor(Pose.makeTranslation(floatPoint(stable[1])))
-                } catch (e: Exception) { clear(); throw e }
-            }
-            notice = "Medida fixada. Arraste as pontas para ajustar ou confirme."
+            measureOutline(frame, outline.corners, PointF(centroid.first.toFloat(), centroid.second.toFloat()), now)
         } catch (_: NotYetAvailableException) {
             rejectAutomatic("Preparando a imagem da câmera…")
         }
+    }
+
+    /** View points where the outline of a tank crosses the vertical and the level line through its [center]. */
+    private class TankOutline(val center: PointF, val vertical: List<PointF>, val level: List<PointF>)
+    private class DetectedOutline(val corners: List<PointF>, val tank: TankOutline? = null)
+
+    private fun toView(frame: Frame, points: List<Pair<Double, Double>>): List<PointF> {
+        val source = FloatArray(points.size * 2) { points[it / 2].let { (x, y) -> if (it % 2 == 0) x else y }.toFloat() }
+        val output = FloatArray(source.size)
+        frame.transformCoordinates2d(Coordinates2d.IMAGE_PIXELS, source, Coordinates2d.VIEW, output)
+        return List(points.size) { PointF(output[it * 2], output[it * 2 + 1]) }
+    }
+
+    /**
+     * Tanks have curved outlines, so the ends come from the full contour instead of its corners.
+     * [trace] is in image pixels; [refine] moves a point onto the edge crossed by a direction.
+     */
+    private fun tankOutline(
+        frame: Frame, trace: List<Pair<Double, Double>>,
+        refine: (Pair<Double, Double>, Pair<Double, Double>) -> Pair<Double, Double>
+    ): DetectedOutline? {
+        val centroid = AutomaticContourGeometry.centroid(trace) ?: return null
+        val center = toView(frame, listOf(centroid)).first()
+        val up = gravity(center) ?: return null
+        val image = FloatArray(4)
+        frame.transformCoordinates2d(Coordinates2d.VIEW, floatArrayOf(center.x, center.y, center.x + up.x, center.y + up.y),
+            Coordinates2d.IMAGE_PIXELS, image)
+        val x = (image[2] - image[0]).toDouble()
+        val y = (image[3] - image[1]).toDouble()
+        fun ends(direction: Pair<Double, Double>): List<PointF>? {
+            val (a, b) = AutomaticContourGeometry.axisEndpoints(trace, direction) ?: return null
+            val outwards = b.first - a.first to b.second - a.second
+            return toView(frame, listOf(refine(a, -outwards.first to -outwards.second), refine(b, outwards)))
+        }
+        return DetectedOutline(emptyList(), TankOutline(center, ends(x to y) ?: return null, ends(-y to x) ?: return null))
+    }
+
+    /** Direction of the vertical on the screen at a view point, or null when looking straight up or down. */
+    private fun gravity(at: PointF): PointF? {
+        val ray = direction(at) ?: return null
+        val size = sqrt(ray.x * ray.x + ray.y * ray.y + ray.z * ray.z)
+        val eye = cameraPosition
+        fun shifted(height: Double) = project(floatPoint(Point3d(eye.x + ray.x / size * 1.5,
+            eye.y + ray.y / size * 1.5 + height, eye.z + ray.z / size * 1.5)))
+        val top = shifted(.2) ?: return null
+        val bottom = shifted(-.2) ?: return null
+        return PointF(top.x - bottom.x, top.y - bottom.y).takeIf { hypot(it.x, it.y) > minOf(viewportWidth, viewportHeight) * .05f }
+    }
+
+    /** Measures the current dimension of the tank from its outline and the depth along its front. */
+    private fun measureTank(frame: Frame, outline: TankOutline, now: Long) {
+        val diameter = measuredDimensions.firstOrNull()
+        if (measuredDimensions.size >= tankDimensions.size) return
+        val lying = tankShape == TankShape.HORIZONTAL
+        val sphere = tankShape == TankShape.SPHERE
+        val axis = if (lying) outline.level else outline.vertical
+        val width = if (lying) outline.vertical else outline.level
+        // Depth is reliable on the front of the tank; a sphere is only that near at its center.
+        val fractions = if (sphere) listOf(.08f, .15f) else listOf(.15f, .3f, .45f, .6f)
+        val front = (listOf(outline.center) + (if (sphere) axis + width else axis).flatMap { end ->
+            fractions.map { PointF(outline.center.x + (end.x - outline.center.x) * it,
+                outline.center.y + (end.y - outline.center.y) * it) }
+        }).mapNotNull { point ->
+            frame.hitTest(point.x, point.y).firstOrNull {
+                it.distance in .2f..8f && it.trackable is DepthPoint && it.trackable.trackingState == TrackingState.TRACKING
+            }?.let { point3d(it.hitPose.translation) }
+        }
+        if (front.size < TankSurvey.MIN_SAMPLES) {
+            rejectAutomatic("Mova-se devagar até reconhecer a profundidade do tanque.")
+            return
+        }
+        val eye = cameraPosition
+        val (first, second) = (if (diameter == null) width else axis).map { direction(it) ?: return }
+        val rays = first to second
+        val ends = when {
+            diameter != null -> if (lying) TankSurvey.length(eye, rays, front, diameter)
+                else TankSurvey.height(eye, rays, front, diameter)
+            sphere -> TankSurvey.sphereDiameter(eye, rays, front)
+            lying -> TankSurvey.lyingDiameter(eye, rays, front)
+            else -> TankSurvey.uprightDiameter(eye, rays, front)
+        } ?: run {
+            rejectAutomatic("Confira o enquadramento: o tanque precisa aparecer inteiro e visto de lado.")
+            return
+        }
+        live.observe(ends, now)
+        livePlane = null
+        livePose = null
+        liveRaised = false
+        notice = null
     }
 
     /** Places the outline on the surface of the object and updates the live measurement. */
@@ -463,7 +501,7 @@ internal class ArMeasurementRenderer(
                     hits(point).firstOrNull { it.trackable is DepthPoint }?.let { point3d(it.hitPose.translation) }
                 }
         }
-        val eye = point3d(frame.camera.pose.translation)
+        val eye = cameraPosition
         val surface = MeasuredSurface.find(depthAt(listOf(center) + scaled(.35f, .6f, .8f)), eye, support,
             around = depthAt(scaled(1.3f, 1.6f))) ?: run {
             rejectAutomatic("Contorno visível. Mova devagar a câmera para reconhecer a superfície.")
@@ -541,18 +579,23 @@ internal class ArMeasurementRenderer(
             movePoint(frame, index, touch)
             return
         }
-        val pose = livePose ?: return
-        if (liveRaised) {
-            showDragNotice("Objeto elevado: o ajuste por arraste não está disponível. A medida continua ao vivo.")
-            return
+        if (outline.size == 2) {
+            outline.forEach { anchors += checkNotNull(session).createAnchor(Pose.makeTranslation(floatPoint(it))) }
+            tankLine = true
+        } else {
+            val pose = livePose ?: return
+            if (liveRaised) {
+                showDragNotice("Objeto elevado: o ajuste por arraste não está disponível. A medida continua ao vivo.")
+                return
+            }
+            val toLocal = pose.inverse()
+            val local = outline.map { toLocal.transformPoint(floatPoint(it)) }
+            anchors += checkNotNull(session).createAnchor(pose)
+            areaPlane = livePlane
+            corners.clear()
+            corners += local.map { it[0].toDouble() to it[2].toDouble() }
+            polygonMeasure = true
         }
-        val toLocal = pose.inverse()
-        val local = outline.map { toLocal.transformPoint(floatPoint(it)) }
-        anchors += checkNotNull(session).createAnchor(pose)
-        areaPlane = livePlane
-        corners.clear()
-        corners += local.map { it[0].toDouble() to it[2].toDouble() }
-        polygonMeasure = true
         movePoint(frame, index, touch)
         if (automatic) {
             // The new position was not on the surface: keep measuring live.
@@ -569,14 +612,7 @@ internal class ArMeasurementRenderer(
 
     private fun rejectAutomatic(message: String) {
         live.miss(SystemClock.elapsedRealtime())
-        automaticStability.reset()
         notice = message
-    }
-
-    private fun stableAutomatic(points: List<Point3d>, frame: Frame, closed: Boolean = areaMode): List<Point3d>? {
-        val stable = automaticStability.observe(points, closed, frame.timestamp, SystemClock.elapsedRealtime())
-        if (stable == null) notice = "Conferindo a medida em 3D (${automaticStability.count}/3). Mantenha o objeto enquadrado."
-        return stable
     }
 
     private fun point3d(point: FloatArray) = Point3d(point[0].toDouble(), point[1].toDouble(), point[2].toDouble())
@@ -627,11 +663,11 @@ internal class ArMeasurementRenderer(
     }
 
     private fun movePoint(frame: Frame,index: Int,touch: PointF) {
-        val hits = frame.hitTest(touch.x,touch.y).filter { it.distance in .2f..8f && it.trackable.trackingState == TrackingState.TRACKING }
+        fun hits() = frame.hitTest(touch.x,touch.y).filter { it.distance in .2f..8f && it.trackable.trackingState == TrackingState.TRACKING }
         if (areaMode) {
             if (index !in corners.indices) return
             val plane = areaPlane?.let(::rootPlane) ?: return
-            val hit = hits.firstOrNull { val p = it.trackable as? Plane
+            val hit = hits().firstOrNull { val p = it.trackable as? Plane
                 p != null && rootPlane(p) == plane && p.isPoseInPolygon(it.hitPose) } ?: run {
                 notice = "Arraste a ponta sobre a mesma superfície."; return
             }
@@ -640,10 +676,9 @@ internal class ArMeasurementRenderer(
             corners[index] = local[0].toDouble() to local[2].toDouble()
         } else {
             if (index !in anchors.indices) return
-            val hit = preciseHit(hits) ?: run {
+            val replacement = (if (tankLine) dragTankEnd(index, touch) else preciseHit(hits())?.createAnchor()) ?: run {
                 notice = "A câmera ainda não reconheceu a superfície nessa posição."; return
             }
-            val replacement = hit.createAnchor()
             anchors[index].detach()
             anchors[index] = replacement
         }
@@ -652,6 +687,16 @@ internal class ArMeasurementRenderer(
         selectedTrace = emptyList()
         anchorStability.reset()
         notice = if (polygonMeasure) null else "Medida ajustada. As pontas continuam fixas no ambiente."
+    }
+
+    /** The ends of a tank line are not on its surface, so they move in front of the camera instead. */
+    private fun dragTankEnd(index: Int, touch: PointF): Anchor? {
+        if (anchors.size != 2) return null
+        val fixed = point3d(anchors[1 - index].pose.translation)
+        val moved = direction(touch)?.let {
+            TankSurvey.drag(cameraPosition, it, fixed, point3d(anchors[index].pose.translation))
+        } ?: return null
+        return checkNotNull(session).createAnchor(Pose.makeTranslation(floatPoint(moved)))
     }
 
     /**
@@ -757,19 +802,24 @@ internal class ArMeasurementRenderer(
 
     /** The outline lives in world coordinates, so the lines stay on the object between analyses. */
     private fun publishLive(outline: List<Point3d>) {
-        val pose = livePose ?: return
-        val toLocal = pose.inverse()
-        val area = PointMeasurementGeometry.polygonAreaSquareMeters(outline.map {
-            val local = toLocal.transformPoint(floatPoint(it))
-            local[0].toDouble() to local[2].toDouble()
-        })
-        val sides = outline.indices.map { index ->
+        val area = livePose?.inverse()?.let { toLocal ->
+            PointMeasurementGeometry.polygonAreaSquareMeters(outline.map {
+                val local = toLocal.transformPoint(floatPoint(it))
+                local[0].toDouble() to local[2].toDouble()
+            })
+        }
+        val line = outline.size == 2
+        val sides = List(if (line) 1 else outline.size) { index ->
             distance(floatPoint(outline[index]), floatPoint(outline[(index + 1) % outline.size]))
         }
         val points = outline.map { project(floatPoint(it)) }
-        val canConfirm = area != null && live.stable && frameValidity.canConfirm(SystemClock.elapsedRealtime())
+        val canConfirm = (line || area != null) && live.stable && frameValidity.canConfirm(SystemClock.elapsedRealtime())
         val warning = dragNotice?.takeIf { SystemClock.elapsedRealtime() < dragNoticeUntil }
-        val message = warning ?: if (canConfirm) "Medindo ao vivo. Mova a câmera à vontade e toque em Salvar para guardar."
+        val dimension = tankDimensions.getOrNull(measuredDimensions.size)?.lowercase()
+        val message = warning ?: if (dimension != null) {
+            if (canConfirm) "Medindo $dimension ao vivo. Toque em Confirmar para usar esta medida."
+            else "Medindo $dimension ao vivo. Continue apontando para o tanque para firmar a medida."
+        } else if (canConfirm) "Medindo ao vivo. Mova a câmera à vontade e toque em Salvar para guardar."
             else "Medindo ao vivo. Continue apontando para o objeto para firmar a medida."
         val selection = if (selectedView == null || points.any { it == null }) emptyList() else points.filterNotNull()
         latest = ArMeasurementFrame(points, sides, area, message, measuredDimensions.size, automatic, canConfirm,

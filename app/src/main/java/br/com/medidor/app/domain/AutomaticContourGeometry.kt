@@ -11,7 +11,7 @@ internal object AutomaticContourGeometry {
     fun axisEndpoints(
         polygon: List<Pair<Double, Double>>, direction: Pair<Double, Double>
     ): List<Pair<Double, Double>>? {
-        if (polygon.size !in 3..12 || polygon.any { !it.first.isFinite() || !it.second.isFinite() }) return null
+        if (polygon.size < 3 || polygon.any { !it.first.isFinite() || !it.second.isFinite() }) return null
         val norm = hypot(direction.first, direction.second)
         if (!norm.isFinite() || norm < 1e-8) return null
         val dx = direction.first / norm
@@ -41,7 +41,7 @@ internal object AutomaticContourGeometry {
         return null
     }
     fun centroid(polygon: List<Pair<Double, Double>>): Pair<Double, Double>? {
-        if (polygon.size !in 3..12 || polygon.any { !it.first.isFinite() || !it.second.isFinite() }) return null
+        if (polygon.size < 3 || polygon.any { !it.first.isFinite() || !it.second.isFinite() }) return null
         var twiceArea = 0.0
         var weightedX = 0.0
         var weightedY = 0.0

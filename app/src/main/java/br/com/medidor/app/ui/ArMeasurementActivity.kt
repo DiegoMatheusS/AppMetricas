@@ -114,7 +114,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
             }
         }
         renderer = ArMeasurementRenderer(
-            { display?.rotation ?: Surface.ROTATION_0 }, areaMode, dimensions, overlay::publish
+            { display?.rotation ?: Surface.ROTATION_0 }, areaMode, tankShape, dimensions, overlay::publish
         )
         inputMode = if (intent.getBooleanExtra(EXTRA_AUTOMATIC,true)) InputMode.AUTOMATIC else InputMode.POINTS
         renderer.setAutomatic(inputMode != InputMode.POINTS)
@@ -237,8 +237,9 @@ internal class ArMeasurementActivity : ComponentActivity() {
                                     renderer.setAutomatic(inputMode != InputMode.POINTS)
                                 }
                             }
-                            else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle("Medição automática")
-                                .setMessage("Aponte para o objeto e mova a câmera devagar. Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Salvar guarda a medida do momento. Arrastar uma ponta fixa o contorno para corrigir; Desfaz. volta ao vivo. Em Pontos, mire com a cruz no centro e toque na tela: a medida acompanha a mira. Objeto escolhe por toque o que medir. A medida aparece nas linhas, sem pedir uma referência amarela.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano.")
+                            else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle(if (tankShape == null) "Medição automática" else "Medir o tanque")
+                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova a câmera devagar. Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Salvar guarda a medida do momento. Arrastar uma ponta fixa o contorno para corrigir; Desfaz. volta ao vivo. Em Pontos, mire com a cruz no centro e toque na tela: a medida acompanha a mira. Objeto escolhe por toque o que medir. A medida aparece nas linhas, sem pedir uma referência amarela.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
+                                    else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Desfaz. volta ao vivo. Em Pontos, mire com a cruz no centro e toque na tela.\n\nVocê também pode voltar e digitar as dimensões.")
                                 .setPositiveButton("Entendi",null).show()
                         }
                     }.show()
