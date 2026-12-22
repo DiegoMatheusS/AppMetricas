@@ -2,6 +2,9 @@ package br.com.medidor.app.ui
 
 import android.opengl.GLES20
 import android.util.Log
+import br.com.medidor.app.domain.AimSurface
+import br.com.medidor.app.domain.LevelSurvey
+import br.com.medidor.app.domain.MeshGeometry
 import br.com.medidor.app.domain.ObjectBox
 import br.com.medidor.app.domain.ObjectPointCloud
 import br.com.medidor.app.domain.ObjectScanAnalysis
@@ -11,7 +14,6 @@ import br.com.medidor.app.domain.Point3d
 import br.com.medidor.app.domain.ScanPoints
 import br.com.medidor.app.domain.ScanText
 import com.google.ar.core.Anchor
-import com.google.ar.core.DepthPoint
 import com.google.ar.core.Frame
 import com.google.ar.core.Plane
 import com.google.ar.core.Pose
@@ -51,13 +53,13 @@ internal class ObjectScanRenderer(
     displayRotation: () -> Int,
     private val publish: (ObjectScanFrame) -> Unit
 ) : LiveScanRenderer(displayRotation) {
-    private class Target(val point: Pose, val surface: Plane)
+    /** [base]: height of what holds the object; [surface] is null when ARCore did not track it. */
+    private class Target(val point: Point3d, val base: Double, val surface: Plane?)
     private class Outcome(val generation: Int, val result: ObjectScanResult?)
 
     private companion object {
         const val ANALYSIS_INTERVAL_NANOS = 700_000_000L
         const val DISPLAYED_POINTS = 12_000
-        const val MINIMUM_HEIGHT = .03f
         const val SURFACE_REACH = .5f
         val BOX_EDGES = intArrayOf(0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7)
     }
@@ -65,11 +67,13 @@ internal class ObjectScanRenderer(
     private val depthReader = ObjectScanDepthReader()
     private val cloud = ObjectPointCloud()
     private val coverage = ObjectScanCoverage()
+    private val levels = LevelSurvey()
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
     private val analyzing = AtomicBoolean(false)
     @Volatile private var outcome: Outcome? = null
 
     private var startRequested = false
+    private var target: Target? = null
     private var anchor: Anchor? = null
     private var surface: Plane? = null
     private var seed = Point3d(0.0, 0.0, 0.0)
@@ -84,6 +88,7 @@ internal class ObjectScanRenderer(
 
     fun restart() {
         startRequested = false
+        target = null
         generation++
         anchor?.detach()
         anchor = null
@@ -102,48 +107,48 @@ internal class ObjectScanRenderer(
 
     override fun release() { worker.shutdownNow() }
 
-    override fun onWaiting(message: String) = publish(
-        ObjectScanFrame(message, scanning = anchor != null, box = shown?.box, sides = coverage.sides))
+    override fun onWaiting(message: String) {
+        target = null
+        levels.clear()
+        publish(ObjectScanFrame(message, scanning = anchor != null, box = shown?.box, sides = coverage.sides))
+    }
 
     override fun onFrame(session: Session, frame: Frame) =
         publish(anchor?.let { scan(frame, it) } ?: aim(session, frame))
 
     private fun aim(current: Session, frame: Frame): ObjectScanFrame {
-        val target = findTarget(current, frame)
-        if (target == null || !startRequested) {
-            startRequested = false
-            return if (target == null)
-                ObjectScanFrame("Aponte o centro para o meio do objeto e mova o celular devagar.")
-            else ObjectScanFrame("Objeto encontrado. Toque em Começar.", canStart = true)
-        }
+        if (timeToCheck()) target = findTarget(current, frame)
+        val found = target
+        val starting = startRequested
         startRequested = false
-        val base = target.surface.centerPose.ty()
+        if (found == null)
+            return ObjectScanFrame("Aponte o centro para o meio do objeto e mova o celular devagar para os lados.")
+        if (!starting) return ObjectScanFrame("Objeto encontrado. Toque em Começar.", canStart = true)
         // Identity rotation keeps Y aligned with gravity.
-        anchor = current.createAnchor(Pose.makeTranslation(target.point.tx(), base, target.point.tz()))
-        surface = target.surface
-        seed = Point3d(0.0, (target.point.ty() - base).toDouble(), 0.0)
+        anchor = current.createAnchor(Pose.makeTranslation(found.point.x.toFloat(), found.base.toFloat(), found.point.z.toFloat()))
+        surface = found.surface
+        seed = Point3d(0.0, found.point.y - found.base, 0.0)
         return ObjectScanFrame("Dê a volta no objeto, devagar.", scanning = true, sides = coverage.sides)
     }
 
-    /** The object is what the centre of the screen hits; its base is the nearest surface clearly below. */
+    /** What the centre of the screen shows, and the surface that holds it, both confirmed by trusted points. */
     private fun findTarget(current: Session, frame: Frame): Target? {
-        val hit = frame.hitTest(width / 2f, height / 2f).firstOrNull { result ->
-            val trackable = result.trackable
-            trackable.trackingState == TrackingState.TRACKING && (trackable is DepthPoint ||
-                (trackable is Plane && trackable.isPoseInPolygon(result.hitPose)))
-        }?.takeIf { it.distance in .2f..2.5f } ?: return null
-        val point = hit.hitPose
-        val below = current.getAllTrackables(Plane::class.java).filter { plane ->
+        val ray = centerRay(frame.camera)
+        val points = trustedPoints(frame)
+        levels.add(ray.origin, points)
+        val point = AimSurface.target(ray.origin, ray.direction, points)
+            ?.takeIf { MeshGeometry.distance(it, ray.origin) in .2..2.5 } ?: return null
+        val surfaces = current.getAllTrackables(Plane::class.java).filter { plane ->
             plane.trackingState == TrackingState.TRACKING && plane.subsumedBy == null &&
-                plane.type == Plane.Type.HORIZONTAL_UPWARD_FACING &&
-                plane.centerPose.ty() < point.ty() - MINIMUM_HEIGHT && reaches(plane, point)
-        }.maxByOrNull { it.centerPose.ty() } ?: return null
-        return Target(point, below)
+                plane.type == Plane.Type.HORIZONTAL_UPWARD_FACING && reaches(plane, point)
+        }
+        val base = levels.base(point, surfaces.map { it.centerPose.ty().toDouble() }) ?: return null
+        return Target(point, base.height, base.support?.let { surfaces[it] })
     }
 
     /** The object hides part of its support, so the detected surface may stop just before it. */
-    private fun reaches(plane: Plane, point: Pose): Boolean {
-        val local = plane.centerPose.inverse().transformPoint(point.translation)
+    private fun reaches(plane: Plane, point: Point3d): Boolean {
+        val local = plane.centerPose.inverse().transformPoint(floatArrayOf(point.x.toFloat(), point.y.toFloat(), point.z.toFloat()))
         return abs(local[0]) <= plane.extentX / 2 + SURFACE_REACH && abs(local[2]) <= plane.extentZ / 2 + SURFACE_REACH
     }
 

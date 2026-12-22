@@ -1,14 +1,18 @@
 package br.com.medidor.app.ui
 
+import android.graphics.PointF
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import android.os.SystemClock
 import android.util.Log
 import br.com.medidor.app.domain.AimRay
+import br.com.medidor.app.domain.AimSurface
 import br.com.medidor.app.domain.Point3d
 import com.google.ar.core.Camera
 import com.google.ar.core.Frame
 import com.google.ar.core.Plane
+import com.google.ar.core.Pose
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingFailureReason
 import com.google.ar.core.TrackingState
@@ -28,6 +32,9 @@ internal abstract class LiveScanRenderer(private val displayRotation: () -> Int)
         val LIME = floatArrayOf(.753f, .961f, .396f)
         /** Position and colour, three floats each. */
         const val VERTEX_FLOATS = 6
+        private const val CHECK_INTERVAL_MILLIS = 100L
+        private const val VIEW_COLUMNS = 9
+        private const val VIEW_ROWS = 14
     }
 
     @Volatile var session: Session? = null
@@ -36,6 +43,7 @@ internal abstract class LiveScanRenderer(private val displayRotation: () -> Int)
         private set
     protected var height = 1
         private set
+    private var checkedAt = 0L
     private val background = ArCameraBackground()
     private var program = 0
     private val projection = FloatArray(16)
@@ -107,14 +115,38 @@ internal abstract class LiveScanRenderer(private val displayRotation: () -> Int)
         Matrix.multiplyMM(mvp, 0, projection, 0, modelView, 0)
     }
 
-    /** The centre of the screen as a ray. The lens axis is rarely in the exact centre of the image. */
+    /** The centre of the screen as a ray. */
     protected fun centerRay(camera: Camera): AimRay {
         camera.getProjectionMatrix(projection, 0, .05f, 40f)
         val pose = camera.displayOrientedPose
-        val direction = pose.rotateVector(floatArrayOf(projection[8] / projection[0], projection[9] / projection[5], -1f))
-        return AimRay(Point3d(pose.tx().toDouble(), pose.ty().toDouble(), pose.tz().toDouble()),
-            Point3d(direction[0].toDouble(), direction[1].toDouble(), direction[2].toDouble()))
+        return AimRay(point(pose.translation), direction(pose, width / 2f, height / 2f))
     }
+
+    /** Points around the aim and over the whole view whose distance ARCore itself trusts. */
+    protected fun trustedPoints(frame: Frame): List<Point3d> {
+        val camera = frame.camera
+        camera.getProjectionMatrix(projection, 0, .05f, 40f)
+        val pose = camera.displayOrientedPose
+        val scale = projection[5] * height / 2
+        val looks = AimSurface.looks.map { (x, y) -> PointF(width / 2f + x.toFloat() * scale, height / 2f + y.toFloat() * scale) } +
+            List(VIEW_COLUMNS * VIEW_ROWS) {
+                PointF((it % VIEW_COLUMNS + .5f) * width / VIEW_COLUMNS, (it / VIEW_COLUMNS + .5f) * height / VIEW_ROWS)
+            }
+        return ArReliablePoints(frame, point(pose.translation), point(pose.rotateVector(floatArrayOf(0f, 0f, -1f))),
+            { direction(pose, it.x, it.y) }, { null }).toward(looks)
+    }
+
+    /** True a few times per second: checking the surfaces in every frame would only repeat the same readings. */
+    protected fun timeToCheck(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        return (now - checkedAt >= CHECK_INTERVAL_MILLIS).also { if (it) checkedAt = now }
+    }
+
+    /** The lens axis is rarely in the exact centre of the image, so the projection decides where a pixel looks. */
+    private fun direction(pose: Pose, x: Float, y: Float): Point3d = point(pose.rotateVector(floatArrayOf(
+        (2 * x / width - 1 + projection[8]) / projection[0], (1 - 2 * y / height + projection[9]) / projection[5], -1f)))
+
+    private fun point(values: FloatArray) = Point3d(values[0].toDouble(), values[1].toDouble(), values[2].toDouble())
 
     protected fun draw(buffer: FloatBuffer, count: Int, mode: Int, alpha: Float = 1f) {
         if (count == 0) return

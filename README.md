@@ -63,6 +63,7 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 - Aponte para um objeto apoiado no chão ou na mesa e dê a volta nele. O app separa o objeto da superfície e dos vizinhos e mostra comprimento, largura e altura ao vivo, em centímetros inteiros.
 - Um anel mostra quais dos 12 lados já foram filmados. É possível concluir a partir de 6 lados.
 - Usa a profundidade bruta do ARCore, sem exigir LiDAR. Cada ponto só é aceito depois de ser visto de pelo menos três posições.
+- O objeto e a superfície que o apoia também só são aceitos quando pontos confiáveis, vistos de posições diferentes, concordam. Uma mesa lisa que o ARCore não reconhece é encontrada por esses pontos, em vez de o chão ser usado no lugar dela.
 - Até 30 objetos salvos no aparelho, com prévia 3D colorida e exportação dos pontos em **PLY**, em metros.
 
 **Limitações:** requer ARCore com suporte a profundidade. Objetos encostados em outros ou na parede são medidos juntos. Vidro, espelhos, metal brilhante, superfícies lisas e objetos com menos de 3 cm de altura falham. O resultado é uma nuvem de pontos, ainda sem superfície fechada. A precisão precisa ser validada em celulares físicos. O backup geral do Modo Arquiteto não inclui esses objetos.
@@ -71,7 +72,7 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 - Marque o primeiro canto no chão, suba a mira até o teto para medir a altura e siga marcando os cantos até voltar ao primeiro. Cada parede mostra o comprimento ao vivo.
 - Um canto escondido por um móvel pode ser marcado no teto.
 - O app calcula área do piso, altura, perímetro, área das paredes e volume, e mostra a planta com medidas e o modelo 3D. Informa também a diferença encontrada ao voltar ao primeiro canto.
-- Usa o rastreamento e a superfície do chão do ARCore; não exige suporte a profundidade. Até 30 cômodos salvos no aparelho.
+- Usa o rastreamento e a superfície do chão do ARCore; não exige suporte a profundidade. O chão só é aceito quando pontos confiáveis, vistos de posições diferentes, confirmam a altura dele, porque um chão errado mudaria a escala de todo o cômodo. Até 30 cômodos salvos no aparelho.
 
 **Limitações:** supõe paredes verticais, piso e teto planos. Portas e janelas ainda não são marcadas nem descontadas. A precisão precisa ser validada com trena em celulares físicos. O backup geral do Modo Arquiteto não inclui esses cômodos.
 

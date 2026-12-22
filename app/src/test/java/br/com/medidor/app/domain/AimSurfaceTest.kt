@@ -96,4 +96,15 @@ class AimSurfaceTest {
         assertEquals(51, AimSurface.looks.size)
         assertEquals(29, AimSurface.looks.count { (a, b) -> sqrt(a * a + b * b) < .0524 })
     }
+
+    @Test fun targetNeedsPointsThatAgreeOnTheDistance() {
+        assertAt(0.0, 0.0, 0.0, AimSurface.target(eye, ray, seen({ table })))
+        assertNull(AimSurface.target(eye, ray, emptyList()))
+        val random = Random(9)
+        val scattered = seen({ table }).map {
+            val far = 1 + random.nextDouble() * 4
+            Point3d(eye.x + (it.x - eye.x) * far, eye.y + (it.y - eye.y) * far, eye.z + (it.z - eye.z) * far)
+        }
+        assertNull(AimSurface.target(eye, ray, scattered))
+    }
 }

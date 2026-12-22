@@ -17,7 +17,8 @@ internal class RoomScanActivity : LiveScanActivity<RoomScanFrame, RoomScanRender
     }
 
     override val cameraDescription = "Câmera do scanner de cômodos"
-    override val secondaryLabel = "Desfazer"
+    override val secondaryLabel = "Voltar"
+    override val secondaryDescription = "Retirar o último canto"
     override val needsDepth = false
     override val alternative = "Desenhe o cômodo no Modo Arquiteto."
 
