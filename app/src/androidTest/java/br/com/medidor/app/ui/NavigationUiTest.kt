@@ -90,7 +90,8 @@ class NavigationUiTest {
             val enlarged = bounds("Visor da planta")
             assertTrue("Esconder botões amplia a câmera: $camera -> $enlarged",
                 enlarged.height() > camera.height() + 100)
-            assertTrue("Escanear continua à mão", bounds("Escanear").top >= enlarged.bottom)
+            val scan = bounds("Escanear")
+            assertTrue("Escanear continua à mão: $scan, visor $enlarged", scan.height() > 0 && scan.top >= enlarged.bottom)
             screenshot("arquiteto-camera")
             clickText("Alternar botões de medição")
             waitForText("Abrir editor de plantas")
@@ -103,7 +104,10 @@ class NavigationUiTest {
         }
     }
 
-    private fun bounds(text: String) = android.graphics.Rect().also { node(text)!!.getBoundsInScreen(it) }
+    /** Refreshed because a node that only moved can still be cached with its previous position. */
+    private fun bounds(text: String) = android.graphics.Rect().also { area ->
+        node(text)!!.apply { refresh() }.getBoundsInScreen(area)
+    }
 
     /** Saved with the CI test reports so the layout can be reviewed without a device. */
     private fun screenshot(name: String) {
