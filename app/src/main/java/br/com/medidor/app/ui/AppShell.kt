@@ -174,7 +174,7 @@ fun AppShell() {
                     onReview = { navigate(Destination.ARCHITECT_REVIEW) },
                     onEdit = { navigate(Destination.ARCHITECT) }
                 )
-                Destination.SCANNER -> ScannerCaptureScreen()
+                Destination.SCANNER -> ScannerCaptureScreen(onEditPlan = { navigate(Destination.ARCHITECT) })
                 Destination.ARCHITECT_REVIEW -> ArchitectReviewScreen(
                     onBack = ::goBack,
                     onEdit = { navigate(Destination.ARCHITECT) },
