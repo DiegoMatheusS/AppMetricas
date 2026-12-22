@@ -56,7 +56,7 @@ internal class ObjectScanActivity : ComponentActivity() {
 
     private lateinit var surface: GLSurfaceView
     private lateinit var renderer: ObjectScanRenderer
-    private lateinit var overlay: ObjectScanOverlay
+    private lateinit var guide: ObjectScanOverlay
     private lateinit var measures: TextView
     private lateinit var status: TextView
     private lateinit var restart: Button
@@ -75,7 +75,7 @@ internal class ObjectScanActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         askedForInstall = savedInstanceState?.getBoolean(ASKED_INSTALL) == true
         askedForPermission = savedInstanceState?.getBoolean(ASKED_PERMISSION) == true
-        overlay = ObjectScanOverlay(this)
+        guide = ObjectScanOverlay(this)
         renderer = ObjectScanRenderer({ display?.rotation ?: Surface.ROTATION_0 }) { frame ->
             runOnUiThread { if (running) show(frame) }
         }
@@ -92,7 +92,7 @@ internal class ObjectScanActivity : ComponentActivity() {
         }
         root.addView(FrameLayout(this).apply {
             addView(surface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(guide, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         root.addView(footer(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
@@ -126,7 +126,7 @@ internal class ObjectScanActivity : ComponentActivity() {
         button(actions, "Voltar", 1f) { finish() }
         restart = button(actions, "Recomeçar", 1.2f) { surface.queueEvent { renderer.restart() } }
         primary = button(actions, "Começar", 1.4f) {
-            if (overlay.frame.scanning) confirmFinish() else surface.queueEvent { renderer.start() }
+            if (guide.frame.scanning) confirmFinish() else surface.queueEvent { renderer.start() }
         }
         restart.isEnabled = false
         primary.isEnabled = false
@@ -155,7 +155,7 @@ internal class ObjectScanActivity : ComponentActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private fun show(frame: ObjectScanFrame) {
-        overlay.frame = frame
+        guide.frame = frame
         if (saving) return
         setText(status, frame.message)
         setText(measures, frame.box?.let(ObjectScanText::summary).orEmpty())
