@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.key
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import br.com.medidor.app.MainActivity
@@ -47,7 +48,11 @@ class ArchitectEditorUiTest {
         storage.save(ArchitectPlan(listOf(PlanFloor("Térreo", storage.saveImage(image), image.width, image.height))))
 
     private fun show(guided: Boolean) {
-        instrumentation.runOnMainSync { activity.setContent { MedidorTheme { ArchitectScreen({}, {}, guided) } } }
+        // Showing it again has to open the editor anew instead of going on with what the last one remembered.
+        val opening = Any()
+        instrumentation.runOnMainSync {
+            activity.setContent { MedidorTheme { key(opening) { ArchitectScreen({}, {}, guided) } } }
+        }
         screen.node("Área da planta")
     }
 
