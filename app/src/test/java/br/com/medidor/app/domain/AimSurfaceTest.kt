@@ -85,6 +85,12 @@ class AimSurfaceTest {
         assertEquals(1.0, abs(aimed.surface.normal.y), 1e-9)
     }
 
+    @Test fun cardNearbyGivesTheSurfaceWithoutAnyOtherPoint() {
+        assertAt(0.0, 0.0, 0.0, AimSurface.locate(eye, ray, emptyList(), away * 13, emptyList(), table)?.position)
+        val top = SurfacePlane(Point3d(0.0, .1, 0.0), Point3d(0.0, 1.0, 0.0))
+        assertAt(0.0, .1, .1 / 3, AimSurface.locate(eye, ray, emptyList(), null, seen({ top }), table)?.position)
+    }
+
     @Test fun nextCornersStayOnTheSurfaceOfTheFirst() {
         assertAt(0.0, 0.0, 0.0, AimSurface.on(table, eye, ray, seen({ table })))
         assertAt(0.0, 0.0, 0.0, AimSurface.on(table, eye, ray, emptyList()))
@@ -95,5 +101,16 @@ class AimSurfaceTest {
     @Test fun mostLooksAreNextToTheCrosshair() {
         assertEquals(51, AimSurface.looks.size)
         assertEquals(29, AimSurface.looks.count { (a, b) -> sqrt(a * a + b * b) < .0524 })
+    }
+
+    @Test fun targetNeedsPointsThatAgreeOnTheDistance() {
+        assertAt(0.0, 0.0, 0.0, AimSurface.target(eye, ray, seen({ table })))
+        assertNull(AimSurface.target(eye, ray, emptyList()))
+        val random = Random(9)
+        val scattered = seen({ table }).map {
+            val far = 1 + random.nextDouble() * 4
+            Point3d(eye.x + (it.x - eye.x) * far, eye.y + (it.y - eye.y) * far, eye.z + (it.z - eye.z) * far)
+        }
+        assertNull(AimSurface.target(eye, ray, scattered))
     }
 }

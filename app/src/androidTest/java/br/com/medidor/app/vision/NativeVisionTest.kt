@@ -70,6 +70,19 @@ class NativeVisionTest {
         } finally { bitmap.recycle() }
     }
 
+    @Test fun cardBesideTheObjectIsNotTakenForTheObject() {
+        val pixels = IntArray(192 * 144) { index ->
+            val x = index % 192
+            val y = index / 192
+            val gray = if (x in 70..129 && y in 45..84) 60 else if (x in 145..174 && y in 55..74) 90 else 190
+            Color.rgb(gray, gray, gray)
+        }
+        val main = VisualBoundaryDetector.find(pixels, 192, 144)!!
+        assertTrue(main.region.minX in 67..73)
+        val other = VisualBoundaryDetector.find(pixels, 192, 144, ignored = main.region)!!
+        assertTrue(other.region.minX in 142..148)
+    }
+
     @Test fun smallObjectsKeepTheirFourCornersDespiteImageNoise() {
         val random = kotlin.random.Random(3)
         repeat(12) { scene ->

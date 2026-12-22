@@ -39,6 +39,7 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
 
     protected abstract val cameraDescription: String
     protected abstract val secondaryLabel: String
+    protected open val secondaryDescription get() = secondaryLabel
     protected abstract val needsDepth: Boolean
     /** What to do when the device lacks ARCore or depth. */
     protected abstract val alternative: String
@@ -98,9 +99,10 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
         }
         addView(status)
         val actions = LinearLayout(context)
-        button(actions, "Voltar", 1f) { finish() }
+        button(actions, "Sair", 1f) { finish() }
         secondary = button(actions, secondaryLabel, 1.2f) { onSecondary() }
         primary = button(actions, guide.frame.primaryLabel, 1.6f) { onPrimary(guide.frame) }
+        secondary.contentDescription = secondaryDescription
         secondary.isEnabled = false
         primary.isEnabled = false
         addView(actions)
@@ -181,13 +183,10 @@ internal abstract class LiveScanActivity<F : LiveScanFrame, R : LiveScanRenderer
     override fun onUnsupported() = leave("Este aparelho não tem suporte ao ARCore. $alternative")
 
     override fun configure(session: Session, config: Config): Boolean {
-        if (!needsDepth) return true
-        if (!session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
-            leave("Este aparelho não calcula profundidade. $alternative")
-            return false
-        }
-        config.depthMode = Config.DepthMode.AUTOMATIC
-        return true
+        val hasDepth = session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
+        if (hasDepth) config.depthMode = Config.DepthMode.AUTOMATIC
+        else if (needsDepth) leave("Este aparelho não calcula profundidade. $alternative")
+        return hasDepth || !needsDepth
     }
 
     private fun leave(problem: String) {

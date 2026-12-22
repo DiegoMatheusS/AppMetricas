@@ -38,9 +38,14 @@ internal object AimSurface {
     /**
      * [ray] goes from [eye] through the crosshair. [supports] are the planes tracked under it, best
      * first; [depth] is the distance estimated there, which may be a guess; [points] are trusted.
+     * [reference] is the surface of a card or sheet of known size lying nearby.
      */
-    fun locate(eye: Point3d, ray: Point3d, supports: List<SurfacePlane>, depth: Double?, points: List<Point3d>): Aimed? {
+    fun locate(
+        eye: Point3d, ray: Point3d, supports: List<SurfacePlane>, depth: Double?, points: List<Point3d>,
+        reference: SurfacePlane? = null
+    ): Aimed? {
         val near = near(eye, ray, points)
+        if (reference != null) on(reference, eye, ray, points)?.let { return Aimed(it, reference, null) }
         if (near.size < MIN_POINTS) {
             // Nothing trusted to compare with: only a tracked plane that the estimated depth does not contradict.
             val support = supports.firstOrNull() ?: return null
@@ -67,6 +72,16 @@ internal object AimSurface {
         val near = near(eye, ray, points)
         if (near.size >= MIN_POINTS && near.count { abs(surface.height(it)) > 2 * tolerance(it, eye) } * 2 > near.size) return null
         return reach(surface, eye, ray)
+    }
+
+    /** What is under the crosshair, of any shape, or null while the trusted [points] do not agree on its distance. */
+    fun target(eye: Point3d, ray: Point3d, points: List<Point3d>): Point3d? {
+        val distances = near(eye, ray, points).map { MeshGeometry.distance(it, eye) }.sorted()
+        if (distances.size < MIN_POINTS) return null
+        val middle = distances[distances.size / 2]
+        if (middle !in NEAREST..FARTHEST || distances.count { abs(it - middle) <= max(.03, middle * .06) } * 2 <= distances.size) return null
+        val along = middle / sqrt(ray.x * ray.x + ray.y * ray.y + ray.z * ray.z)
+        return Point3d(eye.x + ray.x * along, eye.y + ray.y * along, eye.z + ray.z * along)
     }
 
     /** Trusted points next to the crosshair; a little farther from it when there are few of them. */

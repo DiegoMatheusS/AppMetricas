@@ -40,13 +40,17 @@ import br.com.medidor.app.data.LocalHistory
 import br.com.medidor.app.data.MeasurementPreferences
 import br.com.medidor.app.domain.MeasurementLabelLayout
 import br.com.medidor.app.domain.MeasurementPointSize
+import br.com.medidor.app.domain.ReferenceSheet
 import br.com.medidor.app.domain.TankShape
 import br.com.medidor.app.domain.CameraViewportMapping
 import com.google.ar.core.ArCoreApk
+import com.google.ar.core.CameraConfig
+import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
 import com.google.ar.core.Session
 import com.google.ar.core.exceptions.UnavailableException
 import java.text.NumberFormat
+import java.util.EnumSet
 import java.util.Locale
 
 internal class ArMeasurementActivity : ComponentActivity() {
@@ -79,10 +83,13 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private lateinit var manual: Button
     private lateinit var objectSelection: Button
     private lateinit var controlsToggle: Button
+    private lateinit var suggestReference: Button
     private val controlRows = mutableListOf<LinearLayout>()
     private var controlsCollapsed = true
     private enum class InputMode { AUTOMATIC, OBJECT, POINTS }
     private var inputMode = InputMode.AUTOMATIC
+    /** Card or sheet that the person placed beside the object. */
+    private var reference: ReferenceSheet? = null
     private var session: Session? = null
     private var running = false
     private var askedForInstall = false
@@ -179,6 +186,18 @@ internal class ArMeasurementActivity : ComponentActivity() {
                 setLineSpacing(dp(2).toFloat(),1f)
             }
             addView(status)
+            suggestReference = Button(context).apply {
+                text = "Medir com um cartão ao lado"
+                contentDescription = "Usar um cartão ao lado do objeto como referência de tamanho"
+                isAllCaps = false
+                textSize = 14f
+                minHeight = 0
+                backgroundTintList = ColorStateList.valueOf(MUTED)
+                setTextColor(LIME)
+                visibility = View.GONE
+                setOnClickListener { useReference(ReferenceSheet.CARD) }
+            }
+            addView(suggestReference, LinearLayout.LayoutParams(MATCH_PARENT, dp(48)).apply { setMargins(dp(3), 0, dp(3), dp(3)) })
             fun row() = LinearLayout(context).also { addView(it, LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT)) }
             // These stay on screen when the tools are hidden: nothing is measured or corrected without them.
             val main = row()
@@ -234,13 +253,15 @@ internal class ArMeasurementActivity : ComponentActivity() {
                 photoFallback("Modo Foto: capture uma imagem e defina uma referência conhecida.")
             }
             action(modes,"Mais","Mais opções de medição",android.R.drawable.ic_menu_manage) {
+                val options = listOfNotNull("Cartão ou folha ao lado".takeIf { tankShape == null }, "Tamanho do ponto", "Refazer medição", "Ajuda")
                 AlertDialog.Builder(this@ArMeasurementActivity).setTitle("Opções")
-                    .setItems(arrayOf("Tamanho do ponto","Refazer medição","Ajuda")) { _, index ->
-                        when (index) {
-                            0 -> choosePointSize()
-                            1 -> startOver()
+                    .setItems(options.toTypedArray()) { _, index ->
+                        when (options[index]) {
+                            "Cartão ou folha ao lado" -> chooseReference()
+                            "Tamanho do ponto" -> choosePointSize()
+                            "Refazer medição" -> startOver()
                             else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle(if (tankShape == null) "Medição automática" else "Medir o tanque")
-                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. Enquanto ela não é conhecida, as bordas aparecem tracejadas e sem valor. Depois, Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Salvar guarda a medida do momento. Arrastar uma ponta fixa o contorno para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Objeto escolhe por toque o que medir. A medida aparece nas linhas, sem pedir uma referência amarela. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
+                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. Enquanto ela não é conhecida, as bordas aparecem tracejadas e sem valor. Depois, Auto desenha as linhas nas bordas e atualiza os centímetros ao vivo, sem tocar e sem tirar foto. Salvar guarda a medida do momento. Arrastar uma ponta fixa o contorno para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Objeto escolhe por toque o que medir. A medida aparece nas linhas, sem pedir uma referência amarela. Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
                                     else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar; Voltar retira o último ponto. O valor depois de ± é uma margem aproximada.\n\nVocê também pode voltar e digitar as dimensões.")
                                 .setPositiveButton("Entendi",null).show()
                         }
@@ -293,6 +314,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
                         status.text = "Este aparelho precisa de suporte a profundidade ARCore para medir tanques. Use as dimensões manuais."
                         return
                     }
+                    renderer.hasDepthSensor = newSession.getSupportedCameraConfigs(CameraConfigFilter(newSession)
+                        .setDepthSensorUsage(EnumSet.of(CameraConfig.DepthSensorUsage.REQUIRE_AND_USE))).isNotEmpty()
                     newSession.configure(Config(newSession).apply {
                         focusMode = Config.FocusMode.AUTO
                         planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
@@ -411,6 +434,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
         select(automatic,inputMode == InputMode.AUTOMATIC)
         select(objectSelection,inputMode == InputMode.OBJECT)
         select(manual,inputMode == InputMode.POINTS)
+        val suggestion = if (frame.suggestReference && !saved) View.VISIBLE else View.GONE
+        if (suggestReference.visibility != suggestion) suggestReference.visibility = suggestion
         val marking = inputMode == InputMode.POINTS && frame.aim != null
         showMain(mark, marking, enabled = !saved, primary = true)
         // Live outlines have no points to take back; the fixed ones and the confirmed dimensions do.
@@ -506,6 +531,26 @@ internal class ArMeasurementActivity : ComponentActivity() {
             renderer.waitForSelection = mode == InputMode.OBJECT
             renderer.setAutomatic(mode != InputMode.POINTS)
         }
+    }
+
+    private fun chooseReference() {
+        val choices = listOf(null) + ReferenceSheet.entries
+        val labels = choices.map { if (it == null) "Nenhuma" else "${it.label} (${size(it)})" }
+        AlertDialog.Builder(this).setTitle("Referência ao lado do objeto")
+            .setSingleChoiceItems(labels.toTypedArray(), choices.indexOf(reference)) { dialog, index ->
+                useReference(choices[index])
+                dialog.dismiss()
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun size(sheet: ReferenceSheet) = when (sheet) {
+        ReferenceSheet.A4 -> "21 × 29,7 cm"
+        ReferenceSheet.CARD -> "de banco ou documento, 8,6 × 5,4 cm"
+    }
+
+    private fun useReference(sheet: ReferenceSheet?) {
+        reference = sheet
+        surface.queueEvent { renderer.setReference(sheet) }
     }
 
     private fun photoFallback(message: String) {
@@ -605,6 +650,9 @@ private class ArMeasurementOverlay(
         pathEffect = DashPathEffect(floatArrayOf(8 * density, 6 * density), 0f)
     }
     private val outline = Path()
+    private val referencePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 3 * density; color = Color.rgb(125, 211, 252)
+    }
     private val aimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2 * density }
     private val aimBacking = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 5 * density; color = Color.argb(150, 20, 37, 31)
@@ -672,7 +720,8 @@ private class ArMeasurementOverlay(
             ObjectSelectionEffect.draw(canvas,selection,RectF(0f,0f,width.toFloat(),height.toFloat()),progress,density)
             if (progress < 1) postInvalidateOnAnimation()
         }
-        drawPending(canvas, current.pendingOutline.mapNotNull(::map))
+        drawClosed(canvas, current.pendingOutline.mapNotNull(::map), pending)
+        drawClosed(canvas, current.referenceOutline.mapNotNull(::map), referencePaint)
         val visible = points.filterNotNull()
         current.sides.indices.forEach { index ->
             val start = points[index] ?: return@forEach
@@ -689,13 +738,16 @@ private class ArMeasurementOverlay(
         drawCaptions(canvas, current, points, visible, aim)
     }
 
-    /** Dashed edges without a value: the object was found and its distance is still being measured. */
-    private fun drawPending(canvas: Canvas, edges: List<PointF>) {
+    /**
+     * Edges without a value: dashed while the distance of the object is still being measured, and
+     * blue around the card or sheet that gives the size.
+     */
+    private fun drawClosed(canvas: Canvas, edges: List<PointF>, paint: Paint) {
         if (edges.size < 3) return
         outline.rewind()
         edges.forEachIndexed { index, point -> if (index == 0) outline.moveTo(point.x, point.y) else outline.lineTo(point.x, point.y) }
         outline.close()
-        canvas.drawPath(outline, pending)
+        canvas.drawPath(outline, paint)
     }
 
     /** Crosshair of the Pontos mode, with a live line from the last marked point. */
