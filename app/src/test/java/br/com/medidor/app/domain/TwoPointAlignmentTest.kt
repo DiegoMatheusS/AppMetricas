@@ -54,8 +54,8 @@ class TwoPointAlignmentTest {
         val normal = floor(PlanPoint(.5f, .5f), PlanPoint(.7f, .5f))
             .copy(walls = listOf(wall))
         val turned = normal.copy(rotationDegrees = 90.0)
-        val original = Architect3dGeometry.model(ArchitectPlan(listOf(normal)), true)
-        val rotated = Architect3dGeometry.model(ArchitectPlan(listOf(turned)), true)
+        val original = PlanModel.of(ArchitectPlan(listOf(normal)), true).surfaces()
+        val rotated = PlanModel.of(ArchitectPlan(listOf(turned)), true).surfaces()
         assertTrue(original.isNotEmpty())
         original.zip(rotated).forEach { (a, b) ->
             a.corners.zip(b.corners).forEach { (p, q) ->

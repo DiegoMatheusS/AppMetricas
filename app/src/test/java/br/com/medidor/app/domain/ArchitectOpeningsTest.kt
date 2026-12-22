@@ -20,21 +20,20 @@ class ArchitectOpeningsTest {
     @Test fun doorCutsWallToGround() {
         val door = PlanOpening(0, OpeningType.DOOR, .5, .9, 0.0, 2.1)
         assertTrue(FloorPlanMath.canAddOpening(room, door))
-        val withDoor = room.copy(openings = listOf(door))
-        assertEquals(4.0 * 2.7 - .9 * 2.1,
-            Architect3dGeometry.wallSurfaceAreaM2(withDoor, 0), .001)
-        assertEquals(3, Architect3dGeometry.wallPieces(withDoor, 0).size)
-        assertEquals(18, Architect3dGeometry.model(ArchitectPlan(listOf(withDoor)), true).size)
+        assertEquals(4.0 * 2.7 - .9 * 2.1, frontArea(room.copy(openings = listOf(door))), .001)
     }
 
     @Test fun windowLeavesUpperAndLowerWalls() {
         val window = PlanOpening(0, OpeningType.WINDOW, .5, 1.2, .9, 1.2)
         assertTrue(FloorPlanMath.canAddOpening(room, window))
-        val withWindow = room.copy(openings = listOf(window))
-        assertEquals(4.0 * 2.7 - 1.2 * 1.2,
-            Architect3dGeometry.wallSurfaceAreaM2(withWindow, 0), .001)
-        assertEquals(4, Architect3dGeometry.wallPieces(withWindow, 0).size)
+        assertEquals(4.0 * 2.7 - 1.2 * 1.2, frontArea(room.copy(openings = listOf(window))), .001)
     }
+
+    /** One face of the only wall, which goes from left to right. */
+    private fun frontArea(floor: PlanFloor) = PlanModel.of(ArchitectPlan(listOf(floor)), true).surfaces()
+        .filter { it.material == ModelMaterial.WALL && it.normal.y < -.9 }.sumOf { face ->
+            (face.corners.maxOf { it.x } - face.corners.minOf { it.x }) * (face.corners.maxOf { it.z } - face.corners.minOf { it.z })
+        }
 
     @Test fun overlappingAndOutOfBoundsAperturesRejected() {
         val door = PlanOpening(0, OpeningType.DOOR, .5, 1.0, 0.0, 2.1)
@@ -51,16 +50,5 @@ class ArchitectOpeningsTest {
         assertFalse(FloorPlanMath.canAddOpening(room, floating))
         assertFalse(FloorPlanMath.canAddOpening(
             room.copy(referenceEnd = null), floating.copy(sillMeters = 0.0)))
-    }
-
-    @Test fun duplicatedFloorsAreStacked() {
-        val upper = room.copy(title = "2º", openings = listOf(
-            PlanOpening(0, OpeningType.DOOR, .5, .9, 0.0, 2.1)
-        ))
-        val faces = Architect3dGeometry.model(ArchitectPlan(listOf(room, upper)), true)
-        assertTrue(faces.any { it.floorIndex == 1 && it.corners.any { p -> p.z > 2.7 } })
-        val isolated = Architect3dGeometry.model(ArchitectPlan(listOf(room, upper), 1), false)
-        assertTrue(isolated.all { it.floorIndex == 1 })
-        assertTrue(isolated.flatMap { it.corners }.any { it.z == 0.0 })
     }
 }

@@ -50,11 +50,11 @@ class OrbitCameraTest {
     }
 
     @Test fun theBallHoldsTheModelFromEverySide() {
-        val faces = listOf(ModelFace(listOf(Point3d(1.0, 1.0, 0.0), Point3d(5.0, 1.0, 0.0), Point3d(5.0, 4.0, 2.6)), 0, 0))
-        val bounds = ModelBounds(faces)
+        val points = listOf(Point3d(1.0, 1.0, 0.0), Point3d(5.0, 1.0, 0.0), Point3d(5.0, 4.0, 2.6))
+        val bounds = ModelBounds(points)
         for (step in 0..20) {
             val camera = OrbitCamera(step * .3, .12 + step * .06, bounds.center)
-            faces.flatMap { it.corners }.map(camera::see).forEach {
+            points.map(camera::see).forEach {
                 assertTrue(hypot(it.right, it.down) <= bounds.radius + 1e-9)
             }
         }
