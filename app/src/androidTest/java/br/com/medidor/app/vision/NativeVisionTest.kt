@@ -151,9 +151,38 @@ class NativeVisionTest {
             referenceStart = PlanPoint(80f / 600, 80f / 500), referenceEnd = PlanPoint(520f / 600, 80f / 500))
         try {
             val draft = PlanImageRecognition.detect(bitmap, floor)
-            assertTrue("Paredes detectadas: ${draft.walls}", draft.walls.size >= 4)
+            assertEquals("Paredes detectadas: ${draft.walls}", 4, draft.walls.size)
             assertTrue("Aberturas detectadas: ${draft.openings}", draft.openings.any { it.type == OpeningType.DOOR })
             assertTrue("Aberturas detectadas: ${draft.openings}", draft.openings.any { it.type == OpeningType.WINDOW })
+        } finally { bitmap.recycle() }
+    }
+
+    @Test fun furnitureTextsAndTheFrameOfTheSheetAreNotWalls() {
+        val bitmap = Bitmap.createBitmap(1000, 900, Bitmap.Config.ARGB_8888)
+        val thin = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 2f }
+        val white = Paint().apply { color = Color.rgb(250, 248, 240) }
+        Canvas(bitmap).apply {
+            drawColor(white.color)
+            drawRect(15f, 15f, 985f, 885f, Paint(thin).apply { strokeWidth = 5f })
+            // A house of 7 x 6 m at 100 pixels per meter, with hollow walls of 15 cm, two rooms and a door between them.
+            drawRect(142.5f, 142.5f, 857.5f, 757.5f, thin)
+            drawRect(157.5f, 157.5f, 492.5f, 742.5f, thin); drawRect(507.5f, 157.5f, 842.5f, 742.5f, thin)
+            drawRect(480f, 400f, 520f, 480f, white)
+            drawLine(492.5f, 400f, 507.5f, 400f, thin); drawLine(492.5f, 480f, 507.5f, 480f, thin)
+            drawLine(507.5f, 400f, 587.5f, 400f, thin); drawArc(427.5f, 320f, 587.5f, 480f, 0f, 90f, false, thin)
+            // Bed, table, dimension line and the name of a room.
+            drawRect(200f, 200f, 340f, 390f, thin); drawRect(210f, 210f, 262f, 245f, thin); drawRect(278f, 210f, 330f, 245f, thin)
+            drawRect(640f, 560f, 740f, 660f, thin); drawCircle(690f, 610f, 30f, thin)
+            drawLine(150f, 80f, 850f, 80f, thin)
+            drawText("COZINHA 12,40", 560f, 300f, Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 26f })
+        }
+        val floor = PlanFloor("Mobiliada", imageWidth = 1000, imageHeight = 900, knownMeters = 7.0,
+            referenceStart = PlanPoint(.15f, .1f), referenceEnd = PlanPoint(.85f, .1f))
+        try {
+            val draft = PlanImageRecognition.detect(bitmap, floor)
+            assertEquals("Paredes: ${draft.walls}", 5, draft.walls.size)
+            assertEquals("Aberturas: ${draft.openings}", listOf(OpeningType.DOOR), draft.openings.map { it.type })
+            assertEquals(.8, draft.openings.single().widthMeters, .12)
         } finally { bitmap.recycle() }
     }
 
@@ -183,8 +212,8 @@ class NativeVisionTest {
             referenceStart = PlanPoint(.1f, .1f), referenceEnd = PlanPoint(.9f, .1f))
         try {
             val draft = PlanImageRecognition.detect(bitmap, floor)
-            assertTrue("Paredes: ${draft.walls}", draft.walls.size >= 3)
-            assertTrue(draft.walls.any { abs(it.start.x - it.end.x) > .1 && abs(it.start.y - it.end.y) > .1 })
+            assertEquals("Paredes: ${draft.walls}", 4, draft.walls.size)
+            assertTrue("${draft.walls}", draft.walls.all { abs(it.start.x - it.end.x) > .05 && abs(it.start.y - it.end.y) > .05 })
         } finally { bitmap.recycle() }
     }
 
