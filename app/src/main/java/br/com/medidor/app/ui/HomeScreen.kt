@@ -233,16 +233,18 @@ fun MoreToolsScreen(onOpen: (Destination) -> Unit) {
             Destination.SCANNER, Destination.COUNT, Destination.HISTORY,
             Destination.PRO
         ).forEach { destination ->
+            val pro = destination == Destination.PRO
             Card(
                 modifier = Modifier.fillMaxWidth()
                     .clickable { onOpen(destination) },
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = if (pro) HomeInk else Color.White),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Row(Modifier.fillMaxWidth().padding(15.dp),
                     horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(destination.label, color = HomeInk)
-                    Text("↗", color = HomeMuted)
+                    Text(destination.label, color = if (pro) HomeLime else HomeInk,
+                        fontWeight = if (pro) FontWeight.SemiBold else FontWeight.Normal)
+                    Text("↗", color = if (pro) HomeLime else HomeMuted)
                 }
             }
         }
