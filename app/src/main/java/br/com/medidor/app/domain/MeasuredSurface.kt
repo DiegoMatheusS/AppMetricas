@@ -28,39 +28,76 @@ internal data class SurfacePlane(val point: Point3d, val normal: Point3d) {
  */
 internal object MeasuredSurface {
     private const val MIN_SAMPLES = 6
+    private const val MIN_AROUND = 4
     private const val MIN_INLIERS = .6
+    private val MIN_INCLINATION = Math.toRadians(15.0)
 
     data class Result(val plane: SurfacePlane, val raised: Boolean)
 
-    /** [support] is the plane tracked by ARCore under the object; null when none was recognized. */
-    fun find(samples: List<Point3d>, eye: Point3d, support: SurfacePlane?): Result? {
-        val valid = samples.filter { it.x.isFinite() && it.y.isFinite() && it.z.isFinite() }
-        if (support != null) {
-            val raised = valid.count { sample ->
-                val hit = support.intersect(eye, Point3d(sample.x - eye.x, sample.y - eye.y, sample.z - eye.z))
-                hit != null && ArMeasurementChecks.raisedAbovePlane(
-                    MeshGeometry.distance(eye, sample).toFloat(), MeshGeometry.distance(eye, hit).toFloat())
-            }
-            if (valid.size < MIN_SAMPLES || raised * 2 < valid.size) return Result(support, false)
-        }
-        if (valid.size < MIN_SAMPLES) return null
-        val tolerance = maxOf(.008, valid.sumOf { MeshGeometry.distance(it, eye) } / valid.size * .015)
+    /**
+     * [samples] lie inside the outline and [around] just outside it, on the supporting surface.
+     * [support] is the plane tracked by ARCore under the object; null when none was recognized.
+     */
+    fun find(samples: List<Point3d>, eye: Point3d, support: SurfacePlane?, around: List<Point3d> = emptyList()): Result? {
+        val inside = samples.filter(::finite)
+        if (support == null) return fit(inside, tolerance(inside, eye))?.let { Result(it, true) }
+        if (inside.size < MIN_SAMPLES) return Result(support, false)
+        val tolerance = tolerance(inside, eye)
+        val offset = depthOffset(around, eye, support)
+        val heights = inside.map(support::height)
+        val middle = median(heights)
+        if (!isRaised(inside, middle, eye, support, offset)) return Result(support, false)
+
         // The top of a box is parallel to the table: keep the well tracked direction, fit only the height.
-        if (support != null) {
-            val middle = valid.map(support::height).sorted()[valid.size / 2]
-            val inliers = valid.map(support::height).filter { abs(it - middle) <= tolerance }
-            val planar = fit(valid, tolerance)
-            val tilt = planar?.let { angle(it.normal, support.normal) } ?: 0.0
-            if (inliers.size >= valid.size * MIN_INLIERS && tilt < Math.toRadians(15.0)) {
-                val height = inliers.average()
-                val n = support.normal
-                return Result(SurfacePlane(Point3d(support.point.x + n.x * height, support.point.y + n.y * height,
-                    support.point.z + n.z * height), n), true)
-            }
-            return planar?.let { Result(it, true) }
+        val level = heights.filter { abs(it - middle) <= tolerance }
+        val inclined = fit(inside, tolerance)?.takeIf { plane ->
+            angle(plane.normal, support.normal) > MIN_INCLINATION &&
+                median(heights.map { abs(it - middle) }) > 1.5 * median(inside.map { abs(plane.height(it)) })
         }
-        return fit(valid, tolerance)?.let { Result(it, true) }
+        if (inclined != null) return Result(inclined, true)
+        if (level.size < inside.size * MIN_INLIERS) return null
+        val height = level.average() - (offset ?: 0.0)
+        val n = support.normal
+        return Result(SurfacePlane(Point3d(support.point.x + n.x * height, support.point.y + n.y * height,
+            support.point.z + n.z * height), n), true)
     }
+
+    /**
+     * Depth is often a little too near or too far as a whole. The same shift appears on the table
+     * right beside the object, so comparing both cancels it and reveals even thin objects.
+     */
+    private fun depthOffset(around: List<Point3d>, eye: Point3d, support: SurfacePlane): Double? {
+        val heights = around.filter(::finite).filter {
+            abs(support.height(it)) <= maxOf(.02, MeshGeometry.distance(it, eye) * .04)
+        }.map(support::height)
+        return if (heights.size >= MIN_AROUND) median(heights) else null
+    }
+
+    private fun isRaised(inside: List<Point3d>, middle: Double, eye: Point3d, support: SurfacePlane, offset: Double?): Boolean {
+        if (offset != null) {
+            val towardsCamera = if (support.height(eye) >= 0) 1 else -1
+            return (middle - offset) * towardsCamera > maxOf(.008, averageDistance(inside, eye) * .012)
+        }
+        val raised = inside.count { sample ->
+            val hit = support.intersect(eye, minus(sample, eye))
+            hit != null && ArMeasurementChecks.raisedAbovePlane(
+                MeshGeometry.distance(eye, sample).toFloat(), MeshGeometry.distance(eye, hit).toFloat())
+        }
+        return raised * 2 >= inside.size
+    }
+
+    private fun tolerance(points: List<Point3d>, eye: Point3d) = maxOf(.008, averageDistance(points, eye) * .015)
+
+    private fun averageDistance(points: List<Point3d>, eye: Point3d) =
+        if (points.isEmpty()) 0.0 else points.sumOf { MeshGeometry.distance(it, eye) } / points.size
+
+    private fun median(values: List<Double>): Double {
+        val ordered = values.sorted()
+        val half = ordered.size / 2
+        return if (ordered.size % 2 == 1) ordered[half] else (ordered[half - 1] + ordered[half]) / 2
+    }
+
+    private fun finite(p: Point3d) = p.x.isFinite() && p.y.isFinite() && p.z.isFinite()
 
     private fun angle(a: Point3d, b: Point3d) =
         acos(abs(a.x * b.x + a.y * b.y + a.z * b.z).coerceAtMost(1.0))

@@ -64,6 +64,7 @@ internal class ArMeasurementRenderer(
 ) : GLSurfaceView.Renderer {
     private companion object {
         const val LIVE_INTERVAL_MILLIS = 220L
+        const val MAX_DEPTH_SAMPLES = 20
     }
 
     private val frameValidity = ArFrameValidity()
@@ -435,15 +436,20 @@ internal class ArMeasurementRenderer(
         val support = planeHit?.let {
             SurfacePlane(point3d(it.hitPose.translation), point3d((it.trackable as Plane).centerPose.yAxis))
         }
-        val inside = listOf(center) + listOf(.35f, .6f, .8f).flatMap { fraction ->
+        fun scaled(vararg fractions: Float) = fractions.flatMap { fraction ->
             screen.map { PointF(center.x + (it.x - center.x) * fraction, center.y + (it.y - center.y) * fraction) }
         }
-        val step = (inside.size + 19) / 20
-        val samples = inside.filterIndexed { index, _ -> index % step == 0 }.mapNotNull { point ->
-            hits(point).firstOrNull { it.trackable is DepthPoint }?.let { point3d(it.hitPose.translation) }
+        fun depthAt(points: List<PointF>): List<Point3d> {
+            val step = (points.size + MAX_DEPTH_SAMPLES - 1) / MAX_DEPTH_SAMPLES
+            return points.filterIndexed { index, _ -> index % step == 0 }
+                .filter { it.x in 0f..viewportWidth.toFloat() && it.y in 0f..viewportHeight.toFloat() }
+                .mapNotNull { point ->
+                    hits(point).firstOrNull { it.trackable is DepthPoint }?.let { point3d(it.hitPose.translation) }
+                }
         }
         val eye = point3d(frame.camera.pose.translation)
-        val surface = MeasuredSurface.find(samples, eye, support) ?: run {
+        val surface = MeasuredSurface.find(depthAt(listOf(center) + scaled(.35f, .6f, .8f)), eye, support,
+            around = depthAt(scaled(1.3f, 1.6f))) ?: run {
             rejectAutomatic("Contorno visível. Mova devagar a câmera para reconhecer a superfície.")
             return
         }

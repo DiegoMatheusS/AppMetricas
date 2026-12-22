@@ -57,4 +57,39 @@ class MeasuredSurfaceTest {
         assertNull(table.intersect(eye, Point3d(0.0, 1.0, 0.0)))
         assertNull(table.intersect(eye, Point3d(1.0, 0.0, 0.0)))
     }
+
+    /** Depth that is wrong by the same proportion everywhere, as seen from the camera. */
+    private fun shifted(points: List<Point3d>, factor: Double) = points.map {
+        Point3d(eye.x + (it.x - eye.x) * factor, eye.y + (it.y - eye.y) * factor, eye.z + (it.z - eye.z) * factor)
+    }
+    private val beside = (0..7).map { Point3d(if (it % 2 == 0) -.2 else .2, 0.0, it * .04 - .14) }
+
+    @Test fun thinObjectIsNoticedByComparingItWithTheTableBesideIt() {
+        for (factor in listOf(.985, 1.0, 1.015)) {
+            val inside = shifted(grid { _, _ -> .02 + noise(.004) }, factor)
+            val result = MeasuredSurface.find(inside, eye, table, shifted(beside, factor))!!
+            assertTrue("fator $factor", result.raised)
+            assertEquals("fator $factor", .02, -result.plane.height(Point3d(0.0, 0.0, 0.0)), .003)
+        }
+    }
+
+    @Test fun flatPaperStaysOnTheTableWhenDepthIsShifted() {
+        for (factor in listOf(.98, 1.02)) {
+            val result = MeasuredSurface.find(shifted(grid { _, _ -> noise(.004) }, factor), eye, table, shifted(beside, factor))!!
+            assertFalse("fator $factor", result.raised)
+        }
+    }
+
+    @Test fun aSupportFacingAwayFromTheCameraGivesTheSameHeight() {
+        val flipped = SurfacePlane(table.point, Point3d(0.0, -1.0, 0.0))
+        val result = MeasuredSurface.find(grid { _, _ -> .1 }, eye, flipped, beside)!!
+        assertTrue(result.raised)
+        assertEquals(0.0, result.plane.height(Point3d(0.0, .1, 0.0)), .001)
+    }
+
+    @Test fun surroundingsOnAnotherLevelAreIgnored() {
+        val floor = beside.map { it.copy(y = -.7) }
+        val result = MeasuredSurface.find(grid { _, _ -> .1 }, eye, table, floor)!!
+        assertEquals(.1, -result.plane.height(Point3d(0.0, 0.0, 0.0)), .001)
+    }
 }
