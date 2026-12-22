@@ -15,7 +15,6 @@ import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -37,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,8 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +61,7 @@ import br.com.medidor.app.domain.LiveRegionStabilizer
 import br.com.medidor.app.domain.LiveObjectCounter
 import br.com.medidor.app.domain.PieceAppearance
 import br.com.medidor.app.domain.SimilarObjectCounter
+import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -103,8 +102,10 @@ fun LiveObjectCountScreen(onSave: (String, String) -> Unit = { _, _ -> }, onPhot
     var stableCount by remember { mutableStateOf<Int?>(null) }
     var saved by remember { mutableStateOf(false) }
     var selectionNotice by remember { mutableStateOf<String?>(null) }
-    var frozenPhoto by remember { mutableStateOf<Bitmap?>(null) }
-    val locked = remember { AtomicBoolean(false) }
+    LaunchedEffect(saved) {
+        // Counting continues after saving; free the button for the next reading.
+        if (saved) { delay(2500); saved = false }
+    }
 
     // Analysis and UI run on different threads; the reference is thread safe.
     val target = remember { AtomicReference<PieceAppearance?>(null) }
@@ -150,15 +151,13 @@ fun LiveObjectCountScreen(onSave: (String, String) -> Unit = { _, _ -> }, onPhot
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 generation.incrementAndGet()
-                if (!locked.get()) {
-                    result = null
-                    stableCount = null
-                }
+                result = null
+                stableCount = null
             }
         }
         owner?.lifecycle?.addObserver(lifecycleObserver)
         fun acceptsResult(version: Int) =
-            !disposed.get() && !locked.get() && version == generation.get() &&
+            !disposed.get() && version == generation.get() &&
                 owner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
         fun bind() {
             val camera = provider ?: return
@@ -172,11 +171,12 @@ fun LiveObjectCountScreen(onSave: (String, String) -> Unit = { _, _ -> }, onPhot
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                 var last = 0L
+                var stableAt = 0L
                 analysis.setAnalyzer(worker) { frame ->
                     val version = generation.get()
                     try {
                         val now = SystemClock.elapsedRealtime()
-                        if (!disposed.get() && !locked.get() && now - last >= 300) {
+                        if (!disposed.get() && now - last >= 300) {
                             last = now
                             val sampled = LiveCameraFrameSampler.sample(frame)
                             if (sampled != null) {
@@ -205,11 +205,11 @@ fun LiveObjectCountScreen(onSave: (String, String) -> Unit = { _, _ -> }, onPhot
                                         result = CountFrame(
                                             sampled.width, sampled.height, regions, sampled.pixels, detected
                                         )
-                                        stableCount = confirmed?.takeIf { it == detected }
-                                        if (confirmed == detected && detected > 0) {
-                                            frozenPhoto = Bitmap.createBitmap(sampled.pixels,sampled.width,sampled.height,Bitmap.Config.ARGB_8888)
-                                            locked.set(true)
-                                        }
+                                        // The camera never stops; a confirmed count survives brief shaking.
+                                        if (confirmed != null) {
+                                            stableCount = confirmed
+                                            stableAt = now
+                                        } else if (now - stableAt > 1500) stableCount = null
                                         error = null
                                     }
                                 }
@@ -288,8 +288,6 @@ fun LiveObjectCountScreen(onSave: (String, String) -> Unit = { _, _ -> }, onPhot
                     color = Color.White.copy(alpha = .7f), fontSize = 10.sp)
             }
             TextButton(onClick = {
-                locked.set(false)
-                frozenPhoto = null
                 result = null
                 reference = null
                 target.set(null)
@@ -304,7 +302,6 @@ fun LiveObjectCountScreen(onSave: (String, String) -> Unit = { _, _ -> }, onPhot
 
         Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
             AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
-            frozenPhoto?.let { Image(it.asImageBitmap(),"Imagem fixada dos objetos",Modifier.fillMaxSize(),contentScale = ContentScale.Crop) }
             Canvas(
                 Modifier.fillMaxSize().pointerInput(Unit) {
                     detectTapGestures { position ->
@@ -325,12 +322,6 @@ fun LiveObjectCountScreen(onSave: (String, String) -> Unit = { _, _ -> }, onPhot
                             target.set(exemplar)
                             generation.incrementAndGet()
                             stableCount = null
-                            if (locked.get()) {
-                                val regions = LiveObjectCounter.detect(frame.pixels,frame.width,frame.height,sensitivity,reference = exemplar)
-                                val count = SimilarObjectCounter.matches(exemplar,regions).size
-                                result = CountFrame(frame.width,frame.height,regions,frame.pixels,count)
-                                stableCount = count
-                            }
                             saved = false
                             selectionNotice = null
                         } else {
@@ -368,8 +359,7 @@ fun LiveObjectCountScreen(onSave: (String, String) -> Unit = { _, _ -> }, onPhot
                 }
             }
             Text(
-                if (locked.get()) "IMAGEM FIXADA · NOVA LEITURA PARA ESCANEAR DE NOVO"
-                else if (reference == null) "CONTANDO OBJETOS · TOQUE PARA FILTRAR UMA PEÇA"
+                if (reference == null) "CONTANDO OBJETOS · TOQUE PARA FILTRAR UMA PEÇA"
                 else "VERDE: PEÇAS VISUALMENTE SEMELHANTES",
                 color = Color.White,
                 fontSize = 11.sp,
@@ -432,8 +422,6 @@ fun LiveObjectCountScreen(onSave: (String, String) -> Unit = { _, _ -> }, onPhot
                         enabled = sensitivity != choice,
                         onClick = {
                             sensitivity = choice
-                            locked.set(false)
-                            frozenPhoto = null
                             threshold.set(choice)
                             generation.incrementAndGet()
                             stableCount = null
