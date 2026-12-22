@@ -138,7 +138,7 @@ internal class ArMeasurementRenderer(
     private var lastAnalysisTimestamp = 0L
     private val background = ArCameraBackground()
     private val selection = AtomicReference<PointF?>()
-    /** When the finger came down on the button that marks the point under the crosshair. */
+    /** When the finger came down on the button that marks the point or fixes the measurement. */
     private val mark = AtomicReference<Long?>()
     private data class PointEdit(val index: Int, val normalized: PointF)
     private val edit = AtomicReference<PointEdit?>()
@@ -177,7 +177,10 @@ internal class ArMeasurementRenderer(
         }
     }
 
-    /** Marks the point under the crosshair. [touchAgeMillis]: how long ago the finger came down. */
+    /**
+     * Marks the point under the crosshair or, while an object is measured live, fixes its measurement.
+     * [touchAgeMillis]: how long ago the finger came down.
+     */
     fun requestMark(touchAgeMillis: Long) {
         latest = latest.copy(canConfirm = false)
         mark.set(SystemClock.elapsedRealtime() - touchAgeMillis.coerceAtLeast(0))
@@ -361,7 +364,7 @@ internal class ArMeasurementRenderer(
                 lastAnalysis = 0L; lastAnalysisTimestamp = 0L
                 detectAutomatically(frame)
             } else if (markedAt != null) {
-                placePoint(markedAt)
+                if (automatic) holdMeasurement() else placePoint(markedAt)
             } else if (automatic && anchors.isEmpty() && (!waitForSelection || selectedView != null)) {
                 detectAutomatically(frame)
             }
@@ -619,20 +622,43 @@ internal class ArMeasurementRenderer(
         if (x in 0f..1f && y in 0f..1f) selectedView = PointF(x, y)
     }
 
-    /** Dragging a corner is the only action that fixes the live outline, so it can be corrected. */
+    /** Keeps the value of the moment on the object while the camera goes on; only the numbers stop changing. */
+    private fun holdMeasurement() {
+        if (anchors.isNotEmpty() || !live.stable || !fixOutline()) return
+        automatic = false
+        selectedView = null
+        selectedTrace = emptyList()
+        live.reset()
+        anchorStability.reset()
+        notice = "Medida fixada no objeto. Salve, arraste uma ponta para ajustar ou toque em Voltar para medir de novo."
+    }
+
+    /** A corner that is dragged fixes the live outline, so it can be corrected. */
     private fun moveRequested(frame: Frame, index: Int, touch: PointF) {
-        val outline = live.shape
-        if (anchors.isNotEmpty() || outline == null) {
+        if (anchors.isNotEmpty() || live.shape == null) {
             movePoint(frame, index, touch)
             return
         }
+        if (!fixOutline()) return
+        movePoint(frame, index, touch)
+        if (automatic) {
+            // The new position was not on the surface: keep measuring live.
+            val message = notice
+            clear()
+            message?.let(::showBriefly)
+        } else live.reset()
+    }
+
+    /** Turns the live outline into points fixed in the environment. */
+    private fun fixOutline(): Boolean {
+        val outline = live.shape ?: return false
         val error = liveError
         if (outline.size == 2) {
             outline.forEach { anchors += checkNotNull(session).createAnchor(Pose.makeTranslation(floatPoint(it))) }
             tankLine = true
             outline.forEach { marked(it, fromDepth = true) }
         } else {
-            val pose = livePose ?: return
+            val pose = livePose ?: return false
             val toLocal = pose.inverse()
             val local = outline.map { toLocal.transformPoint(floatPoint(it)) }
             anchors += checkNotNull(session).createAnchor(pose)
@@ -642,13 +668,7 @@ internal class ArMeasurementRenderer(
             outline.forEach { marked(it, fromDepth = liveRaised) }
             markedError = error
         }
-        movePoint(frame, index, touch)
-        if (automatic) {
-            // The new position was not on the surface: keep measuring live.
-            val message = notice
-            clear()
-            message?.let(::showBriefly)
-        } else live.reset()
+        return true
     }
 
     private fun showBriefly(message: String) {
@@ -862,8 +882,7 @@ internal class ArMeasurementRenderer(
             dimension != null && worldPoints.isEmpty() && automatic -> "Enquadre o tanque inteiro para detectar ${dimension.lowercase()}."
             dimension != null && worldPoints.isEmpty() -> "Mire no primeiro extremo de ${dimension.lowercase()} e toque em Marcar."
             dimension != null -> "Mire no extremo oposto, no mesmo eixo, e toque em Marcar."
-            area != null && polygonMeasure ->
-                "Medida ajustada. Salve ou toque em Voltar para medir ao vivo de novo."
+            area != null && polygonMeasure -> "Medida fixada. Salve ou toque em Voltar para medir ao vivo de novo."
             area != null -> "Área fechada. Marque mais cantos, em sequência, ou salve."
             areaMode && corners.size >= 3 -> "As linhas se cruzam. Toque em Voltar e marque os cantos em sequência."
             automatic && selectedView != null -> "Procurando as bordas do objeto escolhido…"
