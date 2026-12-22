@@ -8,6 +8,7 @@ import br.com.medidor.app.vision.VisualBoundaryDetector
 /**
  * Looks for outlines with four corners that may be the card beside the object. A card is small, so
  * each call examines one part of the image with twice the detail and the next call another part.
+ * The whole image takes a turn too, because a card near the camera is clearer there.
  * Used only from the renderer thread.
  */
 internal class ArSheetSearch {
@@ -27,7 +28,9 @@ internal class ArSheetSearch {
         val region = if (near != null) ImageRegion(
             (near.first - width / 2).toInt().coerceIn(0, image.width - width),
             (near.second - height / 2).toInt().coerceIn(0, image.height - height), width, height)
-        else PARTS[turn++ % PARTS.size].let { (left, top) -> ImageRegion(left * image.width / 4, top * image.height / 4, width, height) }
+        else PARTS.getOrNull(turn++ % (PARTS.size + 1))?.let { (left, top) ->
+            ImageRegion(left * image.width / 4, top * image.height / 4, width, height)
+        } ?: ImageRegion(0, 0, image.width, image.height)
         val frame = ArCameraImageSampler.sample(image, region)
         val plane = image.planes[0]
         val brightness = plane.buffer
