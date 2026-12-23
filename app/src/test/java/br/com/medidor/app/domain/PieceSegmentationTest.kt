@@ -31,11 +31,10 @@ class PieceSegmentationTest {
                 if (x in 90 - halfWidth..90 + halfWidth && y in 60 - halfHeight..60 + halfHeight)
                     0xFF993322.toInt() else 0xFFFFFFFF.toInt()
             }
-        val original = LiveObjectCounter.detect(scene(20, 6), width, height).single()
-        val reference = SimilarObjectCounter.appearance(original)!!
-        val closer = LiveObjectCounter.detect(scene(34, 10), width, height, reference = reference)
+        val original = PieceFinder.find(scene(20, 6), width, height).single()
+        val closer = PieceFinder.find(scene(34, 10), width, height, sample = original)
         assertEquals(1, closer.size)
-        assertTrue(SimilarObjectCounter.matches(reference, closer.single()))
+        assertTrue(closer.single().looksLike(original))
     }
 
     @Test fun distanceWatershedSplitsTwoTouchingVisiblePieces() {
@@ -48,8 +47,9 @@ class PieceSegmentationTest {
             val inside = hypot(x - 39.0, y - 40.0) <= radius || hypot(x - 60.0, y - 40.0) <= radius
             if (inside) 0xFF993322.toInt() else 0xFFFFFFFF.toInt()
         }
-        assertEquals(1, LiveObjectCounter.detect(pixels, width, height).size)
-        val separated = LiveObjectCounter.detect(pixels, width, height, referenceArea = PI * radius * radius)
+        assertEquals(1, PieceFinder.find(pixels, width, height).size)
+        val alone = IntArray(width * height) { if (hypot(it % width - 39.0, it / width - 40.0) <= radius) 0xFF993322.toInt() else 0xFFFFFFFF.toInt() }
+        val separated = PieceFinder.find(pixels, width, height, sample = PieceFinder.find(alone, width, height).single())
         assertEquals(2, separated.size)
         assertTrue(separated.all { it.area > 300 })
     }

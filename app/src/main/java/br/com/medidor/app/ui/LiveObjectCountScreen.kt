@@ -1,9 +1,9 @@
 package br.com.medidor.app.ui
 
 import android.Manifest
-import android.graphics.Bitmap
 import android.content.pm.PackageManager
-import android.os.SystemClock
+import android.graphics.Bitmap
+import android.util.Size
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,21 +12,21 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,409 +44,293 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import br.com.medidor.app.domain.CountRegion
 import br.com.medidor.app.domain.CameraPreviewGeometry
-import br.com.medidor.app.domain.LiveRegionStabilizer
-import br.com.medidor.app.domain.LiveObjectCounter
-import br.com.medidor.app.domain.PieceAppearance
-import br.com.medidor.app.domain.SimilarObjectCounter
+import br.com.medidor.app.domain.Piece
+import br.com.medidor.app.domain.PlanPixel
+import kotlin.math.max
 import kotlinx.coroutines.delay
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 
-private data class CountFrame(
-    val width: Int,
-    val height: Int,
-    val regions: List<CountRegion>,
-    val pixels: IntArray,
-    val count: Int
-)
+private val Ink = Color(0xFF14251F)
+private val Lime = Color(0xFFC0F565)
+private val Sensitivities = listOf(30 to "Sensível", 45 to "Normal", 65 to "Restrito")
 
 /**
- * Offline camera counting. The user taps one visible component to choose the
- * visual reference. Only matching color/shape signatures are counted.
- * This is visual similarity, NOT a semantic class detector.
+ * Counts loose pieces with the moving camera, on the phone. Each piece that counts gets its outline
+ * and a number; touching one counts only the ones like it.
  */
 @Composable
 fun LiveObjectCountScreen(onSave: (String, String) -> Unit = { _, _ -> }, onPhoto: (Bitmap, List<Offset>) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
-    val owner = context as? ComponentActivity
-    val ink = Color(0xFF14251F)
-    val lime = Color(0xFFC0F565)
     var granted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-        )
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
-    val permission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted = it }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    if (granted) PieceCounter(onSave, onPhoto) else Column(
+        Modifier.fillMaxSize().background(Ink).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Contagem de peças", color = Color.White, style = MaterialTheme.typography.titleLarge)
+        Text("A câmera acha as peças no próprio aparelho. Toque em uma delas para contar só as iguais.", color = Color.White)
+        Button(onClick = { permission.launch(Manifest.permission.CAMERA) }, colors = limeButton()) { Text("Permitir câmera") }
+    }
+}
+
+@Composable
+private fun PieceCounter(onSave: (String, String) -> Unit, onPhoto: (Bitmap, List<Offset>) -> Unit) {
+    val context = LocalContext.current
     var error by remember { mutableStateOf<String?>(null) }
-    var result by remember { mutableStateOf<CountFrame?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var frame by remember { mutableStateOf<PieceCountFrame?>(null) }
     var sensitivity by remember { mutableStateOf(45) }
-    var reference by remember { mutableStateOf<PieceAppearance?>(null) }
-    var stableCount by remember { mutableStateOf<Int?>(null) }
     var saved by remember { mutableStateOf(false) }
-    var selectionNotice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(saved) {
         // Counting continues after saving; free the button for the next reading.
         if (saved) { delay(2500); saved = false }
     }
-
-    // Analysis and UI run on different threads; the reference is thread safe.
-    val target = remember { AtomicReference<PieceAppearance?>(null) }
-    val generation = remember { AtomicInteger(0) }
-    val threshold = remember { AtomicInteger(45) }
-    // Avoid cancelling a finger gesture on every incoming camera frame.
-    val latestFrame by rememberUpdatedState(result)
+    LaunchedEffect(notice) {
+        if (notice != null) { delay(6000); notice = null }
+    }
     val preview = remember(context) {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
+            // The faster mode draws outside of its place and covers the title and the buttons.
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
-
-    if (!granted) {
-        Column(
-            Modifier.fillMaxSize().background(ink).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text("Contagem de peças", color = Color.White,
-                style = MaterialTheme.typography.titleLarge)
-            Text("A câmera encontra contornos no próprio aparelho. Selecione " +
-                "uma peça para contar outras de aparência semelhante.",
-                color = Color.White)
-            Button(
-                onClick = { permission.launch(Manifest.permission.CAMERA) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = lime, contentColor = ink
-                )
-            ) { Text("Permitir câmera") }
-        }
-        return
-    }
-
-    DisposableEffect(owner, preview) {
-        val disposed = AtomicBoolean(false)
-        val worker = Executors.newSingleThreadExecutor()
+    val analyzer = remember(context) {
         val main = ContextCompat.getMainExecutor(context)
-        var provider: ProcessCameraProvider? = null
-        var bound = false
-        val future = if (owner != null) ProcessCameraProvider.getInstance(context) else null
-        val regionStabilizer = LiveRegionStabilizer()
-        var previousGeneration = -1
-        val lifecycleObserver = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                generation.incrementAndGet()
-                result = null
-                stableCount = null
+        PieceCountAnalyzer(context.applicationContext) { result ->
+            main.execute {
+                frame = result.getOrNull()
+                error = if (result.isSuccess) null else "Não foi possível ler a imagem da câmera. Use Por foto para contar."
             }
-        }
-        owner?.lifecycle?.addObserver(lifecycleObserver)
-        fun acceptsResult(version: Int) =
-            !disposed.get() && version == generation.get() &&
-                owner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
-        fun bind() {
-            val camera = provider ?: return
-            val viewport = preview.viewPort ?: return
-            if (disposed.get() || bound || owner == null) return
-            try {
-                val previewCase = Preview.Builder().build().apply {
-                    setSurfaceProvider(preview.surfaceProvider)
-                }
-                val analysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
-                var last = 0L
-                var stableAt = 0L
-                analysis.setAnalyzer(worker) { frame ->
-                    val version = generation.get()
-                    try {
-                        val now = SystemClock.elapsedRealtime()
-                        if (!disposed.get() && now - last >= 300) {
-                            last = now
-                            val sampled = LiveCameraFrameSampler.sample(frame)
-                            if (sampled != null) {
-                                val exemplar = target.get()
-                                val regions = LiveObjectCounter.detect(
-                                    sampled.pixels,
-                                    sampled.width, sampled.height,
-                                    threshold.get(), reference = exemplar
-                                )
-                                if (version != previousGeneration) {
-                                    regionStabilizer.reset()
-                                    previousGeneration = version
-                                }
-                                val selectedRegions = if (exemplar == null) regions else
-                                    SimilarObjectCounter.matches(exemplar, regions)
-                                val detected = selectedRegions.size
-                                // A constant number is not enough: objects must remain
-                                // at the same positions for consecutive camera frames.
-                                val positionsStable = regionStabilizer.update(
-                                    selectedRegions, sampled.width, sampled.height,
-                                    frame.imageInfo.timestamp / 1_000_000L
-                                )
-                                val confirmed = detected.takeIf { positionsStable }
-                                main.execute {
-                                    if (acceptsResult(version)) {
-                                        result = CountFrame(
-                                            sampled.width, sampled.height, regions, sampled.pixels, detected
-                                        )
-                                        // The camera never stops; a confirmed count survives brief shaking.
-                                        if (confirmed != null) {
-                                            stableCount = confirmed
-                                            stableAt = now
-                                        } else if (now - stableAt > 1500) stableCount = null
-                                        error = null
-                                    }
-                                }
-                            } else {
-                                regionStabilizer.reset()
-                                main.execute {
-                                    if (acceptsResult(version)) {
-                                        stableCount = null
-                                        result = null
-                                        error = "Não foi possível ler as cores desta câmera. Use Por foto para contar."
-                                    }
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {
-                        regionStabilizer.reset()
-                        main.execute { if (acceptsResult(version)) {
-                            stableCount = null
-                            result = null
-                            error = "Não foi possível analisar esta imagem. Use Por foto para conferir a contagem."
-                        } }
-                    } finally {
-                        frame.close()
-                    }
-                }
-                val group = UseCaseGroup.Builder()
-                    .addUseCase(previewCase)
-                    .addUseCase(analysis)
-                    .setViewPort(viewport)
-                    .build()
-                camera.unbindAll()
-                camera.bindToLifecycle(
-                    owner, CameraSelector.DEFAULT_BACK_CAMERA, group
-                )
-                bound = true
-            } catch (e: Exception) {
-                error = e.localizedMessage ?: "Não foi possível iniciar a câmera."
-            }
-        }
-        val listener = View.OnLayoutChangeListener {
-                _: View, _: Int, _: Int, _: Int, _: Int, _: Int, _: Int, _: Int, _: Int ->
-            bind()
-        }
-        preview.addOnLayoutChangeListener(listener)
-        future?.addListener({
-            if (!disposed.get()) try {
-                provider = future.get()
-                bind()
-            } catch (e: Exception) {
-                error = e.localizedMessage ?: "Não foi possível abrir a câmera."
-            }
-        }, main)
-        if (future == null) error = "Activity de câmera indisponível."
-        onDispose {
-            disposed.set(true)
-            owner?.lifecycle?.removeObserver(lifecycleObserver)
-            preview.removeOnLayoutChangeListener(listener)
-            provider?.unbindAll()
-            worker.shutdown()
         }
     }
+    PieceCamera(preview, analyzer, onStopped = { frame = null }, onError = { error = it })
 
-    Column(
-        Modifier.fillMaxSize().background(ink),
-        verticalArrangement = Arrangement.spacedBy(0.dp)
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text("Contador de peças", color = Color.White,
-                    fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Text("CÂMERA AO VIVO · SEM UPLOAD",
-                    color = Color.White.copy(alpha = .7f), fontSize = 10.sp)
-            }
-            TextButton(onClick = {
-                result = null
-                reference = null
-                target.set(null)
-                generation.incrementAndGet()
-                stableCount = null
-                saved = false
-                selectionNotice = null
-            }) {
-                Text("Nova leitura", color = lime)
-            }
-        }
-
-        Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
+    Column(Modifier.fillMaxSize().background(Ink)) {
+        CounterHeader(onRestart = {
+            notice = null
+            saved = false
+            analyzer.restart(sensitivity)
+        })
+        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().background(Color.Black)) {
             AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
-            Canvas(
-                Modifier.fillMaxSize().pointerInput(Unit) {
-                    detectTapGestures { position ->
-                        val frame = latestFrame ?: return@detectTapGestures
-                        if (size.width <= 0 || size.height <= 0) return@detectTapGestures
-                        val geometry = CameraPreviewGeometry(
-                            frame.width, frame.height, size.width.toFloat(), size.height.toFloat()
-                        )
-                        val pixel = geometry.imagePoint(position.x, position.y)
-                            ?: return@detectTapGestures
-                        val x = pixel.first.toInt().coerceIn(0, frame.width - 1)
-                        val y = pixel.second.toInt().coerceIn(0, frame.height - 1)
-                        val selected = LiveObjectCounter.selectAt(frame.pixels, frame.width, frame.height, x, y, sensitivity)
-                            ?: SimilarObjectCounter.at(frame.regions, x, y)
-                        val exemplar = selected?.let(SimilarObjectCounter::appearance)
-                        if (exemplar != null) {
-                            reference = exemplar
-                            target.set(exemplar)
-                            generation.incrementAndGet()
-                            stableCount = null
-                            saved = false
-                            selectionNotice = null
-                        } else {
-                            selectionNotice = "Peça não identificada neste ponto. Toque no centro dela ou use Conferir foto."
+            CountedPieces(frame) { shown, point ->
+                saved = false
+                analyzer.choose(shown, point) { choice ->
+                    ContextCompat.getMainExecutor(context).execute {
+                        notice = when (choice) {
+                            PieceChoice.FOUND -> null
+                            PieceChoice.LOOKING -> "Olhando essa peça mais de perto…"
+                            PieceChoice.NOT_FOUND -> "Não achei uma peça inteira nesse ponto. Aproxime a câmera ou melhore a luz."
                         }
                     }
                 }
-            ) {
-                val frame = result ?: return@Canvas
-                val geometry = CameraPreviewGeometry(
-                    frame.width, frame.height, size.width, size.height
-                )
-                frame.regions.forEach { region ->
-                    val matching = reference?.let {
-                        SimilarObjectCounter.matches(it, region)
-                    } == true
-                    val color = if (matching) lime else
-                        Color.White.copy(alpha = .5f)
-                    val (left, top) = geometry.viewPoint(region.left.toFloat(), region.top.toFloat())
-                    val (right, bottom) = geometry.viewPoint(
-                        region.right + 1f, region.bottom + 1f
-                    )
-                    val stroke = if (matching) 3.dp.toPx() else 1.5.dp.toPx()
-                    drawLine(color, Offset(left, top), Offset(right, top), stroke)
-                    drawLine(color, Offset(right, top), Offset(right, bottom), stroke)
-                    drawLine(color, Offset(right, bottom), Offset(left, bottom), stroke)
-                    drawLine(color, Offset(left, bottom), Offset(left, top), stroke)
-                    region.outline.forEach { p ->
-                        drawCircle(
-                            color, 1.2.dp.toPx(),
-                            geometry.viewPoint(p.x.toFloat(), p.y.toFloat())
-                                .let { Offset(it.first, it.second) }
-                        )
-                    }
-                }
             }
-            Text(
-                if (reference == null) "CONTANDO OBJETOS · TOQUE PARA FILTRAR UMA PEÇA"
-                else "VERDE: PEÇAS VISUALMENTE SEMELHANTES",
-                color = Color.White,
-                fontSize = 11.sp,
-                modifier = Modifier.align(Alignment.TopCenter)
-                    .padding(top = 12.dp)
-                    .background(ink.copy(alpha = .88f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-            )
         }
-
         Column(
-            Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()).background(ink)
-                .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(if (reference == null) "Objetos detectados" else "Peças do tipo selecionado",
-                color = Color.White, fontSize = 13.sp)
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    when {
-                        stableCount == null -> result?.count?.let { "$it (conferindo)" } ?: "Iniciando câmera…"
-                        else -> stableCount.toString()
-                    },
-                    fontSize = if (stableCount != null) 38.sp else 21.sp,
-                    color = lime, fontWeight = FontWeight.SemiBold
-                )
-                Button(
-                    enabled = stableCount != null && stableCount!! > 0 && !saved,
-                    onClick = {
-                        val count = stableCount ?: return@Button
-                        onSave(
-                            "Contagem de peças",
-                            "$count ${if (reference == null) "objetos detectados" else "peças semelhantes"} (estimativa visual pela câmera)"
-                        )
-                        saved = true
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = lime, contentColor = ink
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("Salvar contagem") }
+            val shown = frame
+            CountRow(shown, saved) { count ->
+                onSave("Contagem de peças", "$count ${kind(count, shown?.filtering == true)} (estimativa visual pela câmera)")
+                saved = true
             }
-            OutlinedButton(enabled = result != null, onClick = {
-                val frame = result ?: return@OutlinedButton
-                val pieces = reference?.let { SimilarObjectCounter.matches(it, frame.regions) } ?: frame.regions
-                onPhoto(Bitmap.createBitmap(frame.pixels, frame.width, frame.height, Bitmap.Config.ARGB_8888),
-                    pieces.map { Offset((it.left + it.right + 1f) / (2 * frame.width), (it.top + it.bottom + 1f) / (2 * frame.height)) })
-            }, modifier = Modifier.fillMaxWidth()) { Text("Conferir foto", color = lime) }
-            selectionNotice?.let { Text(it, color = lime, fontSize = 12.sp) }
-            if (stableCount == 0) Text("Nenhuma peça identificada. Separe as peças e use um fundo contrastante.",color = Color.White,fontSize = 12.sp)
+            Text(error ?: notice ?: when {
+                saved -> "Contagem salva no histórico deste aparelho."
+                shown?.confirmed == 0 -> "Separe as peças, aproxime a câmera e use um fundo de outra cor."
+                shown?.filtering == true -> "Contando só as peças iguais à que você tocou."
+                else -> "Toque em uma peça para contar só as iguais."
+            }, color = if (error != null) Color(0xFFFFB0A0) else Color.White, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(
-                    30 to "Sensível", 45 to "Normal", 65 to "Restrito"
-                ).forEach { (choice, name) ->
-                    OutlinedButton(
-                        enabled = sensitivity != choice,
-                        onClick = {
-                            sensitivity = choice
-                            threshold.set(choice)
-                            generation.incrementAndGet()
-                            stableCount = null
-                            result = null
-                            reference = null
-                            target.set(null)
-                            saved = false
-                            selectionNotice = null
-                        }
-                    ) { Text(name, fontSize = 11.sp, color = lime) }
+                Sensitivities.forEach { (choice, name) ->
+                    PanelButton(name, Modifier.weight(1f), chosen = sensitivity == choice) {
+                        sensitivity = choice
+                        notice = null
+                        saved = false
+                        analyzer.restart(choice)
+                    }
                 }
+                PanelButton("Conferir foto", Modifier.weight(1.35f), enabled = shown != null) { shown?.let { onPhoto(it.photo(), it.marks()) } }
             }
-            if (saved) {
-                Text("Contagem salva no histórico deste aparelho.",
-                    color = lime, fontSize = 12.sp)
-            }
-            error?.let {
-                Text(it, color = Color(0xFFFFB0A0), fontSize = 12.sp)
-            }
-            Text(
-                "Experimental: compara cor e formato, não reconhece categorias " +
-                    "por IA. Separe as peças, use fundo uniforme e boa luz. " +
-                    "Objetos encostados, cobertos ou muito parecidos podem alterar a contagem.",
-                color = Color.White.copy(alpha = .7f), fontSize = 11.sp
-            )
+            Text("Peças encostadas ou cortadas pela borda podem faltar.", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
         }
     }
 }
+
+/** Keeps the camera on while the screen is open, sending the same part of the picture to both. */
+@Composable
+private fun PieceCamera(preview: PreviewView, analyzer: PieceCountAnalyzer, onStopped: () -> Unit, onError: (String) -> Unit) {
+    val context = LocalContext.current
+    val owner = context as? ComponentActivity
+    val stopped by rememberUpdatedState(onStopped)
+    val failed by rememberUpdatedState(onError)
+    DisposableEffect(owner, preview, analyzer) {
+        var disposed = false
+        var provider: ProcessCameraProvider? = null
+        var bound = false
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) stopped() }
+        fun bind() {
+            val camera = provider ?: return
+            // Known only after the screen is laid out.
+            val viewport = preview.viewPort ?: return
+            if (disposed || bound || owner == null) return
+            try {
+                val shown = Preview.Builder().build().apply { setSurfaceProvider(preview.surfaceProvider) }
+                val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(
+                        ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                analysis.setAnalyzer(analyzer.executor, analyzer)
+                camera.unbindAll()
+                camera.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA,
+                    UseCaseGroup.Builder().addUseCase(shown).addUseCase(analysis).setViewPort(viewport).build())
+                bound = true
+            } catch (failure: Exception) {
+                failed(failure.localizedMessage ?: "Não foi possível iniciar a câmera.")
+            }
+        }
+        val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> bind() }
+        preview.addOnLayoutChangeListener(listener)
+        if (owner == null) failed("Câmera indisponível nesta tela.") else {
+            owner.lifecycle.addObserver(observer)
+            val future = ProcessCameraProvider.getInstance(context)
+            future.addListener({
+                if (!disposed) try {
+                    provider = future.get()
+                    bind()
+                } catch (failure: Exception) {
+                    failed(failure.localizedMessage ?: "Não foi possível abrir a câmera.")
+                }
+            }, ContextCompat.getMainExecutor(context))
+        }
+        onDispose {
+            disposed = true
+            owner?.lifecycle?.removeObserver(observer)
+            preview.removeOnLayoutChangeListener(listener)
+            provider?.unbindAll()
+            analyzer.close()
+        }
+    }
+}
+
+@Composable
+private fun CounterHeader(onRestart: () -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween
+) {
+    Text("Contador de peças", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    TextButton(onClick = onRestart) { Text("Nova leitura", color = Lime) }
+}
+
+/** Outline and number of each piece that counts. [onTouch] gets the picture on the screen and the point in it. */
+@Composable
+private fun CountedPieces(frame: PieceCountFrame?, onTouch: (PieceCountFrame, PlanPixel) -> Unit) {
+    // Avoid cancelling a finger gesture on every incoming camera frame.
+    val latest by rememberUpdatedState(frame)
+    val touched by rememberUpdatedState(onTouch)
+    val measurer = rememberTextMeasurer(cacheSize = 64)
+    Canvas(
+        Modifier.fillMaxSize().semantics { contentDescription = "Câmera do contador" }.pointerInput(Unit) {
+            detectTapGestures { position ->
+                val shown = latest ?: return@detectTapGestures
+                if (size.width <= 0 || size.height <= 0) return@detectTapGestures
+                CameraPreviewGeometry(shown.width, shown.height, size.width.toFloat(), size.height.toFloat())
+                    .imagePoint(position.x, position.y)?.let { (x, y) -> touched(shown, PlanPixel(x.toDouble(), y.toDouble())) }
+            }
+        }
+    ) {
+        if (frame == null) return@Canvas
+        val geometry = CameraPreviewGeometry(frame.width, frame.height, size.width, size.height)
+        frame.pieces.forEachIndexed { index, piece -> drawPiece(piece, index + 1, geometry, measurer) }
+    }
+}
+
+private fun DrawScope.drawPiece(piece: Piece, number: Int, geometry: CameraPreviewGeometry, measurer: TextMeasurer) {
+    val corners = piece.outline.map { geometry.viewPoint(it.x.toFloat(), it.y.toFloat()) }
+    val outline = Path().apply {
+        corners.forEachIndexed { index, (x, y) -> if (index == 0) moveTo(x, y) else lineTo(x, y) }
+        close()
+    }
+    drawPath(outline, Ink.copy(alpha = .6f), style = Stroke(5.dp.toPx(), join = StrokeJoin.Round))
+    drawPath(outline, Lime, style = Stroke(2.5.dp.toPx(), join = StrokeJoin.Round))
+    val label = measurer.measure("$number", TextStyle(color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+    val radius = max(label.size.width, label.size.height) / 2f + 2.dp.toPx()
+    val (x, middle) = geometry.viewPoint(piece.center.x.toFloat(), piece.center.y.toFloat())
+    val top = corners.minOf { it.second }
+    // A number would hide a small piece, so it goes above it.
+    val y = if (middle - top > radius * 1.5f) middle else top - radius - 3.dp.toPx()
+    drawCircle(Lime, radius, Offset(x, y))
+    drawText(label, topLeft = Offset(x - label.size.width / 2f, y - label.size.height / 2f))
+}
+
+@Composable
+private fun CountRow(frame: PieceCountFrame?, saved: Boolean, onSave: (Int) -> Unit) = Row(
+    Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween
+) {
+    val confirmed = frame?.confirmed
+    val count = confirmed ?: frame?.pieces?.size
+    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (count != null) Text("$count", color = Lime, fontSize = 38.sp, fontWeight = FontWeight.SemiBold)
+        Column {
+            Text(if (count == null) "Iniciando a câmera…" else kind(count, frame?.filtering == true), color = Color.White, fontSize = 15.sp)
+            if (count != null && confirmed == null) Text("conferindo…", color = Color.White.copy(alpha = .7f), fontSize = 12.sp)
+        }
+    }
+    Button(
+        enabled = confirmed != null && confirmed > 0 && !saved,
+        onClick = { confirmed?.let(onSave) },
+        colors = limeButton(), shape = RoundedCornerShape(12.dp)
+    ) { Text(if (saved) "Salvo" else "Salvar") }
+}
+
+@Composable
+private fun PanelButton(name: String, modifier: Modifier, chosen: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) = OutlinedButton(
+    onClick = onClick, modifier = modifier, enabled = enabled && !chosen,
+    contentPadding = PaddingValues(horizontal = 4.dp), shape = RoundedCornerShape(12.dp),
+    colors = ButtonDefaults.outlinedButtonColors(contentColor = Lime,
+        disabledContainerColor = if (chosen) Lime else Color.Transparent, disabledContentColor = if (chosen) Ink else Lime.copy(alpha = .4f))
+) { Text(name, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+
+@Composable
+private fun limeButton() = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink)
+
+private fun kind(count: Int, filtering: Boolean) = when {
+    filtering && count == 1 -> "peça igual à escolhida"
+    filtering -> "peças iguais"
+    count == 1 -> "peça encontrada"
+    else -> "peças encontradas"
+}
+
+private fun PieceCountFrame.photo() = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+
+private fun PieceCountFrame.marks() = pieces.map { Offset((it.center.x / width).toFloat(), (it.center.y / height).toFloat()) }

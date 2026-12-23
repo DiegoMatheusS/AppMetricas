@@ -6,13 +6,18 @@ import kotlin.math.max
 
 /**
  * Samples only the CameraX cropRect (shared with PreviewView through ViewPort),
- * rotating the cropped YUV frame upright before color conversion. The cropped
- * image is downsampled to at most 192 pixels on its longer side.
+ * rotating the cropped YUV frame upright before color conversion.
  */
 internal data class LiveRgbFrame(val width: Int, val height: Int, val pixels: IntArray)
 
 internal object LiveCameraFrameSampler {
-    fun sample(image: ImageProxy): LiveRgbFrame? {
+    /** Enough for the outline of one large object. */
+    const val COARSE = 192
+    /** Keeps thin things, such as the wire of a paper clip. */
+    const val DETAILED = 512
+
+    /** The picture has at most [longest] pixels on its longer side. */
+    fun sample(image: ImageProxy, longest: Int = COARSE): LiveRgbFrame? {
         val planes = image.planes
         if (planes.size < 3) return null
         val crop = image.cropRect
@@ -22,9 +27,9 @@ internal object LiveCameraFrameSampler {
             ImageCropGeometry(crop.left, crop.top, crop.width(), crop.height(),
                 image.imageInfo.rotationDegrees)
         } catch (_: IllegalArgumentException) { return null }
-        val scale = 192.0 / max(geometry.uprightWidth,geometry.uprightHeight)
-        val width = (geometry.uprightWidth * scale).toInt().coerceIn(8,192)
-        val height = (geometry.uprightHeight * scale).toInt().coerceIn(8,192)
+        val scale = longest.toDouble() / max(geometry.uprightWidth,geometry.uprightHeight)
+        val width = (geometry.uprightWidth * scale).toInt().coerceIn(8,longest)
+        val height = (geometry.uprightHeight * scale).toInt().coerceIn(8,longest)
         val output = IntArray(width * height)
         val luma = planes[0]
         val u = planes[1]
@@ -39,8 +44,9 @@ internal object LiveCameraFrameSampler {
                 val uprightY = ((row + .5) * geometry.uprightHeight / height)
                     .toInt().coerceIn(0,geometry.uprightHeight-1)
                 val (sourceX,sourceY) = geometry.rawCoordinates(uprightX,uprightY)
-                val yValue = yBuffer.get(sourceY*luma.rowStride +
+                val yValue = if (longest <= COARSE) yBuffer.get(sourceY*luma.rowStride +
                     sourceX*luma.pixelStride).toInt() and 255
+                else brightness(geometry, luma, col, row, width, height)
                 val chromaU = (uBuffer.get((sourceY/2)*u.rowStride +
                     (sourceX/2)*u.pixelStride).toInt() and 255)-128
                 val chromaV = (vBuffer.get((sourceY/2)*v.rowStride +
@@ -59,5 +65,17 @@ internal object LiveCameraFrameSampler {
             return null
         }
         return LiveRgbFrame(width,height,output)
+    }
+
+    /** Average of four readings spread over the output pixel, so nothing thin falls between two of them. */
+    private fun brightness(geometry: ImageCropGeometry, luma: ImageProxy.PlaneProxy, col: Int, row: Int, width: Int, height: Int): Int {
+        var sum = 0
+        for (part in 0..3) {
+            val x = ((col + .25 + .5 * (part and 1)) * geometry.uprightWidth / width).toInt().coerceIn(0, geometry.uprightWidth - 1)
+            val y = ((row + .25 + .5 * (part shr 1)) * geometry.uprightHeight / height).toInt().coerceIn(0, geometry.uprightHeight - 1)
+            val (sourceX, sourceY) = geometry.rawCoordinates(x, y)
+            sum += luma.buffer.get(sourceY * luma.rowStride + sourceX * luma.pixelStride).toInt() and 255
+        }
+        return (sum + 2) / 4
     }
 }

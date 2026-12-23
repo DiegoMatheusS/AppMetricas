@@ -93,8 +93,10 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 - O modelo salvo acompanha as fotografias que o originaram. Alterar as fotos exige reconstruí-lo. O ZIP preserva as fotos para reconstrução posterior.
 
 ### Contagem de peças
-- Mostra objetos detectados sem exigir uma seleção inicial. Tocar em uma peça filtra por aparência/cor. Compensa gradientes suaves de iluminação estimando o fundo pelas bordas. Duas peças intactas de aparência e tamanho compatíveis podem fornecer a escala para separar uma região de peças encostadas da mesma cor; sem evidência suficiente, mantém a região única para revisão.
-- Após confirmar a quantidade, a posição e o tamanho das regiões em três quadros recentes, fixa a imagem e a contagem; **Nova leitura** inicia outro escaneamento. Uma cena vazia informa zero e continua buscando peças. Pausas, imagens ilegíveis e mudanças de resolução reiniciam a confirmação.
+- Conta com a câmera em movimento e marca cada peça com o contorno e um número. Acha também peças finas e vazadas, como clipes. A cor da mesa é aprendida em cada parte da imagem, a partir das bordas, e acompanha sombras suaves, textura e manchas. O que é ao mesmo tempo pequeno e apagado é tratado como sujeira.
+- Tocar em uma peça conta só as de mesmo formato, tamanho, cor e brilho. O tamanho acompanha a câmera quando ela se aproxima.
+- A mesma IA do modo Objeto, no aparelho e sem internet, olha cada peça de perto: junta partes de uma mesma peça e, quando a peça tocada quase some na mesa, só conta o que ela confirma. Sem a IA, a contagem por contraste continua.
+- A quantidade é confirmada quando fica igual, com as peças nos mesmos lugares, em três imagens seguidas. **Nova leitura** volta a contar tudo. Peças cortadas pela borda da imagem não entram na contagem. Peças encostadas só são separadas quando são cheias e há outras iguais soltas.
 - **Conferir foto** permite adicionar e remover marcações antes de salvar. A identificação continua aproximada e depende da imagem; não recupera peças ocultas.
 
 ### Versão Pro

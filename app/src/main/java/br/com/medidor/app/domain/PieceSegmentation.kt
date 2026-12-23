@@ -20,12 +20,17 @@ internal object PieceSegmentation {
             seen[start] = true
             while (head < tail) {
                 val index = queue[head++]
-                for (neighbor in neighbors(index, width, height)) {
+                fun visit(neighbor: Int) {
                     if (mask[neighbor] && !seen[neighbor]) {
                         seen[neighbor] = true
                         queue[tail++] = neighbor
                     }
                 }
+                val x = index % width
+                if (x > 0) visit(index - 1)
+                if (x < width - 1) visit(index + 1)
+                if (index >= width) visit(index - width)
+                if (index < mask.size - width) visit(index + width)
             }
             result += queue.copyOf(tail)
         }
