@@ -22,7 +22,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,7 +59,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -75,7 +73,6 @@ import kotlinx.coroutines.delay
 
 private val Ink = Color(0xFF14251F)
 private val Lime = Color(0xFFC0F565)
-private val Sensitivities = listOf(30 to "Sensível", 45 to "Normal", 65 to "Restrito")
 
 /**
  * Counts loose pieces with the moving camera, on the phone. Each piece that counts gets its outline
@@ -104,7 +101,6 @@ private fun PieceCounter(onSave: (String, String) -> Unit, onPhoto: (Bitmap, Lis
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var frame by remember { mutableStateOf<PieceCountFrame?>(null) }
-    var sensitivity by remember { mutableStateOf(45) }
     var saved by remember { mutableStateOf(false) }
     LaunchedEffect(saved) {
         // Counting continues after saving; free the button for the next reading.
@@ -120,8 +116,8 @@ private fun PieceCounter(onSave: (String, String) -> Unit, onPhoto: (Bitmap, Lis
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
+    val main = remember(context) { ContextCompat.getMainExecutor(context) }
     val analyzer = remember(context) {
-        val main = ContextCompat.getMainExecutor(context)
         PieceCountAnalyzer(context.applicationContext) { result ->
             main.execute {
                 frame = result.getOrNull()
@@ -135,14 +131,14 @@ private fun PieceCounter(onSave: (String, String) -> Unit, onPhoto: (Bitmap, Lis
         CounterHeader(onRestart = {
             notice = null
             saved = false
-            analyzer.restart(sensitivity)
+            analyzer.startAgain()
         })
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds().background(Color.Black)) {
             AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
-            CountedPieces(frame) { shown, point ->
+            CountedPieces(frame) { point ->
                 saved = false
-                analyzer.choose(shown, point) { choice ->
-                    ContextCompat.getMainExecutor(context).execute {
+                analyzer.choose(point) { choice ->
+                    main.execute {
                         notice = when (choice) {
                             PieceChoice.FOUND -> null
                             PieceChoice.LOOKING -> "Olhando essa peça mais de perto…"
@@ -161,24 +157,20 @@ private fun PieceCounter(onSave: (String, String) -> Unit, onPhoto: (Bitmap, Lis
                 onSave("Contagem de peças", "$count ${kind(count, shown?.filtering == true)} (estimativa visual pela câmera)")
                 saved = true
             }
-            Text(error ?: notice ?: when {
-                saved -> "Contagem salva no histórico deste aparelho."
-                shown?.confirmed == 0 -> "Separe as peças, aproxime a câmera e use um fundo de outra cor."
-                shown?.filtering == true -> "Contando só as peças iguais à que você tocou."
-                else -> "Toque em uma peça para contar só as iguais."
-            }, color = if (error != null) Color(0xFFFFB0A0) else Color.White, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Sensitivities.forEach { (choice, name) ->
-                    PanelButton(name, Modifier.weight(1f), chosen = sensitivity == choice) {
-                        sensitivity = choice
-                        notice = null
-                        saved = false
-                        analyzer.restart(choice)
-                    }
-                }
-                PanelButton("Conferir foto", Modifier.weight(1.35f), enabled = shown != null) { shown?.let { onPhoto(it.photo(), it.marks()) } }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(error ?: notice ?: when {
+                    saved -> "Contagem salva no histórico deste aparelho."
+                    shown?.confirmed == true && shown.pieces.isEmpty() -> "Nenhuma peça inteira aqui. Aproxime a câmera ou melhore a luz."
+                    shown?.filtering == true -> "Contando só as peças iguais à que você tocou."
+                    else -> "Toque em uma peça para contar só as iguais."
+                }, Modifier.weight(1f), color = if (error != null) Color(0xFFFFB0A0) else Color.White, fontSize = 13.sp)
+                OutlinedButton(
+                    onClick = { analyzer.takePhoto { photo -> main.execute { onPhoto(photo.bitmap(), photo.marks()) } } },
+                    enabled = shown != null, shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Lime, disabledContentColor = Lime.copy(alpha = .4f))
+                ) { Text("Conferir foto") }
             }
-            Text("Peças encostadas ou cortadas pela borda podem faltar.", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
+            Text("Peças empilhadas ou cortadas pela borda podem faltar.", color = Color.White.copy(alpha = .7f), fontSize = 11.sp)
         }
     }
 }
@@ -250,9 +242,9 @@ private fun CounterHeader(onRestart: () -> Unit) = Row(
     TextButton(onClick = onRestart) { Text("Nova leitura", color = Lime) }
 }
 
-/** Outline and number of each piece that counts. [onTouch] gets the picture on the screen and the point in it. */
+/** Outline and number of each piece that counts. [onTouch] gets the point in the picture of the [frame]. */
 @Composable
-private fun CountedPieces(frame: PieceCountFrame?, onTouch: (PieceCountFrame, PlanPixel) -> Unit) {
+private fun CountedPieces(frame: PieceCountFrame?, onTouch: (PlanPixel) -> Unit) {
     // Avoid cancelling a finger gesture on every incoming camera frame.
     val latest by rememberUpdatedState(frame)
     val touched by rememberUpdatedState(onTouch)
@@ -263,7 +255,7 @@ private fun CountedPieces(frame: PieceCountFrame?, onTouch: (PieceCountFrame, Pl
                 val shown = latest ?: return@detectTapGestures
                 if (size.width <= 0 || size.height <= 0) return@detectTapGestures
                 CameraPreviewGeometry(shown.width, shown.height, size.width.toFloat(), size.height.toFloat())
-                    .imagePoint(position.x, position.y)?.let { (x, y) -> touched(shown, PlanPixel(x.toDouble(), y.toDouble())) }
+                    .imagePoint(position.x, position.y)?.let { (x, y) -> touched(PlanPixel(x.toDouble(), y.toDouble())) }
             }
         }
     ) {
@@ -297,32 +289,29 @@ private fun CountRow(frame: PieceCountFrame?, saved: Boolean, onSave: (Int) -> U
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween
 ) {
-    val confirmed = frame?.confirmed
-    val count = confirmed ?: frame?.pieces?.size
+    val count = frame?.pieces?.size?.takeIf { it > 0 || !frame.searching }
+    val confirmed = count != null && frame?.confirmed == true
     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (count != null) Text("$count", color = Lime, fontSize = 38.sp, fontWeight = FontWeight.SemiBold)
         Column {
-            Text(if (count == null) "Iniciando a câmera…" else kind(count, frame?.filtering == true), color = Color.White, fontSize = 15.sp)
-            if (count != null && confirmed == null) Text("conferindo…", color = Color.White.copy(alpha = .7f), fontSize = 12.sp)
+            Text(when {
+                frame == null -> "Iniciando a câmera…"
+                count == null -> "Procurando as peças…"
+                else -> kind(count, frame.filtering)
+            }, color = Color.White, fontSize = 15.sp)
+            if (count != null && !confirmed) Text("conferindo…", color = Color.White.copy(alpha = .7f), fontSize = 12.sp)
         }
     }
     Button(
-        enabled = confirmed != null && confirmed > 0 && !saved,
-        onClick = { confirmed?.let(onSave) },
+        enabled = confirmed && count != 0 && !saved,
+        onClick = { count?.let(onSave) },
         colors = limeButton(), shape = RoundedCornerShape(12.dp)
     ) { Text(if (saved) "Salvo" else "Salvar") }
 }
 
 @Composable
-private fun PanelButton(name: String, modifier: Modifier, chosen: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) = OutlinedButton(
-    onClick = onClick, modifier = modifier, enabled = enabled && !chosen,
-    contentPadding = PaddingValues(horizontal = 4.dp), shape = RoundedCornerShape(12.dp),
-    colors = ButtonDefaults.outlinedButtonColors(contentColor = Lime,
-        disabledContainerColor = if (chosen) Lime else Color.Transparent, disabledContentColor = if (chosen) Ink else Lime.copy(alpha = .4f))
-) { Text(name, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-
-@Composable
-private fun limeButton() = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink)
+private fun limeButton() = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink,
+    disabledContainerColor = Lime.copy(alpha = .15f), disabledContentColor = Lime.copy(alpha = .4f))
 
 private fun kind(count: Int, filtering: Boolean) = when {
     filtering && count == 1 -> "peça igual à escolhida"
@@ -331,6 +320,8 @@ private fun kind(count: Int, filtering: Boolean) = when {
     else -> "peças encontradas"
 }
 
-private fun PieceCountFrame.photo() = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+private fun PieceCountPhoto.bitmap() = Bitmap.createBitmap(picture.pixels, picture.width, picture.height, Bitmap.Config.ARGB_8888)
 
-private fun PieceCountFrame.marks() = pieces.map { Offset((it.center.x / width).toFloat(), (it.center.y / height).toFloat()) }
+private fun PieceCountPhoto.marks() = pieces.map {
+    Offset((it.center.x / picture.width).toFloat(), (it.center.y / picture.height).toFloat())
+}
