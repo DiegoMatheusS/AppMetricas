@@ -1,0 +1,147 @@
+package br.com.medidor.app.domain
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class StoreyFitTest {
+    /** Walls in meters over an image of 20 x 20 m, drawn in pixels of [pixelsPerMeter]. */
+    private fun floor(title: String, front: PlanSide?, pixelsPerMeter: Double = 50.0, vararg walls: List<Double>): PlanFloor {
+        fun point(x: Double, y: Double) = PlanPoint((x / 20).toFloat(), (y / 20).toFloat())
+        val side = (20 * pixelsPerMeter).toInt()
+        return PlanFloor(title, "a.jpg", side, side, 20.0, PlanPoint(0f, 0f), PlanPoint(1f, 0f), front = front,
+            walls = walls.map { (ax, ay, bx, by) -> PlanWall(point(ax, ay), point(bx, by)) })
+    }
+
+    private fun wall(ax: Double, ay: Double, bx: Double, by: Double) = listOf(ax, ay, bx, by)
+
+    /** 8 x 10 m, with the street below it in the image. */
+    private val ground = floor("Térreo", PlanSide.BOTTOM, 50.0, wall(4.0, 3.0, 12.0, 3.0), wall(12.0, 3.0, 12.0, 13.0),
+        wall(12.0, 13.0, 4.0, 13.0), wall(4.0, 13.0, 4.0, 3.0), wall(4.0, 7.0, 12.0, 7.0), wall(7.5, 7.0, 7.5, 13.0))
+
+    private fun world(floor: PlanFloor) = floor.walls.map { wall ->
+        listOf(wall.start, wall.end).map { PlanFloorPose.worldMeters(floor, it)!! }.sortedBy { (x, y) -> x * 100 + y }
+    }
+
+    private fun assertSamePlace(expected: List<Pair<Double, Double>>, actual: List<Pair<Double, Double>>, error: Double = .02) =
+        expected.zip(actual).forEach { (a, b) ->
+            assertEquals("$expected != $actual", a.first, b.first, error)
+            assertEquals("$expected != $actual", a.second, b.second, error)
+        }
+
+    @Test fun aSmallerFloorGoesOverTheWallsBelowWithTheFrontsTogether() {
+        // The back of the house has no second floor. Its plan is drawn elsewhere on the sheet and with other pixels.
+        val upper = floor("2º andar", PlanSide.BOTTOM, 80.0, wall(9.0, 9.0, 17.0, 9.0), wall(17.0, 9.0, 17.0, 15.0),
+            wall(17.0, 15.0, 9.0, 15.0), wall(9.0, 15.0, 9.0, 9.0), wall(12.5, 9.0, 12.5, 15.0))
+        val result = StoreyFit.fit(listOf(ground, upper), 1)!!
+        assertTrue(result.sure)
+        assertEquals("O térreo não sai do lugar", ground, result.floors[0])
+        val below = world(ground)
+        val above = world(result.floors[1])
+        assertSamePlace(below[2], above[2])
+        assertSamePlace(below[4], above[0])
+        assertSamePlace(below[5], above[4])
+    }
+
+    @Test fun thePlanOfTheUpperFloorCanBeTurnedInItsSheet() {
+        // The same house with the street at each side of the image: a turn of the whole plan around the middle of the sheet.
+        for (front in PlanSide.entries) for (lean in listOf(0.0, 3.0)) {
+            val degrees = front.degrees - PlanSide.BOTTOM.degrees + lean
+            fun turned(point: PlanPoint) = PlanFloorPose.rotate(point.x - .5, point.y - .5, degrees)
+                .let { (x, y) -> PlanPoint((x + .5).toFloat(), (y + .5).toFloat()) }
+            val upper = ground.copy(front = front, walls = ground.walls.drop(1).map { PlanWall(turned(it.start), turned(it.end)) })
+            val result = StoreyFit.fit(listOf(ground, upper), 1)!!
+            assertTrue("$front", result.sure)
+            world(ground).drop(1).zip(world(result.floors[1])).forEach { (a, b) -> assertSamePlace(a, b, .05) }
+        }
+    }
+
+    @Test fun aThirdFloorFollowsTheSecond() {
+        val second = ground.copy(offsetXMeters = 1.5, offsetYMeters = -2.0, rotationDegrees = 90.0)
+        val result = StoreyFit.fit(listOf(ground, second, ground), 2)!!
+        world(second).zip(world(result.floors[2])).forEach { (a, b) -> assertSamePlace(a, b) }
+    }
+
+    @Test fun anEstimatedSizeBecomesTheOneOfTheOtherFloor() {
+        val small = ground.copy(knownMeters = 17.0, scaleEstimated = true,
+            openings = listOf(PlanOpening(0, OpeningType.WINDOW, .5, 1.7, 1.0, 1.0)))
+        val above = StoreyFit.fit(listOf(ground, small), 1)!!.floors[1]
+        assertEquals(20.0, above.knownMeters, .01)
+        assertEquals("As janelas crescem junto", 2.0, above.openings.single().widthMeters, .01)
+        world(ground).zip(world(above)).forEach { (a, b) -> assertSamePlace(a, b) }
+        assertFalse("O tamanho agora é o do térreo", above.scaleEstimated)
+
+        val below = StoreyFit.fit(listOf(small, ground), 1)!!.floors
+        assertEquals("Ou o térreo, quando só ele foi estimado", 20.0, below[0].knownMeters, .01)
+        assertEquals(20.0, below[1].knownMeters, .0)
+        assertEquals("Medidas escritas não mudam", 17.0,
+            StoreyFit.fit(listOf(ground, small.copy(scaleEstimated = false)), 1)!!.floors[1].knownMeters, .0)
+        assertTrue("Dois tamanhos estimados continuam estimados",
+            StoreyFit.fit(listOf(small, small), 1)!!.floors.all { it.scaleEstimated })
+    }
+
+    @Test fun anEstimatedFloorWithAnotherShapeTakesItsSizeFromTheWallsBelow() {
+        // Only the front half has a second floor, and its size was guessed 13% too small.
+        val upper = floor("2º andar", PlanSide.TOP, 50.0, wall(4.0, 3.0, 12.0, 3.0), wall(12.0, 3.0, 12.0, 9.0),
+            wall(12.0, 9.0, 4.0, 9.0), wall(4.0, 9.0, 4.0, 3.0), wall(8.5, 3.0, 8.5, 9.0), wall(8.5, 5.0, 12.0, 5.0))
+            .copy(knownMeters = 17.4, scaleEstimated = true)
+        val result = StoreyFit.fit(listOf(ground, upper), 1)!!
+        assertTrue(result.sure)
+        assertEquals(20.0, result.floors[1].knownMeters, .05)
+        val ends = world(result.floors[1]).flatten()
+        val below = world(ground).flatten()
+        assertEquals(below.minOf { it.first }, ends.minOf { it.first }, .05)
+        assertEquals(below.maxOf { it.first }, ends.maxOf { it.first }, .05)
+        assertEquals("Na frente", below.maxOf { it.second }, ends.maxOf { it.second }, .05)
+        assertEquals("Até a parede do meio", -3.0, ends.minOf { it.second }, .05)
+    }
+
+    @Test fun withoutWallsInCommonTheFrontsStayTogetherAndSomeoneHasToCheck() {
+        val upper = floor("2º andar", PlanSide.BOTTOM, 50.0, wall(5.0, 5.0, 8.3, 5.0), wall(8.3, 5.0, 8.3, 9.1),
+            wall(8.3, 9.1, 5.0, 9.1), wall(5.0, 9.1, 5.0, 5.0), wall(5.9, 5.0, 5.9, 9.1), wall(5.0, 6.7, 8.3, 6.7), wall(7.1, 5.0, 7.1, 9.1))
+        val result = StoreyFit.fit(listOf(ground, upper), 1)!!
+        assertFalse(result.sure)
+        val ends = world(result.floors[1]).flatten()
+        assertEquals("Na mesma frente", 3.0, ends.maxOf { it.second }, .01)
+        assertEquals("No meio", -2.0, (ends.minOf { it.first } + ends.maxOf { it.first }) / 2, .01)
+    }
+
+    @Test fun nothingToDoWithoutTheFrontOrTheWalls() {
+        assertNull(StoreyFit.fit(listOf(ground, ground.copy(front = null)), 1))
+        assertNull(StoreyFit.fit(listOf(ground.copy(front = null), ground), 1))
+        assertNull(StoreyFit.fit(listOf(ground, ground.copy(walls = emptyList())), 1))
+        assertNull("O térreo não tem andar abaixo", StoreyFit.fit(listOf(ground), 0))
+    }
+
+    @Test fun aFloorLeftAlmostInPlaceIsPulledToTheWalls() {
+        val near = StoreyFit.snapped(ground, ground.copy(offsetXMeters = .2, offsetYMeters = -.15))
+        assertEquals(0.0, near.offsetXMeters, .01)
+        assertEquals(0.0, near.offsetYMeters, .01)
+        val far = ground.copy(offsetXMeters = 1.7, offsetYMeters = 1.7)
+        assertEquals("Longe das paredes fica onde a pessoa deixou", far, StoreyFit.snapped(ground, far))
+    }
+
+    @Test fun theWallsBelowAreSeenInTheImageAndFollowTheFinger() {
+        val upper = ground.copy(rotationDegrees = 90.0, offsetXMeters = 1.0)
+        val slid = PlanFloorPose.slid(upper, 100.0, -50.0)
+        val before = PlanFloorPose.seenFrom(upper, ground)
+        val after = PlanFloorPose.seenFrom(slid, ground)
+        before.zip(after).forEach { (a, b) ->
+            assertEquals(a.start.x + 100, b.start.x, .01)
+            assertEquals(a.start.y - 50, b.start.y, .01)
+        }
+        PlanFloorPose.seenFrom(ground, ground).zip(ground.walls).forEach { (seen, wall) ->
+            assertEquals("Andares iguais", 0.0, (seen.start - ground.segment(wall).start).length, .01)
+        }
+    }
+
+    @Test fun theFrontIsTheSideOfTheWallsNearTheTouch() {
+        assertEquals(PlanSide.BOTTOM, PlanSide.nearest(ground, PlanPoint(.4f, .75f)))
+        assertEquals(PlanSide.TOP, PlanSide.nearest(ground, PlanPoint(.4f, .1f)))
+        assertEquals(PlanSide.LEFT, PlanSide.nearest(ground, PlanPoint(.1f, .4f)))
+        assertEquals(PlanSide.RIGHT, PlanSide.nearest(ground, PlanPoint(.65f, .4f)))
+        assertNull(PlanSide.nearest(PlanFloor("Térreo"), PlanPoint(.5f, .5f)))
+    }
+}

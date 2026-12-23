@@ -51,8 +51,10 @@ import br.com.medidor.app.domain.DoorSwing
 import br.com.medidor.app.domain.FloorPlanMath
 import br.com.medidor.app.domain.OpeningSymbol
 import br.com.medidor.app.domain.OpeningType
+import br.com.medidor.app.domain.PixelSegment
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanOpening
+import br.com.medidor.app.domain.PlanPixel
 import br.com.medidor.app.domain.PlanPoint
 import br.com.medidor.app.domain.PlanRoom
 import br.com.medidor.app.domain.PlanRooms
@@ -106,6 +108,9 @@ private class PlanFrame(width: Float, height: Float, private val bitmap: Bitmap)
     fun offset(point: PlanPoint) =
         Offset(left + point.x * bitmap.width * scale, top + point.y * bitmap.height * scale)
 
+    /** For what can be outside of the image. */
+    fun offset(pixel: PlanPixel) = Offset(left + pixel.x.toFloat() * scale, top + pixel.y.toFloat() * scale)
+
     fun touch(position: Offset, reach: Float): PlanTouch {
         val x = (position.x - left) / (bitmap.width * scale)
         val y = (position.y - top) / (bitmap.height * scale)
@@ -132,6 +137,7 @@ private val DoorColor = Color(0xFFE65100)
 private val WindowColor = Color(0xFF7C4DFF)
 private val PerspectiveColor = Color(0xFFFFC107)
 private val GuideColor = Color(0xFFD81B60)
+internal val BelowColor = Color(0xFFFF9F43)
 private val LooseEndColor = Color(0xFFFF6D00)
 private val SnapReach = 16.dp
 private val HandleReach = 28.dp
@@ -151,6 +157,8 @@ internal fun FloorPlanCanvas(
     selectedOpening: Int?,
     pick: OpeningPick?,
     rooms: RoomLayer?,
+    /** The walls of the floor below, in the place where they are under this one. */
+    below: List<PixelSegment>,
     onLayout: (PlanLocator) -> Unit,
     onTap: (PlanTouch) -> Unit
 ) {
@@ -232,6 +240,8 @@ internal fun FloorPlanCanvas(
                 val selected = room == rooms.selected
                 drawPath(frame.path(room), if (selected) Lime.copy(alpha = .55f) else WallColor.copy(alpha = .14f))
             }
+            // Under everything else, a little wider, so that they show around the walls of this floor.
+            below.forEach { drawLine(BelowColor.copy(alpha = .75f), frame.offset(it.start), frame.offset(it.end), 10 * unit, StrokeCap.Round) }
             val refA = floor.referenceStart
             val refB = floor.referenceEnd
             if (refA != null && refB != null) {
@@ -272,11 +282,6 @@ internal fun FloorPlanCanvas(
                 if (index > 0) line(PerspectiveColor, perspectiveCorners[index - 1], point, 2f)
             }
             if (perspectiveCorners.size == 4) line(PerspectiveColor, perspectiveCorners[3], perspectiveCorners[0], 2f)
-            floor.alignmentPoint?.let { dot(Color(0xFFE91E63), it) }
-            floor.secondAlignmentPoint?.let { second ->
-                dot(Color(0xFF00BCD4), second)
-                floor.alignmentPoint?.let { line(Color(0xFF00BCD4), it, second, 2f) }
-            }
             handles?.guides?.forEach { (from, to) ->
                 line(GuideColor, from, to, 1.5f, PathEffect.dashPathEffect(floatArrayOf(6 * unit, 5 * unit)))
             }

@@ -58,8 +58,9 @@ internal class PlanAnalysis(private val scope: CoroutineScope, private val read:
                 if (editor.floor != floor) return@launch
                 if (found == null) editor.message = NOTHING_FOUND
                 else if (editor.edit(found)) {
-                    editor.open(PlanTool.MODEL)
-                    editor.message = PlanRecognition.summary(found, photo.coloured,
+                    editor.openPlan(then = PlanTool.MODEL)
+                    // The question about the front of the building is what matters while it is there.
+                    if (editor.tool == PlanTool.MODEL) editor.message = PlanRecognition.summary(found, photo.coloured,
                         written = !found.scaleEstimated && (floor.scaleEstimated || !floor.calibrated))
                 }
             } catch (e: CancellationException) { throw e }

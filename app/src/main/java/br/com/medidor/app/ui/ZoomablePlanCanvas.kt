@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +37,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import br.com.medidor.app.domain.PixelSegment
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanOpening
 import br.com.medidor.app.domain.PlanPoint
@@ -78,6 +80,9 @@ internal class PlanViewState {
     fun screen(point: PlanPoint): Offset? = locator?.screen(point)
 }
 
+/** One finger over the plan moves something else than the plan, in pixels of the image. */
+internal class PlanSlide(val onSlide: (Offset) -> Unit, val onEnd: () -> Unit)
+
 /**
  * The bitmap AND annotation overlay share one graphics layer. A local tap
  * passes through the layer's inverse transform, keeping point picking exact
@@ -100,9 +105,12 @@ internal fun PlanViewer(
     selectedOpening: Int? = null,
     pick: OpeningPick? = null,
     rooms: RoomLayer? = null,
+    below: List<PixelSegment> = emptyList(),
     oneFingerPan: Boolean = false,
+    slide: PlanSlide? = null,
     onTap: (PlanTouch) -> Unit
 ) {
+    val currentSlide by rememberUpdatedState(slide)
     Box(
         modifier.clipToBounds().onSizeChanged(state::resize).onGloballyPositioned { state.visible = it.boundsInRoot() }
             .pointerInput(state) {
@@ -118,17 +126,21 @@ internal fun PlanViewer(
                     } while (event.changes.any { it.pressed })
                 }
             }
-            .pointerInput(state, oneFingerPan) {
+            .pointerInput(state, oneFingerPan, slide != null) {
+                fun moved(position: Offset, by: Offset) = currentSlide?.onSlide?.invoke(by / state.scale) ?: state.move(position, 1f, by)
                 if (oneFingerPan) awaitEachGesture {
-                    // A corner being dragged has already claimed the touch.
-                    val down = awaitFirstDown()
+                    // The plan takes every touch in case it is a tap. A corner or door being dragged claims the movement itself.
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     val start = awaitTouchSlopOrCancellation(down.id) { change, over ->
                         change.consume()
-                        state.move(change.position, 1f, over)
+                        moved(change.position, over)
                     }
-                    if (start != null) drag(start.id) { change ->
-                        state.move(change.position, 1f, change.positionChange())
-                        change.consume()
+                    if (start != null) {
+                        drag(start.id) { change ->
+                            moved(change.position, change.positionChange())
+                            change.consume()
+                        }
+                        currentSlide?.onEnd?.invoke()
                     }
                 }
             }
@@ -144,7 +156,7 @@ internal fun PlanViewer(
         ) {
             FloorPlanCanvas(
                 bitmap, floor, pending, perspectiveCorners, showLines, showMeasurements,
-                state.viewport.zoom, handles, draftOpening, selectedOpening, pick, rooms, { state.locator = it }, onTap
+                state.viewport.zoom, handles, draftOpening, selectedOpening, pick, rooms, below, { state.locator = it }, onTap
             )
         }
     }

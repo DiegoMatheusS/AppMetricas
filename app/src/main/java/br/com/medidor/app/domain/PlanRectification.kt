@@ -84,67 +84,29 @@ object PlanFloorPose {
         val center = FloorPlanMath.worldPointMeters(floor, PlanPoint(.5f, .5f)) ?: return null
         return (world.first - center.first) to (world.second - center.second)
     }
-}
 
-data class AlignmentPose(
-    val offsetXMeters: Double,
-    val offsetYMeters: Double,
-    val rotationDegrees: Double,
-    val landmarkDifferenceMeters: Double
-)
-
-/**
- * One landmark: translation with CURRENT rotations (cannot infer rotation).
- * Two sufficiently separated corresponding landmarks: rotation and translation.
- * Never claims that a mismatched scale has been fixed by a rotation.
- */
-object PlanLandmarkAlignment {
-    fun suggestedOffset(base: PlanFloor, upper: PlanFloor): Pair<Double, Double>? {
-        val a = base.alignmentPoint ?: return null
-        val b = upper.alignmentPoint ?: return null
-        if (!base.rotationDegrees.isFinite() || !upper.rotationDegrees.isFinite()) return null
-        val aLocal = PlanFloorPose.localMeters(base, a) ?: return null
-        val bLocal = PlanFloorPose.localMeters(upper, b) ?: return null
-        val aRotated = PlanFloorPose.rotate(aLocal.first, aLocal.second, base.rotationDegrees)
-        val bRotated = PlanFloorPose.rotate(bLocal.first, bLocal.second, upper.rotationDegrees)
-        val x = aRotated.first + base.offsetXMeters - bRotated.first
-        val y = aRotated.second + base.offsetYMeters - bRotated.second
-        return if (x.isFinite() && y.isFinite()) x to y else null
+    /** Where a point of [floor] is in the project, with y going down as in its image. */
+    fun worldMeters(floor: PlanFloor, point: PlanPoint): Pair<Double, Double>? {
+        val (x, y) = localMeters(floor, point) ?: return null
+        val (across, down) = rotate(x, y, floor.rotationDegrees)
+        return across + floor.offsetXMeters to down + floor.offsetYMeters
     }
 
-    fun suggestedPose(base: PlanFloor, upper: PlanFloor): AlignmentPose? {
-        val a0 = base.alignmentPoint ?: return null
-        val a1 = base.secondAlignmentPoint ?: return null
-        val b0 = upper.alignmentPoint ?: return null
-        val b1 = upper.secondAlignmentPoint ?: return null
-        if (!base.rotationDegrees.isFinite() || !base.offsetXMeters.isFinite() ||
-            !base.offsetYMeters.isFinite()) return null
-        val base0 = PlanFloorPose.localMeters(base, a0) ?: return null
-        val base1 = PlanFloorPose.localMeters(base, a1) ?: return null
-        val upper0 = PlanFloorPose.localMeters(upper, b0) ?: return null
-        val upper1 = PlanFloorPose.localMeters(upper, b1) ?: return null
-        val ax = base1.first - base0.first
-        val ay = base1.second - base0.second
-        val bx = upper1.first - upper0.first
-        val by = upper1.second - upper0.second
-        val aDistance = hypot(ax, ay)
-        val bDistance = hypot(bx, by)
-        // Close points make inferred rotation extremely unstable.
-        if (aDistance < .5 || bDistance < .5) return null
-        val mismatch = kotlin.math.abs(aDistance - bDistance)
-        // Different scale needs recalibration, not rotation.
-        if (mismatch / kotlin.math.max(aDistance, bDistance) > .08) return null
-        val baseAngle = kotlin.math.atan2(ay, ax)
-        val upperAngle = kotlin.math.atan2(by, bx)
-        val theta = PlanFloorPose.normalizeDegrees(
-            base.rotationDegrees + Math.toDegrees(baseAngle - upperAngle)
-        )
-        val baseRotated = PlanFloorPose.rotate(base0.first, base0.second, base.rotationDegrees)
-        val upperRotated = PlanFloorPose.rotate(upper0.first, upper0.second, theta)
-        val x = baseRotated.first + base.offsetXMeters - upperRotated.first
-        val y = baseRotated.second + base.offsetYMeters - upperRotated.second
-        return if (x.isFinite() && y.isFinite()) {
-            AlignmentPose(x, y, theta, mismatch)
-        } else null
+    /** The walls of [other] in pixels of the image of [floor], where they are under or over it. Some can be outside. */
+    internal fun seenFrom(floor: PlanFloor, other: PlanFloor): List<PixelSegment> {
+        val pixelsPerMeter = FloorPlanMath.pixelsPerMeter(floor) ?: return emptyList()
+        fun seen(point: PlanPoint): PlanPixel? {
+            val (x, y) = worldMeters(other, point) ?: return null
+            val (across, down) = rotate(x - floor.offsetXMeters, y - floor.offsetYMeters, -floor.rotationDegrees)
+            return PlanPixel(floor.imageWidth / 2.0 + across * pixelsPerMeter, floor.imageHeight / 2.0 + down * pixelsPerMeter)
+        }
+        return other.walls.mapNotNull { PixelSegment(seen(it.start) ?: return@mapNotNull null, seen(it.end) ?: return@mapNotNull null) }
+    }
+
+    /** [floor] after the plan under it was dragged by [across] and [down] pixels of the image of [floor]. */
+    fun slid(floor: PlanFloor, across: Double, down: Double): PlanFloor {
+        val pixelsPerMeter = FloorPlanMath.pixelsPerMeter(floor) ?: return floor
+        val (x, y) = rotate(across / pixelsPerMeter, down / pixelsPerMeter, floor.rotationDegrees)
+        return floor.copy(offsetXMeters = floor.offsetXMeters - x, offsetYMeters = floor.offsetYMeters - y)
     }
 }

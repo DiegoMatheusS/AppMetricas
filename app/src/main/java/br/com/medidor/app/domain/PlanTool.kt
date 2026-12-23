@@ -12,8 +12,8 @@ enum class PlanTool(val title: String) {
     RECOGNIZE("Analisar planta"),
     PERSPECTIVE("Corrigir perspectiva"),
     FLOORS("Andares"),
-    FIRST_LANDMARK("Ponto de alinhamento 1"),
-    SECOND_LANDMARK("Ponto de alinhamento 2"),
+    FRONT("Frente da casa"),
+    POSITION("Posição"),
     PROJECT("Projeto");
 
     /** [reason] tells why another tool was opened instead of the requested one. */
@@ -32,7 +32,7 @@ enum class PlanTool(val title: String) {
             target in listOf(PLAN, FLOORS, PROJECT) -> Choice(target)
             target == MODEL && floor.walls.isNotEmpty() -> Choice(target)
             floor.imageFile == null -> Choice(PLAN, "Escaneie ou importe a planta deste andar para começar.")
-            target in listOf(RECOGNIZE, SCALE, PERSPECTIVE, FIRST_LANDMARK, SECOND_LANDMARK) -> Choice(target)
+            target in listOf(RECOGNIZE, SCALE, PERSPECTIVE) -> Choice(target)
             target != DRAW && floor.walls.isEmpty() ->
                 Choice(RECOGNIZE, "Toque em Analisar planta e o app encontra as paredes, portas e janelas.")
             !floor.calibrated -> Choice(SCALE,

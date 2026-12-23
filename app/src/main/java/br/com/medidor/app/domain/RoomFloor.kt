@@ -34,7 +34,7 @@ object RoomFloor {
         val longest = room.walls.maxBy { (a, b) -> a.distanceTo(b) }
         val drawn = floor.copy(
             imageFile = null, imageWidth = imageWidth, imageHeight = imageHeight, sheetWidthCm = null, scaleEstimated = false,
-            alignmentPoint = null, secondAlignmentPoint = null, openings = emptyList(), roomNames = emptyList(),
+            front = null, openings = emptyList(), roomNames = emptyList(),
             knownMeters = longest.first.distanceTo(longest.second),
             referenceStart = place(longest.first), referenceEnd = place(longest.second),
             wallHeightMeters = (room.height * 100).roundToInt() / 100.0,

@@ -1,50 +1,34 @@
 package br.com.medidor.app.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import br.com.medidor.app.domain.DoorLeaf
 import br.com.medidor.app.domain.FloorPlanMath
-import br.com.medidor.app.domain.OpeningModel
 import br.com.medidor.app.domain.OpeningPiece
 import br.com.medidor.app.domain.OpeningType
 import br.com.medidor.app.domain.PlanFloor
@@ -52,10 +36,6 @@ import br.com.medidor.app.domain.PlanOpening
 import br.com.medidor.app.domain.hingeSwapped
 import br.com.medidor.app.domain.sideSwapped
 import br.com.medidor.app.domain.typeSwapped
-
-private val OnDock = Color(0xFFEAF3EC)
-private val WallStub = Color(0xFF14AD9C)
-private val PaletteHeight = 76.dp
 
 /** Sizes of an opening as they are being typed, until they are applied. */
 @Stable
@@ -79,9 +59,9 @@ private class OpeningDraft(private val floor: PlanFloor, private val opening: Pl
     private fun number(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
 }
 
-/** Pieces to drag to the walls, and what can change in the one that is selected on the plan. */
+/** What can change in the door or window that is selected on the plan. The new ones are in [PiecePanel]. */
 @Composable
-internal fun OpeningPanel(editor: PlanEditorState, hand: OpeningHand, view: PlanViewState) {
+internal fun OpeningPanel(editor: PlanEditorState, hand: OpeningHand) {
     val floor = editor.floor
     val selected = hand.selected(floor)
     val door = selected?.takeIf { it.type == OpeningType.DOOR }
@@ -94,16 +74,9 @@ internal fun OpeningPanel(editor: PlanEditorState, hand: OpeningHand, view: Plan
             draft = null
         }
     }
-    // Without the panel nothing says when the finger leaves the screen.
-    DisposableEffect(hand) { onDispose(hand::release) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // The sizes take the place of the pieces, so that the plan above stays still.
-        Row(Modifier.height(PaletteHeight), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-            draft?.let { OpeningSizes(it, withSill = door == null) } ?: OpeningModel.entries.forEach { model ->
-                PaletteTile(model, hand.armed == model, Modifier.weight(1f), onTap = { hand.arm(model); editor.message = null },
-                    onTake = { hand.take(model, it); editor.message = null }, onMove = hand::move,
-                    onDrop = { editor.drop(hand, view) }, onCancel = hand::release)
-            }
+        draft?.let { typed ->
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { OpeningSizes(typed, withSill = door == null) }
         }
         MeasurementToolRow(listOf(
             MeasureAction("Espelhar", "Trocar o lado da dobradiça", MeasureIcon.SWAP,
@@ -123,48 +96,6 @@ internal fun OpeningPanel(editor: PlanEditorState, hand: OpeningHand, view: Plan
             },
             MeasureAction("Desfazer", icon = MeasureIcon.UNDO, enabled = editor.walls.canUndo) { editor.edit(editor.walls.undo(floor)) }
         ), columns = 6)
-    }
-}
-
-/** A tap chooses the piece for the next touch on the plan; dragging takes it straight to a wall. */
-@Composable
-private fun PaletteTile(
-    model: OpeningModel, armed: Boolean, modifier: Modifier, onTap: () -> Unit, onTake: (Offset) -> Unit,
-    onMove: (Offset, Offset) -> Unit, onDrop: () -> Unit, onCancel: () -> Unit
-) {
-    val take by rememberUpdatedState(onTake)
-    val move by rememberUpdatedState(onMove)
-    val drop by rememberUpdatedState(onDrop)
-    val cancel by rememberUpdatedState(onCancel)
-    var place by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val ink = if (armed) Color(0xFF14251F) else OnDock
-    Surface(onClick = onTap, shape = RoundedCornerShape(11.dp), color = if (armed) Color(0xFFC0F565) else Color(0xFF26392E),
-        contentColor = ink, modifier = modifier.height(PaletteHeight).semantics { contentDescription = model.description }
-            .onGloballyPositioned { place = it }
-            .pointerInput(model) {
-                var start = Offset.Zero
-                fun root(position: Offset) = place?.takeIf { it.isAttached }?.localToRoot(position) ?: position
-                detectDragGestures(
-                    onDragStart = { start = root(it); take(start) },
-                    onDragEnd = { drop() }, onDragCancel = { cancel() }
-                ) { change, _ ->
-                    change.consume()
-                    move(root(change.position), start)
-                }
-            }) {
-        Column(Modifier.fillMaxSize().padding(2.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Canvas(Modifier.size(50.dp, 46.dp)) {
-                val double = model.piece.leaf == DoorLeaf.DOUBLE
-                val width = (if (double) 38 else 30).dp.toPx()
-                val low = if (model.piece.leaf == DoorLeaf.SLIDING || model.piece.type == OpeningType.WINDOW) size.height / 2 else size.height * .84f
-                val from = Offset((size.width - width) / 2, low)
-                val to = from + Offset(width, 0f)
-                drawLine(if (armed) ink else WallStub, Offset(0f, low), from, 5.dp.toPx())
-                drawLine(if (armed) ink else WallStub, to, Offset(size.width, low), 5.dp.toPx())
-                openingSymbol(model.piece.type, model.piece.swing, from, to, ink, 1.8f.dp.toPx())
-            }
-            Text(model.label, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
     }
 }
 
@@ -214,7 +145,7 @@ internal fun openingHint(floor: PlanFloor, hand: OpeningHand, view: PlanViewStat
         held != null -> "Leve até uma parede. Perto dela, encaixa sozinha."
         hand.armed != null -> "Toque na parede onde ela fica, ou arraste até lá."
         opening != null -> "${opening.type.label} de ${formatMeters(opening.widthMeters)} m. Segure nela para tirar da parede e mover."
-        else -> "Arraste uma porta ou janela até a parede. Para mover uma que já está na planta, segure nela."
+        else -> "Arraste uma peça até a parede. Para mover uma já colocada, segure nela."
     }
 }
 

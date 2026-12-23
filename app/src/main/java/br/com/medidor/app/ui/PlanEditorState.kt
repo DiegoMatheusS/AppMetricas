@@ -10,13 +10,16 @@ import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.data.ArchitectProjectManager
 import br.com.medidor.app.domain.ArchitectPlan
 import br.com.medidor.app.domain.PlanFloor
+import br.com.medidor.app.domain.PlanFloorPose
 import br.com.medidor.app.domain.PlanPoint
 import br.com.medidor.app.domain.PlanRoom
 import br.com.medidor.app.domain.PlanRooms
 import br.com.medidor.app.domain.PlanSheetGeometry
+import br.com.medidor.app.domain.PlanSide
 import br.com.medidor.app.domain.PlanSize
 import br.com.medidor.app.domain.PlanTool
 import br.com.medidor.app.domain.SheetSize
+import br.com.medidor.app.domain.StoreyFit
 import br.com.medidor.app.domain.WallSession
 import br.com.medidor.app.domain.WallStep
 
@@ -42,7 +45,11 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
 
     var tool by mutableStateOf(PlanTool.starting(floor)); private set
 
+    /** The floor being put over the one below it, while the front of the building is asked on both. */
+    var joining by mutableStateOf<Int?>(null); private set
+
     fun open(target: PlanTool) {
+        joining = null
         val choice = PlanTool.open(target, floor)
         tool = choice.tool
         message = choice.reason
@@ -103,18 +110,78 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
             else PlanSize.corrected(floor, start, end, meters)
         if (next == null) message = "Toque nas duas pontas da medida, afastadas uma da outra."
         else if (edit(next)) {
+            joinAgain()
             open(if (next.walls.isEmpty()) PlanTool.DRAW else PlanTool.MODEL)
             if (next.walls.isNotEmpty()) message = "Tamanho ajustado."
         }
     }
 
-    fun setLandmark(point: PlanPoint) {
-        val next = if (tool == PlanTool.FIRST_LANDMARK) floor.copy(alignmentPoint = point)
-            else floor.copy(secondAlignmentPoint = point)
-        if (edit(next)) {
-            open(PlanTool.FLOORS)
-            message = "Ponto marcado em ${floor.title}. Marque o mesmo ponto nos outros andares."
-        }
+    /** The next step after the walls of a floor are known: its place over the floor below, or [then]. */
+    fun openPlan(then: PlanTool = PlanTool.starting(floor)) {
+        if (floorIndex > 0 && floor.walls.isNotEmpty() && floor.front == null) return join()
+        joinAgain()
+        open(then)
+    }
+
+    /** Floors that were already joined have to meet again after the walls or the size of one of them changed. */
+    private fun joinAgain() {
+        StoreyFit.stack(project.floors, floorIndex.coerceAtLeast(1))?.let { save(project.copy(floors = it.floors)) }
+    }
+
+    /** Puts a floor over the one below it, asking first where the front of the building is on the plans that do not tell. */
+    fun join(index: Int = floorIndex) {
+        if (index !in 1..project.floors.lastIndex) return
+        val without = listOf(index - 1, index).firstOrNull { project.floors[it].walls.isEmpty() }
+        val missing = listOf(index - 1, index).firstOrNull { project.floors[it].front == null }
+        if (without != null) {
+            chooseFloor(without)
+            open(PlanTool.RECOGNIZE)
+            message = "Analise a planta do ${floor.title} para juntar os andares."
+        } else if (missing != null) askFront(missing, index) else place(index)
+    }
+
+    /** [upper] is the floor that takes its place once the front of [index] is known. */
+    fun askFront(index: Int = floorIndex, upper: Int = index.coerceAtLeast(1)) {
+        chooseFloor(index)
+        open(PlanTool.FRONT)
+        joining = upper.takeIf { it <= project.floors.lastIndex }
+    }
+
+    /** To move this floor over the one below, once it has a place there. */
+    fun openPosition() {
+        if (floor.front == null || project.floors[floorIndex - 1].front == null) join() else open(PlanTool.POSITION)
+    }
+
+    fun markFront(side: PlanSide) {
+        val upper = joining
+        if (!edit(floor.copy(front = side))) return
+        if (upper != null) join(upper) else open(PlanTool.MODEL)
+    }
+
+    private fun place(index: Int) {
+        val estimated = project.floors[index].scaleEstimated
+        val result = StoreyFit.stack(project.floors, index) ?: return
+        if (!save(project.copy(floors = result.floors, selectedFloor = index))) return
+        val below = project.floors[index - 1].title
+        open(if (result.sure) PlanTool.MODEL else PlanTool.POSITION)
+        message = if (result.sure) "${floor.title} encaixado nas paredes do $below." +
+                if (estimated && !floor.scaleEstimated) " O tamanho veio delas." else ""
+            else "Poucas paredes iguais: alinhei pela frente. Arraste até as linhas laranja, do $below, ficarem no lugar."
+    }
+
+    /** The plan of the floor below was dragged by [across] and [down] pixels of the image of this one. */
+    fun slideBelow(across: Double, down: Double) {
+        val below = project.floors.getOrNull(floorIndex - 1) ?: return
+        edit(StoreyFit.snapped(below, PlanFloorPose.slid(floor, across, down)))
+    }
+
+    /** A quarter of a turn, for a front that was marked on the wrong side. */
+    fun turnOverBelow() {
+        val sides = PlanSide.entries
+        val next = floor.copy(front = sides[((floor.front ?: PlanSide.BOTTOM).ordinal + sides.size - 1) % sides.size])
+        val floors = project.floors.toMutableList().apply { set(floorIndex, next) }
+        val result = StoreyFit.fit(floors, floorIndex) ?: return
+        if (save(project.copy(floors = result.floors))) message = null
     }
 
     fun chooseFloor(index: Int) {
@@ -123,16 +190,30 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
 
     /** [copy] repeats the walls and image of the current floor on the new one. */
     fun addFloor(copy: Boolean) {
-        val title = "Andar ${project.floors.size + 1}"
-        val next = if (copy) floor.copy(title = title) else PlanFloor(title)
-        show(project.copy(floors = project.floors + next, selectedFloor = project.floors.size))
+        val next = project.nextFloor()
+        show(project.copy(floors = project.floors + if (copy) floor.copy(title = next.title) else next, selectedFloor = project.floors.size))
+    }
+
+    /** False when the plan of the last floor still has to be analyzed: the next one stands on its walls. */
+    fun canAddFloor(): Boolean {
+        val top = project.floors.last()
+        if (top.walls.isNotEmpty()) return true
+        chooseFloor(project.floors.lastIndex)
+        open(PlanTool.starting(top))
+        message = "Primeiro ${if (top.imageFile == null) "traga" else "analise"} a planta do ${top.title}. O próximo andar fica sobre as paredes dele."
+        return false
+    }
+
+    fun deleteFloor() {
+        if (project.floors.size < 2) return
+        val floors = project.floors.filterIndexed { index, _ -> index != floorIndex }
+        show(project.copy(floors = floors, selectedFloor = floorIndex.coerceAtMost(floors.lastIndex)))
     }
 
     /** The scale, the walls and everything marked over the previous image no longer apply. */
     fun replaceImage(image: Bitmap, sheet: SheetSize? = null) {
         val name = storage.saveImage(image)
-        if (edit(PlanSheetGeometry.replaceImage(floor, name, image.width, image.height, sheet)))
-            open(PlanTool.starting(floor))
+        if (edit(PlanSheetGeometry.replaceImage(floor, name, image.width, image.height, sheet))) openPlan()
     }
 
     private fun damageWarning(): String? = if (storage.isIntact()) null
@@ -156,8 +237,11 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         marks = emptyList()
         roomPoint = null
         message = null
-        // Browsing floors or projects should not close the panel being used for it.
-        if (tool != PlanTool.FLOORS && tool != PlanTool.PROJECT) tool = PlanTool.starting(floor)
+        joining = null
+        // Browsing floors or projects should not close the panel being used for it, nor the tool that works on every floor.
+        val stays = tool in setOf(PlanTool.FLOORS, PlanTool.PROJECT, PlanTool.MODEL, PlanTool.OPENINGS, PlanTool.ROOMS) &&
+            PlanTool.open(tool, floor).tool == tool
+        if (!stays) tool = PlanTool.starting(floor)
     }
 
     private fun save(next: PlanFloor) =
