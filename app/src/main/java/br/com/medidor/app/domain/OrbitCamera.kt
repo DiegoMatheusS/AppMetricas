@@ -1,7 +1,6 @@
 package br.com.medidor.app.domain
 
 import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -44,8 +43,10 @@ internal class OrbitCamera(yaw: Double, elevation: Double, private val center: P
 internal class ModelBounds(private val points: List<Point3d>) {
     val center: Point3d
     val radius: Double
-    /** The longer side of the space that the points take on the ground. */
-    val groundSide: Double
+    /** Sides of the space that the points take on the ground, across and along the plan. */
+    val width: Double
+    val depth: Double
+    val groundSide get() = maxOf(width, depth)
 
     init {
         require(points.isNotEmpty())
@@ -56,7 +57,8 @@ internal class ModelBounds(private val points: List<Point3d>) {
             val z = it.z - center.z
             sqrt(x * x + y * y + z * z)
         }
-        groundSide = max(length { it.x }, length { it.y })
+        width = length { it.x }
+        depth = length { it.y }
     }
 
     private fun length(value: (Point3d) -> Double) = points.maxOf(value) - points.minOf(value)

@@ -12,7 +12,7 @@ import androidx.lifecycle.lifecycleScope
 import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.domain.ArPlacementMath
 import br.com.medidor.app.domain.ArchitectPlan
-import br.com.medidor.app.domain.ModelScale
+import br.com.medidor.app.domain.ModelPlacement
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanImageFeatures
 import br.com.medidor.app.domain.PlanModel
@@ -44,39 +44,32 @@ internal class ArchitectArActivity : ArCameraActivity<ArchitectArRenderer>() {
     private val sheetImage by lazy { ArchitectPlanStore(applicationContext).readImage(floor.imageFile) }
     private val sheetIsSparse by lazy { sheetImage?.let(::isSparse) == true }
     private var building: Job? = null
-    /** Chosen by the person; until then the model gets the scale that fits on a table. */
-    private var scaleChosen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         plan = ArchitectPlanStore(applicationContext).load()
         val hasSheet = PlanModel.hasSheet(plan)
         state = ModelArState(hasSheet && intent.getBooleanExtra(EXTRA_ON_PAPER, false), floor.sheetWidthCm ?: A4_WIDTH_CM)
-        createCamera("Câmera da maquete em AR", ArchitectArRenderer(::displayRotation) { frame ->
+        createCamera("Câmera da maquete em AR", ArchitectArRenderer(::displayRotation, publish = { frame ->
             runOnUiThread { if (running) state.frame = if (state.onPaper && !frame.placed && sheetIsSparse) frame.copy(
                 message = frame.message + " A planta tem poucos traços e pode demorar a ser reconhecida.") else frame }
-        })
+        }, onMoved = { right, near -> runOnUiThread { stand(state.placement.moved(right, near)) } }))
         useDarkBars(window.decorView)
         val actions = ModelArActions(
             onBack = ::finish,
-            onMode = { onPaper ->
-                if (state.onPaper != onPaper) {
-                    state.onPaper = onPaper
-                    restart()
-                }
-            },
+            onMode = ::choose,
             onPaperWidth = {
                 state.paperWidthCm = it
                 restart()
             },
             onPlace = { onRenderer { place() } },
-            onPickUp = { onRenderer { release() } },
-            onTurn = { degrees -> onRenderer { turn(degrees) } },
-            onScale = {
-                state.denominator = it
-                scaleChosen = true
-                resize()
-            }
+            onPickUp = {
+                onRenderer { release() }
+                state.ground?.let { stand(standing(state.placement.isRealSize, it)) }
+            },
+            onAdjust = ::stand,
+            onDrag = { from, to -> onRenderer { drag(from.x, from.y, to.x, to.y) } },
+            onNudge = { right, near -> onRenderer { nudge(right, near) } }
         )
         setContent {
             MedidorTheme {
@@ -86,6 +79,24 @@ internal class ArchitectArActivity : ArCameraActivity<ArchitectArRenderer>() {
             }
         }
         build()
+    }
+
+    private fun choose(mode: ModelArMode) {
+        val onPaper = mode == ModelArMode.ON_PAPER
+        if (!onPaper) state.ground?.let { stand(standing(mode == ModelArMode.REAL_SIZE, it)) }
+        if (state.onPaper != onPaper) {
+            state.onPaper = onPaper
+            restart()
+        }
+    }
+
+    private fun standing(realSize: Boolean, ground: Pair<Double, Double>) = ground.let { (width, depth) ->
+        if (realSize) state.placement.realSize(depth) else state.placement.miniature(maxOf(width, depth))
+    }
+
+    private fun stand(placement: ModelPlacement) {
+        state.placement = placement
+        onRenderer { stand(placement) }
     }
 
     private fun restart() {
@@ -106,26 +117,29 @@ internal class ArchitectArActivity : ArCameraActivity<ArchitectArRenderer>() {
                 state.problem = "Marque a escala e as paredes da planta para ver a maquete."
                 return@launch
             }
-            if (!onPaper && !scaleChosen) state.denominator = ModelScale.forTable(model.bounds().groundSide)
             onRenderer { show(model, onPaper) }
-            resize()
+            if (onPaper) {
+                val size = ArPlacementMath.imageModelScale(state.paperWidthCm / 100, floor) ?: return@launch
+                onRenderer { fitSheet(size.toFloat()) }
+            } else {
+                val first = state.ground == null
+                val ground = model.bounds().let { it.width to it.depth }
+                state.ground = ground
+                stand(if (first) standing(realSize = false, ground) else state.placement)
+            }
         }
     }
 
-    private fun resize() {
-        val size = if (state.onPaper) ArPlacementMath.imageModelScale(state.paperWidthCm / 100, floor) ?: return
-            else 1.0 / state.denominator
-        onRenderer { resize(size.toFloat()) }
-    }
-
     override fun configure(session: Session, config: Config): Boolean {
+        // The depth shows a table before its plane is recognised, and even without any texture on it.
+        if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) config.depthMode = Config.DepthMode.AUTOMATIC
         if (!state.onPaper) return true
         val image = sheetImage
         if (image == null) state.problem = "Não encontrei a imagem da planta. Escaneie a folha de novo."
         else try {
             config.augmentedImageDatabase = AugmentedImageDatabase(session).apply { addSheet(image) }
         } catch (_: ImageInsufficientQualityException) {
-            state.problem = "A planta tem poucos traços para ser reconhecida pela câmera. Use Mesa ou chão."
+            state.problem = "A planta tem poucos traços para ser reconhecida pela câmera. Use Miniatura."
         }
         return true
     }
