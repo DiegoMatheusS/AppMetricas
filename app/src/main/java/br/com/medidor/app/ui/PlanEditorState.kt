@@ -179,9 +179,13 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         if (!save(project.copy(floors = result.floors, selectedFloor = index))) return
         val below = project.floors[index - 1].title
         open(if (result.sure) PlanTool.MODEL else PlanTool.POSITION)
-        message = if (result.sure) "${floor.title} encaixado nas paredes do $below." +
+        message = when {
+            result.turned -> "${floor.title} encaixado nas paredes do $below, com a frente do mesmo lado."
+            result.sure -> "${floor.title} encaixado nas paredes do $below." +
                 if (estimated && !floor.scaleEstimated) " O tamanho veio delas." else ""
-            else "Poucas paredes iguais: alinhei pela frente. Arraste até as linhas laranja, do $below, ficarem no lugar."
+            else -> "Poucas paredes iguais: alinhei pela frente${if (estimated) ", no tamanho do $below" else ""}. " +
+                "Arraste até as linhas laranja, do $below, ficarem no lugar."
+        }
     }
 
     /** The plan of the floor below was dragged by [across] and [down] pixels of the image of this one. */
@@ -195,7 +199,7 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         val sides = PlanSide.entries
         val next = floor.copy(front = sides[((floor.front ?: PlanSide.BOTTOM).ordinal + sides.size - 1) % sides.size])
         val floors = project.floors.toMutableList().apply { set(floorIndex, next) }
-        val result = StoreyFit.fit(floors, floorIndex) ?: return
+        val result = StoreyFit.fit(floors, floorIndex, exactFront = true) ?: return
         if (save(project.copy(floors = result.floors))) message = null
     }
 
@@ -259,8 +263,10 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         if (!stays) tool = PlanTool.starting(floor)
     }
 
-    private fun save(next: PlanFloor) =
-        save(project.copy(floors = project.floors.toMutableList().apply { set(floorIndex, next) }))
+    /** A new measure for the same walls is also about the floors that were joined to this one. */
+    private fun save(next: PlanFloor) = save(project.copy(floors =
+        if (next.walls == floor.walls && next.imageFile == floor.imageFile) StoreyFit.resized(project.floors, floorIndex, next)
+        else project.floors.toMutableList().apply { set(floorIndex, next) }))
 
     private fun save(next: ArchitectPlan): Boolean = try {
         storage.save(next)
