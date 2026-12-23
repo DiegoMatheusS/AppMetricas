@@ -10,6 +10,12 @@ import org.junit.Test
 
 class PieceCountingTest {
     private val counting = PieceCounting()
+    private var search = 0
+
+    private fun count(found: List<Piece>): List<Piece> {
+        counting.update(found, ++search)
+        return counting.counted()
+    }
 
     private fun box(x: Double, y: Double, width: Double, height: Double, tone: Int = 200, filled: Double = 1.0, contrast: Double = 120.0) = Piece(
         listOf(PlanPixel(x, y), PlanPixel(x + width, y), PlanPixel(x + width, y + height), PlanPixel(x, y + height)),
@@ -22,7 +28,7 @@ class PieceCountingTest {
     private val clips = listOf(box(20.0, 20.0, 60.0, 20.0, filled = .4), box(120.0, 20.0, 55.0, 19.0, filled = .45), box(20.0, 90.0, 20.0, 62.0, filled = .38))
 
     @Test fun everythingCountsUntilAPieceIsChosen() {
-        assertEquals(4, counting.update(clips + disc(200.0, 200.0, 15.0)).size)
+        assertEquals(4, count(clips + disc(200.0, 200.0, 15.0)).size)
         assertFalse(counting.filtering)
     }
 
@@ -31,9 +37,9 @@ class PieceCountingTest {
         val dirt = box(100.0, 100.0, 12.0, 4.0, tone = 150, filled = .5, contrast = 45.0)
         val dark = box(100.0, 150.0, 60.0, 20.0, tone = 20, filled = .4)
         val all = clips + coin + dirt + dark
-        counting.update(all)
+        count(all)
         assertTrue(counting.choose(PlanPixel(50.0, 30.0), 5.0))
-        assertEquals(clips.map { it.center }.toSet(), counting.update(all).map { it.center }.toSet())
+        assertEquals(clips.map { it.center }.toSet(), count(all).map { it.center }.toSet())
     }
 
     @Test fun touchingARedPieceOnAnUnevenTableCountsOnlyTheRedOnes() {
@@ -45,66 +51,94 @@ class PieceCountingTest {
         paint(12, 15, 0xFFEA2010.toInt())
         paint(66, 42, 0xFFDD2815.toInt())
         paint(20, 50, 0xFF1040EE.toInt())
-        assertEquals(3, counting.update(PieceFinder.find(pixels, width, 80)).size)
+        assertEquals(3, count(PieceFinder.find(pixels, width, 80)).size)
         assertTrue(counting.choose(PlanPixel(18.0, 20.0), 2.0))
-        assertEquals(2, counting.update(PieceFinder.find(pixels, width, 80, counting.sensitivity(45))).size)
+        assertEquals(2, count(PieceFinder.find(pixels, width, 80, counting.sensitivity(45))).size)
         assertFalse(counting.choose(PlanPixel(50.0, 30.0), 2.0))
     }
 
     @Test fun aSmallerPieceOfTheSameShapeIsAnotherKind() {
         val all = listOf(disc(40.0, 40.0, 20.0), disc(120.0, 40.0, 19.0), disc(200.0, 40.0, 11.0))
-        counting.update(all)
+        count(all)
         assertTrue(counting.choose(PlanPixel(40.0, 40.0), 5.0))
-        assertEquals(2, counting.update(all).size)
+        assertEquals(2, count(all).size)
     }
 
     @Test fun theChoiceSurvivesTheCameraMovingCloser() {
-        counting.update(clips)
+        count(clips)
         counting.choose(PlanPixel(50.0, 30.0), 5.0)
         var scale = 1.0
         repeat(12) {
             scale *= 1.12
             val closer = clips.map { clip -> Piece(clip.outline.map { it * scale }, (clip.pixels * scale * scale).toInt(), clip.red, clip.green, clip.blue, clip.contrast) }
-            assertEquals(3, counting.update(closer).size)
+            assertEquals(3, count(closer).size)
         }
     }
 
     @Test fun aFingerCloseToAPieceIsEnough() {
-        counting.update(clips)
+        count(clips)
         assertTrue(counting.choose(PlanPixel(50.0, 44.0), 5.0))
         assertFalse(counting.choose(PlanPixel(50.0, 60.0), 5.0))
     }
 
-    @Test fun twoPartsOfTheSameObjectCountOnce() {
-        val left = box(20.0, 20.0, 18.0, 40.0)
-        val right = box(42.0, 20.0, 18.0, 40.0)
-        counting.update(listOf(left, right))
-        val whole = box(20.0, 20.0, 40.0, 40.0).outline
-        counting.waiting.forEach { counting.learn(it, PieceLook.PartOf(whole)) }
-        // The camera moved a little since the closer look.
-        val by = PlanPixel(6.0, 3.0)
-        val counted = counting.update(listOf(left, right).map { piece -> piece.within(piece.outline.map { it + by }) }).single()
-        assertEquals(1600.0, counted.area, 1.0)
-        assertEquals(PlanPixel(46.0, 43.0), counted.center)
-        assertEquals(0, counting.waiting.size)
+    @Test fun aPieceTheModelFoundIsComparedWithoutContrast() {
+        val found = clips.map { Piece(it.outline, it.pixels, it.red, it.green, it.blue, contrast = null) }
+        count(found + disc(200.0, 200.0, 15.0))
+        counting.choose(found[0])
+        assertEquals(3, count(found + disc(200.0, 200.0, 15.0)).size)
+        assertEquals("Sem contraste conhecido, vale a sensibilidade de sempre", 45, counting.sensitivity(45))
     }
 
-    @Test fun aPieceIsLookedAtOnlyOnce() {
-        counting.update(clips)
-        assertEquals(3, counting.waiting.size)
-        counting.learn(counting.waiting.first(), PieceLook.Confirmed)
-        counting.update(clips)
-        assertEquals(2, counting.waiting.size)
+    @Test fun piecesFollowTheCameraBetweenTwoSearches() {
+        count(clips)
+        val move = PlaneMove(1.0, 0.0, 30.0, 0.0, 1.0, -8.0)
+        counting.move(move, 400, 400)
+        assertEquals(clips.map { move.of(it.center) }.toSet(), counting.counted().map { it.center }.toSet())
+        // Two of them leave the picture on the left.
+        counting.move(PlaneMove(1.0, 0.0, -85.0, 0.0, 1.0, 0.0), 400, 400)
+        assertEquals(1, counting.counted().size)
     }
 
-    @Test fun faintPiecesCountOnlyAfterACloserLook() {
-        counting.chooseFaint(clips[0])
-        assertEquals(0, counting.update(clips).size)
-        counting.learn(counting.waiting.first { it.piece === clips[1] }, PieceLook.Confirmed)
-        counting.learn(counting.waiting.first { it.piece === clips[2] }, PieceLook.Unsure)
-        assertEquals(1, counting.update(clips).size)
+    @Test fun aSearchInProgressDoesNotTakePiecesAway() {
+        count(clips)
+        counting.update(clips.take(1), ++search, complete = false)
+        assertEquals(3, counting.counted().size)
+        // The same search looked at everything and did not find the third one again.
+        counting.update(clips.take(2), search, complete = true)
+        assertEquals(2, counting.counted().size)
+    }
+
+    @Test fun aGroupSeenAtFirstDoesNotHideThePieces() {
+        val pair = listOf(box(20.0, 20.0, 18.0, 40.0), box(42.0, 20.0, 18.0, 40.0))
+        count(pair)
+        val group = box(20.0, 20.0, 40.0, 40.0)
+        counting.update(listOf(group), ++search, complete = false)
+        assertEquals(pair, counting.counted())
+        assertTrue(counting.unsettled)
+        counting.update(listOf(group), search, complete = true)
+        assertEquals(listOf(group), counting.counted())
+        assertFalse(counting.unsettled)
+    }
+
+    @Test fun aSearchMayChangeItsMindAboutWhatItFound() {
+        val whole = box(20.0, 20.0, 40.0, 40.0)
+        counting.update(listOf(box(20.0, 20.0, 18.0, 40.0), box(42.0, 20.0, 18.0, 40.0)), 1, complete = false)
+        counting.update(listOf(whole), 1, complete = false)
+        assertEquals(listOf(whole), counting.counted())
+    }
+
+    @Test fun eachPieceKeepsItsNumber() {
+        val numbers = count(clips).map { it.center }
+        assertEquals(numbers, count(clips.reversed() + disc(10.0, 5.0, 4.0)).take(3).map { it.center })
+    }
+
+    @Test fun theChosenKindIsKeptWhenTheCameraGoesSomewhereElse() {
+        count(clips)
+        counting.choose(clips[0])
+        counting.forget()
+        assertEquals(0, counting.counted().size)
+        assertEquals(3, count(clips + disc(200.0, 200.0, 15.0)).size)
         counting.reset()
-        assertFalse(counting.faint)
-        assertEquals(3, counting.update(clips).size)
+        assertEquals(4, count(clips + disc(200.0, 200.0, 15.0)).size)
     }
 }

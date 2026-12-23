@@ -4,96 +4,101 @@ import kotlin.math.abs
 import kotlin.math.ln
 
 /**
- * Pieces counted while the camera moves. It follows each piece from one picture to the next, so
- * what a closer look learned about it is not lost, and keeps only the ones like the piece chosen
- * by the person. Use it from one thread.
+ * Pieces counted while the camera moves. It follows each piece from one picture to the next and
+ * keeps only the ones like the piece chosen by the person. Use it from one thread.
  */
 internal class PieceCounting {
-    companion object {
-        /** Sensitivity at which even a piece almost of the color of the table appears, together with much that is not a piece. */
-        const val FAINT = 15
+    private companion object {
         /** The chosen piece tells how much the others stand out, with some room for shade. */
-        private const val SHADE = .5
+        const val SHADE = .5
+        const val LEAST_SENSITIVITY = 15
         /** How far a piece may go between two pictures, and how much it may change, relative to its size. */
-        private const val REACH = .5
-        private const val RESIZED = 1.25
+        const val REACH = .5
+        const val RESIZED = 1.25
+        /** What has inside it two pieces smaller than this part of it is a group. */
+        const val PART = .7
         /** Pieces of the same kind, nearer or farther from the camera. */
-        private const val SAME_SIZE = 1.35
+        const val SAME_SIZE = 1.35
     }
 
-    class Seen(val id: Int, val piece: Piece, val look: PieceLook?)
+    /** [search] is the last one that found it. */
+    private class Known(val id: Int, val piece: Piece, val search: Int)
 
-    private var seen = emptyList<Seen>()
+    private var known = emptyList<Known>()
     private var nextId = 0
-    private var sample: Piece? = null
+    /** The last search did not say yet what happened to all the pieces found before it. */
+    var unsettled = false
+        private set
+    /** The chosen piece as it was when the person touched it. */
+    var sample: Piece? = null
+        private set
     /** Follows the size of the counted pieces, which grow when the camera gets closer. */
     private var sampleSize = 0.0
-    /** The chosen piece blends with the table: at this contrast, only what a closer look confirms is a piece. */
-    var faint = false
-        private set
     val filtering get() = sample != null
 
-    /** How the next picture should be searched when the person asked for the [usual] sensitivity. */
+    /** Contrast to look for in the next picture when the [usual] one is this. */
     fun sensitivity(usual: Int): Int {
-        val chosen = sample
-        return if (faint) FAINT else if (chosen == null) usual else minOf(usual, (chosen.contrast * SHADE).toInt()).coerceAtLeast(FAINT)
+        val contrast = sample?.contrast ?: return usual
+        return minOf(usual, (contrast * SHADE).toInt()).coerceAtLeast(LEAST_SENSITIVITY)
     }
 
     /** The chosen piece with the size that the others like it have now. */
     val model: Piece? get() = sample?.scaled(sampleSize)
 
-    /** Pieces that still need a closer look, first the ones that count. */
-    val waiting: List<Seen> get() {
-        val chosen = sample
-        return seen.filter { it.look == null && (!faint || chosen == null || it.piece.looksLike(chosen)) }
-            .sortedByDescending { chosen == null || it.piece.looksLike(chosen) }
-    }
-
     fun reset() {
-        seen = emptyList()
+        forget()
         sample = null
-        faint = false
     }
 
-    /** Takes the pieces [found] in a new picture and answers which ones count. Each one keeps its place in the list. */
-    fun update(found: List<Piece>): List<Piece> {
-        val before = seen.toMutableList()
-        seen = found.sortedBy { it.center.y }.map { piece ->
+    /** The camera went somewhere else; the chosen piece is still the same. */
+    fun forget() {
+        known = emptyList()
+        unsettled = false
+    }
+
+    /**
+     * Takes the pieces [found] until now by a [search]. When it is [complete], what it did not find
+     * is gone; before that, the pieces of the search before it stay, and a group is not taken for a piece.
+     */
+    fun update(found: List<Piece>, search: Int, complete: Boolean = true) {
+        val before = known.toMutableList()
+        val sure = if (complete) found else found.filter { piece ->
+            known.count { it.search != search && it.piece.area < piece.area * PART && piece.contains(it.piece.center) } < 2
+        }
+        val now = sure.sortedBy { it.center.y }.map { piece ->
             val same = before.filter { piece.center.distanceTo(it.piece.center) <= it.piece.size * REACH && similarSize(piece.size, it.piece.size, RESIZED) }
                 .minByOrNull { piece.center.distanceTo(it.piece.center) }
-            if (same == null) Seen(nextId++, piece, null)
-            else { before.remove(same); Seen(same.id, piece, same.look?.moved(piece.center - same.piece.center)) }
-        }.sortedBy { it.id }
-        return counted()
+            before.remove(same)
+            Known(same?.id ?: nextId++, piece, search)
+        }
+        val waiting = if (complete) emptyList() else before.filter { old ->
+            old.search != search && sure.none { it.contains(old.piece.center) || old.piece.contains(it.center) }
+        }
+        known = (now + waiting).sortedBy { it.id }
+        unsettled = waiting.isNotEmpty() || sure.size < found.size
     }
 
-    /** [look] is about the piece [of] an earlier picture; it may have moved since then. */
-    fun learn(of: Seen, look: PieceLook) {
-        seen = seen.map { if (it.id == of.id) Seen(it.id, it.piece, look.moved(it.piece.center - of.piece.center)) else it }
+    /** The camera moved over a picture of this size. Pieces that left it do not count. */
+    fun move(by: PlaneMove, width: Int, height: Int) {
+        known = known.map { Known(it.id, it.piece.moved(by), it.search) }
+            .filter { it.piece.center.x in 0.0..width.toDouble() && it.piece.center.y in 0.0..height.toDouble() }
     }
 
     /** Counts only the pieces like the one at [point]. False when there is none within [margin] of it. */
     fun choose(point: PlanPixel, margin: Double): Boolean {
-        val piece = pieces().at(point, margin) ?: return false
-        faint = false
-        choose(piece)
+        choose(known.map { it.piece }.at(point, margin) ?: return false)
         return true
     }
 
-    /** Counts only the pieces like [piece], which stands out too little to be found without a closer look. */
-    fun chooseFaint(piece: Piece) {
-        faint = true
-        seen = emptyList()
-        choose(piece)
-    }
-
-    private fun choose(piece: Piece) {
+    /** Counts only the pieces like [piece]. */
+    fun choose(piece: Piece) {
         sample = piece
         sampleSize = piece.size
     }
 
+    /** The pieces that count. Each one keeps its place in the list. */
     fun counted(): List<Piece> {
-        val pieces = pieces()
+        val pieces = known.map { it.piece }
         val chosen = sample ?: return pieces
         val alike = pieces.filter { it.looksLike(chosen) }
         val nearest = alike.minByOrNull { abs(ln(it.size / sampleSize)) } ?: return emptyList()
@@ -103,24 +108,7 @@ internal class PieceCounting {
         return same
     }
 
-    /** The pieces seen, with the ones that were parts of the same object put together. */
-    private fun pieces(): List<Piece> {
-        val whole = mutableListOf<Piece>()
-        val alone = mutableListOf<Piece>()
-        for (one in seen) when (val look = one.look) {
-            is PieceLook.PartOf -> {
-                val at = whole.indexOfFirst { it.contains(look.outline.center()) }
-                if (at < 0) whole += one.piece.within(look.outline) else whole[at] = whole[at].with(one.piece)
-            }
-            PieceLook.Confirmed -> alone += one.piece
-            else -> if (!faint) alone += one.piece
-        }
-        return whole + alone.filter { piece -> whole.none { it.contains(piece.center) } }
-    }
-
     private fun similarSize(a: Double, b: Double, most: Double) = a / b in 1 / most..most
-
-    private fun PieceLook.moved(by: PlanPixel) = if (this is PieceLook.PartOf) PieceLook.PartOf(outline.map { it + by }) else this
 }
 
 /** The piece at [point] or, when a finger missed it by less than [margin], the closest one. */

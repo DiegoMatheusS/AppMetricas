@@ -13,7 +13,20 @@ private const val SHORTEST = .001
 /** How far from a face to look when asking what is on each side of it. */
 private const val SKIN = .0001
 
-internal fun ConvexShape.center(): PlanPixel = reduce(PlanPixel::plus) * (1.0 / size)
+/** Where the shape would balance, no matter how many corners each part of it has. */
+internal fun ConvexShape.center(): PlanPixel {
+    val corner = first()
+    var twice = 0.0
+    var sum = PlanPixel(0.0, 0.0)
+    for (side in sides()) {
+        val start = side.start - corner
+        val end = side.end - corner
+        val part = start.cross(end)
+        twice += part
+        sum += (start + end) * part
+    }
+    return if (abs(twice) < 1e-9) reduce(PlanPixel::plus) * (1.0 / size) else corner + sum * (1 / (3 * twice))
+}
 
 internal fun ConvexShape.area(): Double = abs(sides().sumOf { it.start.cross(it.end) }) / 2
 

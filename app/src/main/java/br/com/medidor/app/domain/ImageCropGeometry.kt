@@ -23,12 +23,22 @@ data class ImageCropGeometry(
 
     fun rawCoordinates(x: Int, y: Int): Pair<Int,Int> {
         require(x in 0 until uprightWidth && y in 0 until uprightHeight)
-        return when (rotationDegrees) {
-            90 -> (left + y) to (top + height - 1 - x)
-            180 -> (left + width - 1 - x) to (top + height - 1 - y)
-            270 -> (left + width - 1 - y) to (top + x)
-            else -> (left + x) to (top + y)
-        }
+        return rawX(x, y) to rawY(x, y)
+    }
+
+    /** For reading many pixels: the same as [rawCoordinates], without checking or creating anything. */
+    fun rawX(x: Int, y: Int): Int = when (rotationDegrees) {
+        90 -> left + y
+        180 -> left + width - 1 - x
+        270 -> left + width - 1 - y
+        else -> left + x
+    }
+
+    fun rawY(x: Int, y: Int): Int = when (rotationDegrees) {
+        90 -> top + height - 1 - x
+        180 -> top + height - 1 - y
+        270 -> top + x
+        else -> top + y
     }
 }
 

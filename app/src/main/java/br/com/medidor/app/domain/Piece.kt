@@ -1,6 +1,7 @@
 package br.com.medidor.app.domain
 
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -12,8 +13,8 @@ internal class Piece(
     /** How many pixels of the picture belong to the piece itself. */
     val pixels: Int,
     val red: Int, val green: Int, val blue: Int,
-    /** How much it stands out of the table. */
-    val contrast: Double
+    /** How much it stands out of the table; null when the model found it, by its shape. */
+    val contrast: Double?
 ) {
     val center: PlanPixel = outline.center()
     val area: Double = outline.area()
@@ -35,19 +36,11 @@ internal class Piece(
     fun distanceTo(point: PlanPixel): Double =
         if (contains(point)) 0.0 else outline.sides().minOf { it.distanceTo(point) }
 
-    /** The same piece when it is seen to be larger than it was. */
-    fun within(outline: ConvexShape) = Piece(outline, pixels, red, green, blue, contrast)
+    /** The same piece where it is after the camera moved. */
+    fun moved(by: PlaneMove) = Piece(outline.map(by::of), (pixels * by.growth * by.growth).roundToInt(), red, green, blue, contrast)
 
     fun scaled(size: Double): Piece = (size / this.size).let { times ->
         Piece(outline.map { it * times }, (pixels * times * times).toInt(), red, green, blue, contrast)
-    }
-
-    /** This piece with the pixels of another [part] of it. */
-    fun with(part: Piece): Piece {
-        val all = pixels + part.pixels
-        fun mean(own: Int, other: Int) = (own * pixels + other * part.pixels) / all
-        return Piece(outline, all, mean(red, part.red), mean(green, part.green), mean(blue, part.blue),
-            (contrast * pixels + part.contrast * part.pixels) / all)
     }
 
     fun colorDistance(other: Piece): Int =
@@ -58,7 +51,8 @@ internal class Piece(
         aspect / other.aspect in 1 / ASPECT..ASPECT &&
             density / other.density in 1 / DENSITY..DENSITY &&
             abs(squareness - other.squareness) <= SQUARENESS &&
-            contrast / other.contrast in 1 / CONTRAST..CONTRAST && colorDistance(other) <= COLOR
+            (contrast == null || other.contrast == null || contrast / other.contrast in 1 / CONTRAST..CONTRAST) &&
+            colorDistance(other) <= COLOR
 
     private companion object {
         const val ASPECT = 1.5
