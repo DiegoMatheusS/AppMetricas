@@ -69,11 +69,13 @@ internal object PieceFinder {
     }
 
     private fun withoutDirt(pieces: List<Piece>, small: Double, clear: Double): List<Piece> {
-        val main = pieces.maxByOrNull { it.contrast * it.size } ?: return pieces
+        val main = pieces.maxByOrNull { it.standsOut * it.size } ?: return pieces
         return pieces.filterNot {
-            it.area < small && it.contrast < clear || it.area < main.area * TINY && it.contrast < main.contrast * FAINT
+            it.area < small && it.standsOut < clear || it.area < main.area * TINY && it.standsOut < main.standsOut * FAINT
         }
     }
+
+    private val Piece.standsOut get() = contrast ?: 0.0
 
     /** A drawing or a reflection inside a piece is part of it. The largest pieces come first. */
     private fun List<Piece>.withoutParts(): List<Piece> = fold(emptyList()) { kept, piece ->

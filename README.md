@@ -94,11 +94,13 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 - O modelo salvo acompanha as fotografias que o originaram. Alterar as fotos exige reconstruí-lo. O ZIP preserva as fotos para reconstrução posterior.
 
 ### Contagem de peças
-- Conta com a câmera em movimento e marca cada peça com o contorno e um número. Acha também peças finas e vazadas, como clipes. A cor da mesa é aprendida em cada parte da imagem, a partir das bordas, e acompanha sombras suaves, textura e manchas. O que é ao mesmo tempo pequeno e apagado é tratado como sujeira.
-- Tocar em uma peça conta só as de mesmo formato, tamanho, cor e brilho. O tamanho acompanha a câmera quando ela se aproxima.
-- A mesma IA do modo Objeto, no aparelho e sem internet, olha cada peça de perto: junta partes de uma mesma peça e, quando a peça tocada quase some na mesa, só conta o que ela confirma. Sem a IA, a contagem por contraste continua.
-- A quantidade é confirmada quando fica igual, com as peças nos mesmos lugares, em três imagens seguidas. **Nova leitura** volta a contar tudo. Peças cortadas pela borda da imagem não entram na contagem. Peças encostadas só são separadas quando são cheias e há outras iguais soltas.
+- Conta com a câmera em movimento qualquer tipo de peça e marca cada uma com o contorno e um número, sem nada para ajustar. Uma IA gratuita (MobileSAM, 28 MB, dentro do app) pergunta à imagem o que há em cada ponto; o app escolhe, entre as respostas, o que é uma peça inteira, o que é parte dela e o que é um grupo de peças encostadas. Nada é enviado pela internet.
+- As marcas aparecem aos poucos e acompanham a câmera. O app só olha de novo quando a câmera vai para outra parte da mesa ou quando uma peça é posta ou tirada. A quantidade é confirmada quando olhar mais não muda o resultado; **Nova leitura** volta a contar tudo.
+- Tocar em uma peça conta só as de mesmo formato, tamanho e cor. O tamanho acompanha a câmera quando ela se aproxima. Tocar em algo que não foi marcado faz o app olhar primeiro para aquele ponto.
+- Enquanto a IA carrega, e em aparelhos que não conseguem usá-la, as peças são achadas pelo contraste com a mesa, cuja cor é aprendida em cada parte da imagem.
+- Peças cortadas pela borda da imagem não entram na contagem. Peças empilhadas, da mesma cor da mesa ou muito pequenas na imagem podem faltar, e desenhos ou emendas da mesa podem ser marcados.
 - **Conferir foto** permite adicionar e remover marcações antes de salvar. A identificação continua aproximada e depende da imagem; não recupera peças ocultas.
+- Acerto medido em fotos comuns, com objetos e fundos variados, no computador: nas 34 usadas para ajustar as regras, 321 de 333 peças e 5 marcas a mais (o contador anterior achava 168, com 46 a mais); em outras 22, mais difíceis, 220 de 248 e 31 marcas a mais. Falta medir no celular.
 
 ### Versão Pro
 Modelo comercial: versão básica gratuita e um único **Pro Completo**, com preço previsto de **R$ 129,90**, em pagamento único. A integração de compra, confirmação de entrega, validação de recibo assinado, restauração e controle de acesso está implementada com Google Play Billing. **A venda depende da configuração real do produto, chave pública e publicação na Play Console.** O preço mostrado vem da loja; não há assinatura. Sem configuração de venda, as ferramentas permanecem liberadas para testes, sem simular compra. Consulte [PLAY_BILLING.md](docs/PLAY_BILLING.md).
