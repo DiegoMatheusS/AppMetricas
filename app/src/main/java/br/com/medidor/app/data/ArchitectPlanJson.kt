@@ -7,6 +7,7 @@ import br.com.medidor.app.domain.OpeningType
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanOpening
 import br.com.medidor.app.domain.PlanPoint
+import br.com.medidor.app.domain.PlanSide
 import br.com.medidor.app.domain.PlanWall
 import br.com.medidor.app.domain.RoomName
 import org.json.JSONArray
@@ -17,7 +18,7 @@ internal data class SavedPlan(val plan: ArchitectPlan, val intact: Boolean)
 
 /** JSON format of an architect project. One damaged wall does not hide the rest of the project. */
 internal object ArchitectPlanJson {
-    private const val VERSION = 6
+    private const val VERSION = 7
 
     fun read(raw: String): SavedPlan = try {
         Reader().plan(JSONObject(raw))
@@ -72,10 +73,9 @@ internal object ArchitectPlanJson {
                 openings = openings,
                 offsetXMeters = f.optDouble("offsetXMeters", 0.0).takeIf { it.isFinite() } ?: 0.0,
                 offsetYMeters = f.optDouble("offsetYMeters", 0.0).takeIf { it.isFinite() } ?: 0.0,
-                alignmentPoint = f.optionalPoint("alignmentPoint"),
-                secondAlignmentPoint = f.optionalPoint("secondAlignmentPoint"),
                 rotationDegrees = f.optDouble("rotationDegrees", 0.0)
                     .takeIf { it.isFinite() && it in -180.0..180.0 } ?: 0.0,
+                front = PlanSide.entries.firstOrNull { it.name == f.optString("front") },
                 sheetWidthCm = f.optDouble("sheetWidthCm").takeIf { it.isFinite() && it in 1.0..200.0 },
                 scaleEstimated = f.optBoolean("scaleEstimated"),
                 roomNames = roomNames
@@ -126,10 +126,9 @@ internal object ArchitectPlanJson {
         put("offsetXMeters", f.offsetXMeters)
         put("offsetYMeters", f.offsetYMeters)
         put("rotationDegrees", f.rotationDegrees)
+        f.front?.let { put("front", it.name) }
         f.sheetWidthCm?.let { put("sheetWidthCm", it) }
         if (f.scaleEstimated) put("scaleEstimated", true)
-        f.alignmentPoint?.let { put("alignmentPoint", point(it)) }
-        f.secondAlignmentPoint?.let { put("secondAlignmentPoint", point(it)) }
         f.referenceStart?.let { put("refA", point(it)) }
         f.referenceEnd?.let { put("refB", point(it)) }
         put("walls", array(f.walls) { wall ->

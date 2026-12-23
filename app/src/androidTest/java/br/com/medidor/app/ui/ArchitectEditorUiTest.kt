@@ -15,15 +15,20 @@ import br.com.medidor.app.domain.ArchitectPlan
 import br.com.medidor.app.domain.DoorSwing
 import br.com.medidor.app.domain.FloorPlanMath
 import br.com.medidor.app.domain.PlanFloor
+import br.com.medidor.app.domain.PlanFloorPose
+import br.com.medidor.app.domain.PlanPoint
 import br.com.medidor.app.domain.PlanRooms
+import br.com.medidor.app.domain.PlanWall
 import br.com.medidor.app.vision.paintedPlan
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.abs
 
 /** Walks through the editor with real touches and checks what was saved, not only what is shown. */
 @RunWith(AndroidJUnit4::class)
@@ -34,6 +39,7 @@ class ArchitectEditorUiTest {
     private val floor get() = storage.load().floors.single()
     private lateinit var previous: ArchitectPlan
     private lateinit var activity: ComponentActivity
+    @Volatile private var newFloors = 0
 
     @Before fun openEditorWithAPlanThatHasNoScale() {
         MeasurementPreferences(instrumentation.targetContext).controlsCollapsed = false
@@ -51,7 +57,7 @@ class ArchitectEditorUiTest {
         // Showing it again has to open the editor anew instead of going on with what the last one remembered.
         val opening = Any()
         instrumentation.runOnMainSync {
-            activity.setContent { MedidorTheme { key(opening) { ArchitectScreen({}, {}, analyze) } } }
+            activity.setContent { MedidorTheme { key(opening) { ArchitectScreen({}, {}, { newFloors++ }, analyze) } } }
         }
         screen.node("Área da planta")
     }
@@ -233,6 +239,60 @@ class ArchitectEditorUiTest {
         assertTrue("Solta longe das paredes, sai da planta", floor.openings.isEmpty())
         open("Desfazer")
         assertEquals("Desfazer traz de volta", 1, floor.openings.single().wallIndex)
+    }
+
+    @Test fun thePiecesOpenBesideThePlanAndCloseAgain() {
+        markScaleAndDrawRoom()
+        val area = screen.bounds("Área da planta")
+        open("Portas e janelas para colocar")
+        val pieces = screen.bounds("Janela")
+        assertTrue("À direita, sem cobrir a planta", pieces.left >= screen.bounds("Área da planta").right)
+        assertTrue("No alto", screen.bounds("Portas e janelas para colocar").bottom <= pieces.top)
+        dragPiece("Janela", .4f, floor.walls[0].start.y + .03f)
+        assertEquals("Presa na parede de cima", 0, floor.openings.single().wallIndex)
+        open("Portas e janelas para colocar")
+        assertEquals("A planta volta a ter a largura toda", area.width(), screen.bounds("Área da planta").width())
+        assertNull("As peças somem", screen.find("Janela"))
+    }
+
+    /** Two plans of the same house: the upper floor only over its front half and drawn with the front at the top. */
+    @Test fun aSecondFloorGoesOverTheFirstByTheFrontOfTheHouse() {
+        fun wall(ax: Float, ay: Float, bx: Float, by: Float) = PlanWall(PlanPoint(ax, ay), PlanPoint(bx, by))
+        val image = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val ground = PlanFloor("Térreo", storage.saveImage(image), 1000, 1000, 10.0, PlanPoint(0f, 0f), PlanPoint(1f, 0f),
+            walls = listOf(wall(.2f, .1f, .8f, .1f), wall(.8f, .1f, .8f, .9f), wall(.8f, .9f, .2f, .9f), wall(.2f, .9f, .2f, .1f),
+                wall(.2f, .5f, .8f, .5f), wall(.45f, .5f, .45f, .9f)))
+        val upper = ground.copy(title = "2º andar", walls = listOf(wall(.3f, .3f, .9f, .3f), wall(.9f, .3f, .9f, .7f),
+            wall(.9f, .7f, .3f, .7f), wall(.3f, .7f, .3f, .3f), wall(.65f, .3f, .65f, .7f)))
+        storage.save(ArchitectPlan(listOf(ground, upper), selectedFloor = 1))
+        show()
+        open("Maquete 3D")
+        open("Posição do andar")
+        screen.node("Onde fica a frente da casa no Térreo? Toque na seta.")
+        open("Frente embaixo")
+        screen.node("E no 2º andar, onde fica essa mesma frente? Toque na seta.")
+        open("Frente em cima")
+        screen.node("2º andar encaixado nas paredes do Térreo.")
+        screen.node("Maquete 3D")
+        fun top() = storage.load().floors[1]
+        val placed = top()
+        assertEquals("Meia volta", 180.0, abs(placed.rotationDegrees), .5)
+        // The front wall of both, in meters from the middle of the ground floor.
+        val front = PlanFloorPose.worldMeters(placed, placed.walls[0].start)!!
+        assertEquals("No canto da frente", 3.0, front.first, .03)
+        assertEquals("No canto da frente", 4.0, front.second, .03)
+
+        open("Posição do andar")
+        drag(.5f, .5f, .7f, .5f)
+        assertEquals("As paredes de baixo acompanham o dedo", placed.offsetXMeters + 2, top().offsetXMeters, .4)
+        open("Encaixar nas paredes de baixo")
+        assertEquals("e o encaixe volta", placed.offsetXMeters, top().offsetXMeters, .03)
+
+        open("Térreo")
+        assertEquals("Os números no alto trocam de andar", 0, storage.load().selectedFloor)
+        open("Adicionar andar")
+        assertEquals("O botão pede a planta de mais um andar", 1, newFloors)
+        assertEquals("que só existe quando a planta chega", 2, storage.load().floors.size)
     }
 
     @Test fun aClosedRoomShowsItsAreaAndReceivesAName() {

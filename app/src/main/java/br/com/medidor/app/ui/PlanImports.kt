@@ -38,7 +38,6 @@ import br.com.medidor.app.domain.DxfDrawingUnit
 import br.com.medidor.app.domain.DxfWallImport
 import br.com.medidor.app.domain.PlanDxf
 import br.com.medidor.app.domain.PlanFloor
-import br.com.medidor.app.domain.PlanTool
 import br.com.medidor.app.domain.ScanText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -47,16 +46,15 @@ import kotlinx.coroutines.withContext
 
 /** Work that a new image would erase. */
 internal val PlanFloor.hasMarks: Boolean
-    get() = walls.isNotEmpty() || openings.isNotEmpty() || referenceStart != null || referenceEnd != null ||
-        alignmentPoint != null || secondAlignmentPoint != null
+    get() = walls.isNotEmpty() || openings.isNotEmpty() || referenceStart != null || referenceEnd != null
 
 @Composable
 internal fun ReplacePlanDialog(floor: PlanFloor, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Trocar a planta de ${floor.title}?") },
-        text = { Text("A escala, as paredes, as portas, as janelas, os nomes dos cômodos e os pontos de " +
-            "alinhamento deste andar serão apagados, porque foram marcados sobre a imagem atual.") },
+        text = { Text("A escala, as paredes, as portas, as janelas e os nomes dos cômodos deste andar serão " +
+            "apagados, porque foram marcados sobre a imagem atual.") },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Trocar e apagar") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
@@ -130,7 +128,7 @@ internal fun PlanImportControls(editor: PlanEditorState, onScan: () -> Unit) {
             load("Não foi possível usar o cômodo") {
                 val current = editor.floor
                 val next = withContext(Dispatchers.IO) { ScannedRooms.floor(editor.storage, scan, current) }
-                if (editor.edit(next)) editor.open(PlanTool.starting(next))
+                if (editor.edit(next)) editor.openPlan()
             }
         }
     }
@@ -163,9 +161,9 @@ private fun PlanEditorState.importDxf(drawing: ImportedDxf, layer: String?, unit
             referenceStart = converted?.referenceStart, referenceEnd = converted?.referenceEnd,
             knownMeters = converted?.referenceMeters ?: floor.knownMeters,
             walls = converted?.walls ?: emptyList(), openings = emptyList(),
-            alignmentPoint = null, secondAlignmentPoint = null, sheetWidthCm = null, scaleEstimated = false, roomNames = emptyList()
+            front = null, sheetWidthCm = null, scaleEstimated = false, roomNames = emptyList()
         )
-        if (edit(next)) open(PlanTool.starting(next))
+        if (edit(next)) openPlan()
     } finally { image.recycle() }
 }
 

@@ -69,7 +69,7 @@ class RoomFloorTest {
 
     @Test fun whatWasMarkedOverTheOldPlanIsRemovedButTheFloorStaysInPlace() {
         val old = PlanFloor("Andar 2", "a.jpg", 1000, 500, knownMeters = 3.0, offsetXMeters = 1.5, rotationDegrees = 90.0,
-            walls = listOf(PlanWall(PlanPoint(0f, 0f), PlanPoint(1f, 1f))), alignmentPoint = PlanPoint(.5f, .5f),
+            walls = listOf(PlanWall(PlanPoint(0f, 0f), PlanPoint(1f, 1f))), front = PlanSide.TOP,
             openings = listOf(PlanOpening(0, OpeningType.DOOR, .5, .8, 0.0, 2.1)), sheetWidthCm = 21.0,
             roomNames = listOf(RoomName(PlanPoint(.5f, .5f), "Antigo")))
         val floor = RoomFloor.convert(corner, "Novo", old)
@@ -77,7 +77,7 @@ class RoomFloorTest {
         assertEquals(1.5, floor.offsetXMeters, 0.0)
         assertEquals(90.0, floor.rotationDegrees, 0.0)
         assertTrue(floor.openings.isEmpty())
-        assertNull(floor.alignmentPoint)
+        assertNull(floor.front)
         assertNull(floor.sheetWidthCm)
         assertNull("A imagem antiga não serve mais", floor.imageFile)
         assertEquals(listOf("Novo"), floor.roomNames.map { it.name })

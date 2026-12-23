@@ -69,14 +69,21 @@ fun AppShell() {
     var records by remember { mutableStateOf(store.load()) }
     /** The editor was opened by a new photo of a plan, to turn it into a model. */
     var newPlan by rememberSaveable { mutableStateOf(false) }
+    /** The next plan is of one more floor over the others. */
+    var newFloor by rememberSaveable { mutableStateOf(false) }
     var capturedTank by remember { mutableStateOf<TankCameraCapture?>(null) }
     LaunchedEffect(destination) {
         if (destination == Destination.HISTORY || destination == Destination.HOME) {
             records = store.load()
         }
+        if (destination != Destination.ARCHITECT_SCAN) newFloor = false
     }
     fun navigate(to: Destination) {
         navigation = AppNavigation.open(navigation, to)
+    }
+    fun scanPlan(ofNewFloor: Boolean) {
+        newFloor = ofNewFloor
+        navigate(Destination.ARCHITECT_SCAN)
     }
     fun openEditor() {
         newPlan = false
@@ -170,7 +177,8 @@ fun AppShell() {
                 Destination.PRO -> ProScreen(billing, ::goBack)
                 Destination.ARCHITECT -> ArchitectScreen(
                     onBack = ::goBack,
-                    onScan = { navigate(Destination.ARCHITECT_SCAN) },
+                    onScan = { scanPlan(ofNewFloor = false) },
+                    onNewFloor = { scanPlan(ofNewFloor = true) },
                     analyze = newPlan,
                     onAnalysisStart = { newPlan = false }
                 )
@@ -180,7 +188,8 @@ fun AppShell() {
                         newPlan = true
                         navigate(Destination.ARCHITECT)
                     },
-                    onEdit = { openEditor() }
+                    onEdit = { openEditor() },
+                    newFloor = newFloor
                 )
                 Destination.SCANNER -> ScannerCaptureScreen(onEditPlan = { openEditor() })
                 Destination.COUNT -> ObjectCountHome(

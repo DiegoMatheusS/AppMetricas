@@ -30,7 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal enum class MeasureIcon { BACK, RULER, AREA, AUTO, PHOTO, MORE, POINT, GALLERY, OBJECT, UNDO, RESET, SAVE, EDGES, SCALE, HELP, PLAN, MODEL, EDIT, MOVE, DOOR, REDO, DELETE, SWAP, DONE, PLUS, MINUS, TURN, FLIP, WINDOW }
+internal enum class MeasureIcon { BACK, FORWARD, RULER, AREA, AUTO, PHOTO, MORE, POINT, GALLERY, OBJECT, UNDO, RESET, SAVE, EDGES, SCALE, HELP, PLAN, MODEL, EDIT, MOVE, DOOR, REDO, DELETE, SWAP, DONE, PLUS, MINUS, TURN, FLIP, WINDOW }
 
 internal data class MeasureAction(
     val label: String,
@@ -166,7 +166,7 @@ private fun ToolButton(item: MeasureAction, modifier: Modifier) {
 }
 
 @Composable
-private fun MeasurementIcon(icon: MeasureIcon, color: Color) {
+internal fun MeasurementIcon(icon: MeasureIcon, color: Color) {
     Canvas(Modifier.size(21.dp)) {
         val unit = size.width/24f
         fun line(x: Float,y: Float,x2: Float,y2: Float) =
@@ -175,6 +175,7 @@ private fun MeasurementIcon(icon: MeasureIcon, color: Color) {
             drawRect(color,Offset(x*unit,y*unit),Size(w*unit,h*unit),style = Stroke(1.7f*unit))
         when (icon) {
             MeasureIcon.BACK -> { line(15f,5f,8f,12f); line(8f,12f,15f,19f) }
+            MeasureIcon.FORWARD -> { line(4f,12f,20f,12f); line(20f,12f,13f,5f); line(20f,12f,13f,19f) }
             MeasureIcon.RULER -> { box(3f,7f,18f,10f); listOf(7f,11f,15f).forEach { line(it,7f,it,11f) } }
             MeasureIcon.AREA, MeasureIcon.OBJECT -> { box(4f,4f,16f,16f); if (icon == MeasureIcon.AREA) line(4f,20f,20f,4f) }
             MeasureIcon.AUTO, MeasureIcon.EDGES -> {

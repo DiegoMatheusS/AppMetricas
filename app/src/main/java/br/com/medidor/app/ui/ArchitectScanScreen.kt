@@ -67,10 +67,10 @@ import kotlinx.coroutines.withContext
 
 /**
  * Brings a printed plan from the camera, or a picture of one from the gallery. The sheet is cropped
- * here and [onCaptured] goes on with the scale, the walls and the model.
+ * here and [onCaptured] goes on with the walls and the model. [newFloor]: it is the plan of one more floor.
  */
 @Composable
-fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -> Unit = {}) {
+fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -> Unit = {}, newFloor: Boolean = false) {
     val context = LocalContext.current
     val owner = context as? ComponentActivity
     val ink = Color(0xFF14251F)
@@ -87,7 +87,10 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
     val storage = remember(context) { ArchitectPlanStore(context.applicationContext) }
     val plan = remember { storage.load() }
-    val floor = plan.floors[plan.selectedFloor]
+    /** The floor that the plan is for. One past the last is the floor that it will add to the building. */
+    var target by remember { mutableStateOf(if (newFloor) plan.floors.size else plan.selectedFloor) }
+    val adding = target > plan.floors.lastIndex
+    val floor = plan.floors.getOrNull(target) ?: plan.nextFloor()
     var error by remember {
         mutableStateOf(if (storage.isIntact()) null
             else "Parte do projeto salvo não pôde ser lida. Veja como proceder no Editor.")
@@ -214,10 +217,8 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
                         else PlanBitmapRectifier.rectify(photo, corners, sheet.widthCm, sheet.heightCm)
                     try {
                         val name = storage.saveImage(image)
-                        val floors = plan.floors.toMutableList()
-                        floors[plan.selectedFloor] =
-                            PlanSheetGeometry.replaceImage(floor, name, image.width, image.height, sheet, scale)
-                        storage.save(plan.copy(floors = floors))
+                        val next = PlanSheetGeometry.replaceImage(floor, name, image.width, image.height, sheet, scale)
+                        storage.save(plan.copy(floors = plan.floors.take(target) + next + plan.floors.drop(target + 1), selectedFloor = target))
                     } finally { if (image !== photo) image.recycle() }
                 }
                 onCaptured()
@@ -255,6 +256,10 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
     BoxWithConstraints(Modifier.fillMaxSize().background(ink).imePadding()) {
         val dockLimit = maxHeight * .6f
         Column(Modifier.fillMaxSize()) {
+            // The first plan needs no choice of floor.
+            if (adding || plan.floors.any { it.walls.isNotEmpty() }) EditorBar(plan, target, { target = it },
+                { if (plan.floors.last().walls.isEmpty()) error = "Primeiro analise a planta do ${plan.floors.last().title}." else target = plan.floors.size },
+                enabled = !busy)
             Box(
                 Modifier.fillMaxWidth().weight(1f).clipToBounds()
                     .semantics { contentDescription = "Visor da planta" },
@@ -276,11 +281,12 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
                 }
             }
             MeasurementDock(
-                title = if (reviewing) "Confira a planta" else "Planta em 3D",
+                title = if (reviewing) "Confira a planta" else if (plan.floors.size > 1 || adding) "Planta do ${floor.title}" else "Planta em 3D",
                 message = error ?: draft?.let {
                     if (it.cropping) "Deixe os cantos sobre os da folha e toque em Analisar."
                     else "Toque em Analisar: o app encontra paredes, portas e janelas e monta o 3D."
-                } ?: "Escaneie a folha ou abra uma foto da galeria. O app monta o 3D sozinho. Use plantas em preto e branco.",
+                } ?: if (adding) "Traga a planta deste andar. Depois, toque na frente da casa e os andares se juntam."
+                    else "Escaneie a folha ou abra uma foto da galeria. O app monta o 3D sozinho. Use plantas em preto e branco.",
                 modifier = Modifier.heightIn(max = dockLimit).verticalScroll(rememberScrollState()),
                 collapsedAction = {
                     MeasurementQuickActions(if (reviewing) listOf(

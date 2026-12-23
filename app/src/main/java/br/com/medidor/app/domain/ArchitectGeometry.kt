@@ -43,9 +43,9 @@ data class PlanFloor(
     val openings: List<PlanOpening> = emptyList(),
     val offsetXMeters: Double = 0.0,
     val offsetYMeters: Double = 0.0,
-    val alignmentPoint: PlanPoint? = null,
-    val secondAlignmentPoint: PlanPoint? = null,
     val rotationDegrees: Double = 0.0,
+    /** Where the front of the building is in the image. Floors are put one over the other by it. */
+    val front: PlanSide? = null,
     /** Real width of the paper shown edge to edge in the image; null when the image was not cropped. */
     val sheetWidthCm: Double? = null,
     /** The scale was guessed from the usual size of doors and walls, not from a measure that someone knows. */
@@ -58,7 +58,12 @@ data class PlanFloor(
 data class ArchitectPlan(
     val floors: List<PlanFloor> = listOf(PlanFloor("Térreo")),
     val selectedFloor: Int = 0
-)
+) {
+    /** What the plan of the floor above the last one starts from. */
+    fun nextFloor() = PlanFloor("${floors.size + 1}º andar", wallHeightMeters = floors.last().wallHeightMeters)
+
+    companion object { const val MAX_FLOORS = 6 }
+}
 
 object FloorPlanMath {
     fun pointDistancePx(a: PlanPoint, b: PlanPoint, width: Int, height: Int): Double {

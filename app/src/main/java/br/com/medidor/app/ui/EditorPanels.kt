@@ -1,17 +1,17 @@
 package br.com.medidor.app.ui
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,14 +22,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import br.com.medidor.app.domain.ArchitectPlan
 import br.com.medidor.app.domain.FloorPlanMath
-import br.com.medidor.app.domain.PlanLandmarkAlignment
 import br.com.medidor.app.domain.PlanModel
 import br.com.medidor.app.domain.PlanRectification
 import br.com.medidor.app.domain.PlanTool
 import br.com.medidor.app.domain.SheetSize
 
-private const val MAX_FLOORS = 6
+/** Meters from the middle of one plan to the middle of the other. */
+private const val FARTHEST = 100.0
 
 /** A value with its own confirm button; [initial] is shown again whenever the saved value changes. */
 @Composable
@@ -94,6 +95,7 @@ internal fun ModelPanel(
             FilterChip(selected = showLines, onClick = { onShowLines(!showLines) }, label = { Text("Linhas") })
             SecondaryButton(onClick = view::reset) { Text("Recentralizar") }
             SecondaryButton(onClick = { editor.open(PlanTool.SCALE) }) { Text("Ajustar tamanho") }
+            if (editor.floorIndex > 0) SecondaryButton(onClick = editor::openPosition) { Text("Posição do andar") }
         }
         Button(enabled = PlanModel.exists(editor.project), onClick = { context.startActivity(ArchitectArActivity.intent(context)) },
             modifier = Modifier.fillMaxWidth()) { Text("Ver na câmera (AR)") }
@@ -121,79 +123,66 @@ internal fun PlanPanel(editor: PlanEditorState, view: PlanViewState, hasImage: B
 }
 
 @Composable
-internal fun FloorsPanel(editor: PlanEditorState) {
+internal fun FloorsPanel(editor: PlanEditorState, onNewFloor: () -> Unit) {
     val project = editor.project
     val floor = editor.floor
+    val free = project.floors.size < ArchitectPlan.MAX_FLOORS
+    var deleting by remember { mutableStateOf(false) }
+    if (deleting) AlertDialog(
+        onDismissRequest = { deleting = false },
+        title = { Text("Excluir ${floor.title}?") },
+        text = { Text("A planta, as paredes, as portas e as janelas deste andar saem do projeto.") },
+        confirmButton = { TextButton(onClick = { deleting = false; editor.deleteFloor() }) { Text("Excluir andar") } },
+        dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancelar") } }
+    )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            project.floors.forEachIndexed { index, item ->
-                FilterChip(selected = index == editor.floorIndex, onClick = { editor.chooseFloor(index) },
-                    label = { Text(item.title) })
-            }
-        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton(enabled = project.floors.size < MAX_FLOORS, onClick = { editor.addFloor(copy = false) }) {
-                Text("Novo andar")
+            Button(enabled = free, onClick = onNewFloor) { Text("Escanear mais um andar") }
+            SecondaryButton(enabled = free, onClick = { editor.addFloor(copy = true) }) { Text("Repetir este andar") }
+            SecondaryButton(enabled = free, onClick = { if (editor.canAddFloor()) editor.addFloor(copy = false) }) {
+                Text("Andar de PDF, DXF ou cômodo")
             }
-            SecondaryButton(enabled = project.floors.size < MAX_FLOORS, onClick = { editor.addFloor(copy = true) }) {
-                Text("Duplicar este")
+            if (editor.floorIndex > 0) SecondaryButton(onClick = editor::openPosition) { Text("Posição sobre o de baixo") }
+            if (project.floors.size > 1) {
+                SecondaryButton(enabled = floor.walls.isNotEmpty(), onClick = { editor.askFront() }) { Text("Marcar a frente de novo") }
+                SecondaryButton(onClick = { deleting = true }) { Text("Excluir andar") }
             }
         }
         MetersField("Pé-direito (m)", formatMeters(floor.wallHeightMeters), "Aplicar", enabled = { it <= 20 }) {
             editor.edit(floor.copy(wallHeightMeters = it))
         }
-        if (project.floors.size > 1) FloorAlignment(editor)
     }
 }
 
-/** Places the upper floors over the ground floor in the model. */
-@Composable
-private fun FloorAlignment(editor: PlanEditorState) {
-    val floor = editor.floor
-    Text("Alinhar os andares", style = MaterialTheme.typography.titleSmall)
-    Text("Marque os mesmos dois pontos em cada andar, como dois pilares.", style = MaterialTheme.typography.bodySmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SecondaryButton(enabled = floor.imageFile != null, onClick = { editor.open(PlanTool.FIRST_LANDMARK) }) {
-            Text(if (floor.alignmentPoint == null) "Marcar ponto 1" else "Ponto 1 ✓")
-        }
-        SecondaryButton(enabled = floor.imageFile != null, onClick = { editor.open(PlanTool.SECOND_LANDMARK) }) {
-            Text(if (floor.secondAlignmentPoint == null) "Marcar ponto 2" else "Ponto 2 ✓")
-        }
-    }
-    if (editor.floorIndex == 0) return
-    val ground = editor.project.floors[0]
-    val pose = PlanLandmarkAlignment.suggestedPose(ground, floor)
-        ?.takeIf { it.offsetXMeters in -20.0..20.0 && it.offsetYMeters in -20.0..20.0 }
-    val offset = PlanLandmarkAlignment.suggestedOffset(ground, floor)
-        ?.takeIf { (x, y) -> x in -20.0..20.0 && y in -20.0..20.0 }
-    if (pose != null) Button(onClick = {
-        editor.edit(floor.copy(offsetXMeters = pose.offsetXMeters, offsetYMeters = pose.offsetYMeters,
-            rotationDegrees = pose.rotationDegrees))
-    }) { Text("Alinhar pelos 2 pontos") }
-    else if (offset != null) Button(onClick = {
-        editor.edit(floor.copy(offsetXMeters = offset.first, offsetYMeters = offset.second))
-    }) { Text("Alinhar pelo ponto 1") }
+internal fun positionActions(editor: PlanEditorState) = listOf(
+    MeasureAction("Girar", "Girar o andar um quarto de volta", MeasureIcon.TURN) { editor.turnOverBelow() },
+    MeasureAction("Encaixar", "Encaixar nas paredes de baixo", MeasureIcon.AUTO) { editor.join() },
+    MeasureAction("Ver 3D", "Ver os andares em 3D", MeasureIcon.MODEL, selected = true) { editor.open(PlanTool.MODEL) }
+)
 
-    var x by remember(floor.offsetXMeters) { mutableStateOf(formatMeters(floor.offsetXMeters)) }
-    var y by remember(floor.offsetYMeters) { mutableStateOf(formatMeters(floor.offsetYMeters)) }
-    var turn by remember(floor.rotationDegrees) { mutableStateOf(formatMeters(floor.rotationDegrees)) }
-    fun signed(text: String, limit: Double) =
-        text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it in -limit..limit }
-    val values = Triple(signed(x, 20.0), signed(y, 20.0), signed(turn, 180.0))
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Meters("Direita (m)", x, Modifier.weight(1f)) { x = it }
-        Meters("Abaixo (m)", y, Modifier.weight(1f)) { y = it }
-        Meters("Giro (°)", turn, Modifier.weight(1f)) { turn = it }
-    }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SecondaryButton(enabled = values.toList().none { it == null }, onClick = {
-            val (right, down, degrees) = values
-            if (right != null && down != null && degrees != null)
-                editor.edit(floor.copy(offsetXMeters = right, offsetYMeters = down, rotationDegrees = degrees))
-        }) { Text("Aplicar posição") }
-        SecondaryButton(onClick = {
-            editor.edit(floor.copy(offsetXMeters = 0.0, offsetYMeters = 0.0, rotationDegrees = 0.0))
-        }) { Text("Zerar") }
+/** The exact place of a floor over the one below it. */
+@Composable
+internal fun PositionPanel(editor: PlanEditorState) {
+    val floor = editor.floor
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MeasurementToolRow(positionActions(editor), columns = 3)
+        var x by remember(floor.offsetXMeters) { mutableStateOf(formatMeters(floor.offsetXMeters)) }
+        var y by remember(floor.offsetYMeters) { mutableStateOf(formatMeters(floor.offsetYMeters)) }
+        var turn by remember(floor.rotationDegrees) { mutableStateOf(formatMeters(floor.rotationDegrees)) }
+        fun signed(text: String, limit: Double) =
+            text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it in -limit..limit }
+        val right = signed(x, FARTHEST)
+        val down = signed(y, FARTHEST)
+        val degrees = signed(turn, 180.0)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Meters("Direita (m)", x, Modifier.weight(1f)) { x = it }
+            Meters("Abaixo (m)", y, Modifier.weight(1f)) { y = it }
+            Meters("Giro (°)", turn, Modifier.weight(1f)) { turn = it }
+            Button(enabled = right != null && down != null && degrees != null, onClick = {
+                if (right != null && down != null && degrees != null)
+                    editor.edit(floor.copy(offsetXMeters = right, offsetYMeters = down, rotationDegrees = degrees))
+            }) { Text("OK") }
+        }
     }
 }
 

@@ -25,6 +25,10 @@ internal object PlanSize {
         return next.copy(openings = next.openings.map { it.copy(widthMeters = it.widthMeters * before / after) })
     }
 
+    /** Everything [ratio] times bigger. Only for a floor whose size was estimated. */
+    fun resized(floor: PlanFloor, ratio: Double): PlanFloor = floor.copy(knownMeters = floor.knownMeters * ratio,
+        openings = floor.openings.map { it.copy(widthMeters = it.widthMeters * ratio) })
+
     fun pixelsPerMeter(reading: PlanReading): Double {
         val byWalls = reading.thickness / MaskPlanReader.USUAL_THICKNESS
         val widths = reading.openings.filter { it.type == OpeningType.DOOR }.map { it.leaf ?: it.width }.sorted()

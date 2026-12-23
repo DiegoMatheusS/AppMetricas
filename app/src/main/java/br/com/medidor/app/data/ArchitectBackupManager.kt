@@ -245,7 +245,7 @@ class ArchitectBackupManager(private val context: Context) {
             val height = floor.optInt("height")
             require(width in 0..8192 && height in 0..8192) { "Resolução inválida." }
             if (image.isNotEmpty()) require(width > 0 && height > 0)
-            for (name in listOf("refA","refB","alignmentPoint","secondAlignmentPoint")) {
+            for (name in listOf("refA","refB")) {
                 if (floor.has(name) && !floor.isNull(name)) validatePoint(floor.getJSONObject(name))
             }
             val walls = floor.optJSONArray("walls") ?: JSONArray()
