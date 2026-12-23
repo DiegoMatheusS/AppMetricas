@@ -100,7 +100,7 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 - Enquanto a IA carrega, e em aparelhos que não conseguem usá-la, as peças são achadas pelo contraste com a mesa, cuja cor é aprendida em cada parte da imagem.
 - Peças cortadas pela borda da imagem não entram na contagem. Peças empilhadas, da mesma cor da mesa ou muito pequenas na imagem podem faltar, e desenhos ou emendas da mesa podem ser marcados.
 - **Conferir foto** permite adicionar e remover marcações antes de salvar. A identificação continua aproximada e depende da imagem; não recupera peças ocultas.
-- Acerto medido em fotos comuns, com objetos e fundos variados, no computador: nas 34 usadas para ajustar as regras, 321 de 333 peças e 5 marcas a mais (o contador anterior achava 168, com 46 a mais); em outras 22, mais difíceis, 220 de 248 e 31 marcas a mais. Falta medir no celular.
+- Acerto medido em fotos comuns, com objetos e fundos variados, no computador: nas 34 usadas para ajustar as regras, 320 de 333 peças e 4 marcas a mais (o contador anterior achava 168, com 46 a mais); em outras 22, mais difíceis, 220 de 248 e 31 marcas a mais. Falta medir no celular.
 
 ### Versão Pro
 Modelo comercial: versão básica gratuita e um único **Pro Completo**, com preço previsto de **R$ 129,90**, em pagamento único. A integração de compra, confirmação de entrega, validação de recibo assinado, restauração e controle de acesso está implementada com Google Play Billing. **A venda depende da configuração real do produto, chave pública e publicação na Play Console.** O preço mostrado vem da loja; não há assinatura. Sem configuração de venda, as ferramentas permanecem liberadas para testes, sem simular compra. Consulte [PLAY_BILLING.md](docs/PLAY_BILLING.md).

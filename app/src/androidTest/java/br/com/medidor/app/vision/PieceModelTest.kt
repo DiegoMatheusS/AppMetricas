@@ -39,6 +39,8 @@ class PieceModelTest {
             canvas.translate(place.x.toFloat(), place.y.toFloat())
             canvas.rotate(turn)
             canvas.scale(1.3f, 1.3f)
+            // The pointed end is longer, so this puts the middle of the clip in its place.
+            canvas.translate(6.5f, 0f)
             canvas.drawPath(clip, wire)
             canvas.restore()
         }
@@ -57,7 +59,7 @@ class PieceModelTest {
             val found = search.pieces()
             assertEquals(clips.size + coins.size, found.size)
             for (place in clips.map { it.first } + coins)
-                assertTrue("$place em ${found.map { it.center }}", found.any { it.contains(place) && it.center.distanceTo(place) < 12 })
+                assertTrue("$place em ${found.map { it.center }}", found.any { it.contains(place) && it.center.distanceTo(place) < 6 })
         }
     }
 
