@@ -90,7 +90,10 @@ class ArchitectEditorUiTest {
 
     private fun length(wall: Int) = FloorPlanMath.wallLengthMeters(floor, floor.walls[wall])!!
 
+    /** A new plan opens ready to be analyzed; the scale is only marked by who draws by hand. */
     private fun markScale() {
+        open("Desenhar eu mesmo")
+        screen.node("Escala da planta")
         tap(.1f, .1f); tap(.9f, .1f)
         assertFalse("Sem a distância digitada não há escala", floor.calibrated)
         screen.type("8")
