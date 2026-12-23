@@ -15,7 +15,6 @@ data class PlanPoint(val x: Float, val y: Float) {
 
 data class PlanWall(val start: PlanPoint, val end: PlanPoint)
 
-/** Apertures are intentionally created and positioned by the user, without AI. */
 enum class OpeningType(val label: String) {
     DOOR("Porta"), WINDOW("Janela")
 }
@@ -26,7 +25,9 @@ data class PlanOpening(
     val centerFraction: Double,
     val widthMeters: Double,
     val sillMeters: Double,
-    val heightMeters: Double
+    val heightMeters: Double,
+    /** Null for a window, and for a door when nobody said how it opens. */
+    val swing: DoorSwing? = null
 )
 
 data class PlanFloor(

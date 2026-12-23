@@ -34,12 +34,13 @@ internal class PlanDrawing(
     private fun paper(point: PlanPixel) =
         SheetPoint(origin.x + paper(point.x - footprint.left), origin.y + paper(point.y - footprint.top))
 
-    /** Windows show the glass between the faces of the wall. Doors are a clear passage: the side they open is not known. */
+    /** Windows show the glass between the faces of the wall, and doors their leaf open, when it is known how they open. */
     private fun drawOpening(shape: OpeningFootprint): List<SheetMark> {
         val axis = listOf(paper(shape.axis.start), paper(shape.axis.end))
         val symbol = if (shape.opening.type == OpeningType.WINDOW) listOf(
             SheetMark.Line(shape.corners.map(::paper), .18, closed = true), SheetMark.Line(axis, .18)
-        ) else listOf(SheetMark.Line(axis, .18, SheetTone.SOFT, dashed = true))
+        ) else listOf(SheetMark.Line(axis, .18, SheetTone.SOFT, dashed = true)) +
+            shape.leaves.map { SheetMark.Line(it.map(::paper), .18) }
         val code = schedule.code(shape.opening) ?: return symbol
         val index = shape.opening.wallIndex
         return symbol + beside(shape.axis.at(.5), labelSide(index) * -1.0, code, CODE_SIZE, footprint.axes[index],

@@ -6,14 +6,17 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -29,6 +32,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
@@ -41,7 +47,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import br.com.medidor.app.domain.DoorSwing
 import br.com.medidor.app.domain.FloorPlanMath
+import br.com.medidor.app.domain.OpeningSymbol
 import br.com.medidor.app.domain.OpeningType
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanOpening
@@ -67,6 +75,14 @@ internal class WallHandles(
     val onDrag: ((WallEnd, PlanTouch) -> Unit)? = null,
     val onDrop: () -> Unit = {},
     val onCancel: () -> Unit = {}
+)
+
+/** A long touch takes a door or window out of its wall. Positions are in the root of the screen, where it is drawn. */
+internal class OpeningPick(
+    /** False when there is nothing under the touch. */
+    val onStart: (PlanTouch, Offset) -> Boolean,
+    /** Where the finger is, and where it started. */
+    val onMove: (Offset, Offset) -> Unit, val onDrop: () -> Unit, val onCancel: () -> Unit
 )
 
 /** Closed rooms of the plan, with the names and areas written inside them. */
@@ -132,7 +148,10 @@ internal fun FloorPlanCanvas(
     zoom: Float,
     handles: WallHandles?,
     draftOpening: PlanOpening?,
+    selectedOpening: Int?,
+    pick: OpeningPick?,
     rooms: RoomLayer?,
+    onLayout: (PlanLocator) -> Unit,
     onTap: (PlanTouch) -> Unit
 ) {
     val image = remember(bitmap) { bitmap.asImageBitmap() }
@@ -141,6 +160,8 @@ internal fun FloorPlanCanvas(
     val currentZoom by rememberUpdatedState(zoom)
     val currentHandles by rememberUpdatedState(handles)
     val currentTap by rememberUpdatedState(onTap)
+    val currentPick by rememberUpdatedState(pick)
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Box(Modifier.fillMaxSize().background(Color(0xFF26333A))) {
         Image(
             bitmap = image,
@@ -150,6 +171,10 @@ internal fun FloorPlanCanvas(
         )
         Canvas(
             Modifier.fillMaxSize()
+                .onGloballyPositioned {
+                    coordinates = it
+                    onLayout(PlanLocator(it, bitmap))
+                }
                 .pointerInput(bitmap) {
                     detectTapGestures { position ->
                         val frame = PlanFrame(size.width.toFloat(), size.height.toFloat(), bitmap)
@@ -175,6 +200,24 @@ internal fun FloorPlanCanvas(
                             if (moved) onDrag(end, frame.touch(change.position + grip, SnapReach.toPx() / currentZoom))
                         }
                         if (finished && moved) currentHandles?.onDrop?.invoke() else currentHandles?.onCancel?.invoke()
+                    }
+                }
+                .pointerInput(bitmap, pick != null) {
+                    if (pick == null) return@pointerInput
+                    var picked = false
+                    var start = Offset.Zero
+                    fun root(position: Offset) = coordinates?.takeIf { it.isAttached }?.localToRoot(position) ?: position
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { position ->
+                            val frame = PlanFrame(size.width.toFloat(), size.height.toFloat(), bitmap)
+                            start = root(position)
+                            picked = currentPick?.onStart?.invoke(frame.touch(position, HandleReach.toPx() / currentZoom), start) == true
+                        },
+                        onDragEnd = { if (picked) currentPick?.onDrop?.invoke() },
+                        onDragCancel = { if (picked) currentPick?.onCancel?.invoke() }
+                    ) { change, _ ->
+                        change.consume()
+                        if (picked) currentPick?.onMove?.invoke(root(change.position), start)
                     }
                 }
         ) {
@@ -205,15 +248,20 @@ internal fun FloorPlanCanvas(
                 line(Lime, edited.start, edited.end, 4f)
             }
             if (showLines) {
-                floor.openings.forEach { opening -> span(floor, opening)?.let { (a, b) ->
+                floor.openings.forEachIndexed { index, opening -> span(floor, opening)?.let { (a, b) ->
+                    if (index == selectedOpening) {
+                        line(Ink, a, b, 14f)
+                        line(Lime, a, b, 11f)
+                    }
                     line(Color.White, a, b, 8f)
                     line(openingColor(opening), a, b, 5f)
                 } }
             }
-            // Not added yet: a dashed outline shows where it would be.
+            // Still held by the finger, in the place where the wall will be cut.
             draftOpening?.let { opening -> span(floor, opening)?.let { (a, b) ->
-                line(Color.White, a, b, 12f)
-                line(openingColor(opening), a, b, 6f, PathEffect.dashPathEffect(floatArrayOf(5 * unit, 9 * unit)))
+                line(Color.White, a, b, 14f)
+                line(openingColor(opening), a, b, 8f)
+                if (opening.type == OpeningType.DOOR) openingSymbol(opening, frame.offset(a), frame.offset(b), 3f * unit)
             } }
             perspectiveCorners.forEachIndexed { index, point ->
                 dot(PerspectiveColor, point)
@@ -233,6 +281,10 @@ internal fun FloorPlanCanvas(
                     measurement(text, "${formatMeters(meters)} m", index == handles?.wall,
                         frame.offset(wall.start), frame.offset(wall.end), zoom)
                 }
+            }
+            // Over the lengths, which would hide the side it opens to.
+            if (showLines) floor.openings.filter { it.type == OpeningType.DOOR }.forEach { door ->
+                span(floor, door)?.let { (a, b) -> openingSymbol(door, frame.offset(a), frame.offset(b), 1.8f * unit) }
             }
             rooms?.rooms?.looseEnds?.forEach { end ->
                 drawCircle(Color.White, 8 * unit, frame.offset(end))
@@ -255,7 +307,42 @@ internal fun FloorPlanCanvas(
     }
 }
 
-private fun openingColor(opening: PlanOpening) = if (opening.type == OpeningType.DOOR) DoorColor else WindowColor
+private fun openingColor(opening: PlanOpening) = openingColor(opening.type)
+
+internal fun openingColor(type: OpeningType) = if (type == OpeningType.DOOR) DoorColor else WindowColor
+
+/** The leaf and the arc of a door, between both ends of its passage. */
+private fun DrawScope.openingSymbol(opening: PlanOpening, start: Offset, end: Offset, width: Float) =
+    openingSymbol(opening.type, opening.swing, start, end, openingColor(opening), width)
+
+internal fun DrawScope.openingSymbol(type: OpeningType, swing: DoorSwing?, start: Offset, end: Offset, color: Color, width: Float) {
+    val along = end - start
+    val across = Offset(-along.y, along.x)
+    OpeningSymbol.lines(type, swing).forEach { line ->
+        val path = Path()
+        line.map { start + along * it.x.toFloat() + across * it.y.toFloat() }
+            .forEachIndexed { index, (x, y) -> if (index == 0) path.moveTo(x, y) else path.lineTo(x, y) }
+        drawPath(path, color, style = Stroke(width, cap = StrokeCap.Round))
+    }
+}
+
+/** Finds the place of the plan under a position of the screen, for what is dragged from outside of it. */
+internal class PlanLocator(private val canvas: LayoutCoordinates, private val bitmap: Bitmap) {
+    private val frame get() = PlanFrame(canvas.size.width.toFloat(), canvas.size.height.toFloat(), bitmap)
+
+    /** [reach] is in pixels of the screen. Null outside the image. */
+    fun touch(root: Offset, reach: Float): PlanTouch? {
+        if (!canvas.isAttached) return null
+        val position = canvas.localPositionOf(canvas.findRootCoordinates(), root)
+        return frame.takeIf { it.contains(position) }?.touch(position, reach / zoom)
+    }
+
+    fun screen(point: PlanPoint): Offset? = if (canvas.isAttached) canvas.localToRoot(frame.offset(point)) else null
+
+    val scale get() = if (canvas.isAttached) frame.scale * zoom else 1f
+
+    private val zoom get() = (canvas.localToRoot(Offset(1f, 0f)) - canvas.localToRoot(Offset.Zero)).x
+}
 
 /** Both ends of an opening on the plan, or null when it does not fit its wall. */
 private fun span(floor: PlanFloor, opening: PlanOpening): Pair<PlanPoint, PlanPoint>? {
