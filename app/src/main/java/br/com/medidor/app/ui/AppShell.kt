@@ -68,7 +68,7 @@ fun AppShell() {
     val screenState = rememberSaveableStateHolder()
     var records by remember { mutableStateOf(store.load()) }
     /** The editor was opened by a new photo of a plan, to turn it into a model. */
-    var guidedPlan by rememberSaveable { mutableStateOf(false) }
+    var newPlan by rememberSaveable { mutableStateOf(false) }
     var capturedTank by remember { mutableStateOf<TankCameraCapture?>(null) }
     LaunchedEffect(destination) {
         if (destination == Destination.HISTORY || destination == Destination.HOME) {
@@ -79,7 +79,7 @@ fun AppShell() {
         navigation = AppNavigation.open(navigation, to)
     }
     fun openEditor() {
-        guidedPlan = false
+        newPlan = false
         navigate(Destination.ARCHITECT)
     }
     fun goBack() {
@@ -171,13 +171,13 @@ fun AppShell() {
                 Destination.ARCHITECT -> ArchitectScreen(
                     onBack = ::goBack,
                     onScan = { navigate(Destination.ARCHITECT_SCAN) },
-                    guided = guidedPlan,
-                    onGuideEnd = { guidedPlan = false }
+                    analyze = newPlan,
+                    onAnalysisStart = { newPlan = false }
                 )
                 Destination.ARCHITECT_SCAN -> ArchitectScanScreen(
                     onBack = ::goBack,
                     onCaptured = {
-                        guidedPlan = true
+                        newPlan = true
                         navigate(Destination.ARCHITECT)
                     },
                     onEdit = { openEditor() }

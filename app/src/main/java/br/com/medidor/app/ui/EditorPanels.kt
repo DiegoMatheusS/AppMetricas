@@ -93,6 +93,7 @@ internal fun ModelPanel(
             FilterChip(selected = allFloors, onClick = { onAllFloors(!allFloors) }, label = { Text("Todos os andares") })
             FilterChip(selected = showLines, onClick = { onShowLines(!showLines) }, label = { Text("Linhas") })
             SecondaryButton(onClick = view::reset) { Text("Recentralizar") }
+            SecondaryButton(onClick = { editor.open(PlanTool.SCALE) }) { Text("Ajustar tamanho") }
         }
         Button(enabled = PlanModel.exists(editor.project), onClick = { context.startActivity(ArchitectArActivity.intent(context)) },
             modifier = Modifier.fillMaxWidth()) { Text("Ver na câmera (AR)") }
@@ -109,7 +110,7 @@ internal fun PlanPanel(editor: PlanEditorState, view: PlanViewState, hasImage: B
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PlanZoomControls(view)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton(onClick = { editor.open(PlanTool.RECOGNIZE) }) { Text("Reconhecer paredes") }
+            SecondaryButton(onClick = { editor.open(PlanTool.RECOGNIZE) }) { Text("Analisar planta") }
             SecondaryButton(onClick = { editor.open(PlanTool.PERSPECTIVE) }) { Text("Corrigir perspectiva") }
             FilterChip(selected = showMeasurements, onClick = { onShowMeasurements(!showMeasurements) },
                 label = { Text("Mostrar cotas") })

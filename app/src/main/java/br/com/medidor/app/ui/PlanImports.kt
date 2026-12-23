@@ -163,7 +163,7 @@ private fun PlanEditorState.importDxf(drawing: ImportedDxf, layer: String?, unit
             referenceStart = converted?.referenceStart, referenceEnd = converted?.referenceEnd,
             knownMeters = converted?.referenceMeters ?: floor.knownMeters,
             walls = converted?.walls ?: emptyList(), openings = emptyList(),
-            alignmentPoint = null, secondAlignmentPoint = null, sheetWidthCm = null, roomNames = emptyList()
+            alignmentPoint = null, secondAlignmentPoint = null, sheetWidthCm = null, scaleEstimated = false, roomNames = emptyList()
         )
         if (edit(next)) open(PlanTool.starting(next))
     } finally { image.recycle() }

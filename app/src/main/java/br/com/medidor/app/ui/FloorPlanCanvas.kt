@@ -234,7 +234,11 @@ internal fun FloorPlanCanvas(
             }
             val refA = floor.referenceStart
             val refB = floor.referenceEnd
-            if (refA != null && refB != null) line(ScaleColor, refA, refB, 3f)
+            if (refA != null && refB != null) {
+                line(ScaleColor, refA, refB, 4f)
+                dot(ScaleColor, refA, 5f)
+                dot(ScaleColor, refB, 5f)
+            }
             val edited = handles?.let { floor.walls.getOrNull(it.wall) }
             if (showLines) {
                 floor.walls.forEach { wall ->

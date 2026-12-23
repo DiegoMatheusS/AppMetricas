@@ -9,7 +9,7 @@ enum class PlanTool(val title: String) {
     SCALE("Escala da planta"),
     MODEL("Maquete 3D"),
     PLAN("Imagem da planta"),
-    RECOGNIZE("Reconhecer paredes"),
+    RECOGNIZE("Analisar planta"),
     PERSPECTIVE("Corrigir perspectiva"),
     FLOORS("Andares"),
     FIRST_LANDMARK("Ponto de alinhamento 1"),
@@ -20,11 +20,10 @@ enum class PlanTool(val title: String) {
     data class Choice(val tool: PlanTool, val reason: String? = null)
 
     companion object {
-        /** Ready to work on: the scale while it is missing, then drawing, then adjusting what exists. */
+        /** Ready to work on: the analysis of a new plan, then adjusting what it found. */
         fun starting(floor: PlanFloor): PlanTool = when {
             floor.imageFile == null -> PLAN
-            !floor.calibrated -> SCALE
-            floor.walls.isEmpty() -> DRAW
+            floor.walls.isEmpty() -> RECOGNIZE
             else -> ADJUST
         }
 
@@ -33,10 +32,11 @@ enum class PlanTool(val title: String) {
             target in listOf(PLAN, FLOORS, PROJECT) -> Choice(target)
             target == MODEL && floor.walls.isNotEmpty() -> Choice(target)
             floor.imageFile == null -> Choice(PLAN, "Escaneie ou importe a planta deste andar para começar.")
-            target in listOf(SCALE, PERSPECTIVE, FIRST_LANDMARK, SECOND_LANDMARK) -> Choice(target)
-            !floor.calibrated -> Choice(SCALE, "Marque a escala primeiro: toque nas duas pontas de uma medida que você conhece.")
-            target in listOf(ADJUST, OPENINGS, ROOMS, MODEL) && floor.walls.isEmpty() ->
-                Choice(DRAW, "Desenhe a primeira parede: toque onde ela começa.")
+            target in listOf(RECOGNIZE, SCALE, PERSPECTIVE, FIRST_LANDMARK, SECOND_LANDMARK) -> Choice(target)
+            target != DRAW && floor.walls.isEmpty() ->
+                Choice(RECOGNIZE, "Toque em Analisar planta e o app encontra as paredes, portas e janelas.")
+            !floor.calibrated -> Choice(SCALE,
+                "Para desenhar à mão, marque a escala: toque nas duas pontas de uma medida que você conhece.")
             else -> Choice(target)
         }
     }

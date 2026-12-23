@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import br.com.medidor.app.domain.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -131,29 +132,25 @@ class NativeVisionTest {
         } finally { dark.recycle(); white.recycle(); cut.recycle() }
     }
 
-    @Test fun recognizesWallsFromAScaledPlan() {
-        val bitmap = Bitmap.createBitmap(600, 500, Bitmap.Config.ARGB_8888)
-        val paint = Paint().apply { color = Color.BLACK; strokeWidth = 9f }
-        Canvas(bitmap).apply {
-            drawColor(Color.WHITE)
-            drawLine(80f, 80f, 230f, 80f, paint)
-            drawLine(330f, 80f, 520f, 80f, paint)
-            paint.strokeWidth = 1f
-            drawLine(230f, 78f, 330f, 78f, paint)
-            drawLine(230f, 82f, 330f, 82f, paint)
-            paint.strokeWidth = 9f
-            drawLine(80f, 80f, 80f, 420f, paint)
-            drawLine(520f, 80f, 520f, 420f, paint)
-            drawLine(80f, 420f, 270f, 420f, paint)
-            drawLine(330f, 420f, 520f, 420f, paint)
-        }
-        val floor = PlanFloor("Teste", imageWidth = 600, imageHeight = 500, knownMeters = 4.4,
-            referenceStart = PlanPoint(80f / 600, 80f / 500), referenceEnd = PlanPoint(520f / 600, 80f / 500))
+    /** What the app does when "Analisar" is touched, with the packaged networks. */
+    private fun analyzed(photo: Bitmap): PlanFloor {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val read = PlanNetwork(context).use { network -> PlanImageRecognition(network) { PlanTextReader(context.assets).read(it) }.read(photo) }
+        assertFalse("Preto e branco", read.coloured)
+        return PlanRecognition.apply(PlanFloor("Teste", imageWidth = photo.width, imageHeight = photo.height), read)!!
+    }
+
+    /** 8 x 6 m at 100 pixels per meter: painted walls, a window with the code J1 and two doors with their arcs. */
+    @Test fun aPaintedPlanBecomesAFloorInTheScaleOfItsWrittenSizes() {
+        val bitmap = paintedPlan()
         try {
-            val draft = PlanImageRecognition.detect(bitmap, floor)
-            assertEquals("Paredes detectadas: ${draft.walls}", 4, draft.walls.size)
-            assertTrue("Aberturas detectadas: ${draft.openings}", draft.openings.any { it.type == OpeningType.DOOR })
-            assertTrue("Aberturas detectadas: ${draft.openings}", draft.openings.any { it.type == OpeningType.WINDOW })
+            val floor = analyzed(bitmap)
+            assertEquals("Paredes: ${floor.walls}", 5, floor.walls.size)
+            assertFalse("A escala vem das medidas escritas", floor.scaleEstimated)
+            assertEquals(100.0, FloorPlanMath.pixelsPerMeter(floor)!!, 3.0)
+            assertEquals("Aberturas: ${floor.openings}", listOf(OpeningType.DOOR, OpeningType.DOOR, OpeningType.WINDOW), floor.openings.map { it.type }.sorted())
+            assertTrue("Meia lua é porta", floor.openings.filter { it.type == OpeningType.DOOR }.all { it.swing != null && abs(it.widthMeters - .8) < .08 })
+            assertEquals(1.4, floor.openings.single { it.type == OpeningType.WINDOW }.widthMeters, .08)
         } finally { bitmap.recycle() }
     }
 
@@ -176,13 +173,12 @@ class NativeVisionTest {
             drawLine(150f, 80f, 850f, 80f, thin)
             drawText("COZINHA 12,40", 560f, 300f, Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 26f })
         }
-        val floor = PlanFloor("Mobiliada", imageWidth = 1000, imageHeight = 900, knownMeters = 7.0,
-            referenceStart = PlanPoint(.15f, .1f), referenceEnd = PlanPoint(.85f, .1f))
         try {
-            val draft = PlanImageRecognition.detect(bitmap, floor)
-            assertEquals("Paredes: ${draft.walls}", 5, draft.walls.size)
-            assertEquals("Aberturas: ${draft.openings}", listOf(OpeningType.DOOR), draft.openings.map { it.type })
-            assertEquals(.8, draft.openings.single().widthMeters, .12)
+            val floor = analyzed(bitmap)
+            assertEquals("Paredes: ${floor.walls}", 5, floor.walls.size)
+            assertEquals("Aberturas: ${floor.openings}", listOf(OpeningType.DOOR), floor.openings.map { it.type })
+            assertTrue("Nada escrito que sirva de medida", floor.scaleEstimated)
+            assertEquals("Estimada pelas portas e paredes", 100.0, FloorPlanMath.pixelsPerMeter(floor)!!, 20.0)
         } finally { bitmap.recycle() }
     }
 
@@ -208,12 +204,10 @@ class NativeVisionTest {
                 color = Color.rgb(30, 30, 30); strokeWidth = 8f; style = Paint.Style.STROKE
             })
         }
-        val floor = PlanFloor("Inclinado", imageWidth = 600, imageHeight = 400, knownMeters = 4.0,
-            referenceStart = PlanPoint(.1f, .1f), referenceEnd = PlanPoint(.9f, .1f))
         try {
-            val draft = PlanImageRecognition.detect(bitmap, floor)
-            assertEquals("Paredes: ${draft.walls}", 4, draft.walls.size)
-            assertTrue("${draft.walls}", draft.walls.all { abs(it.start.x - it.end.x) > .05 && abs(it.start.y - it.end.y) > .05 })
+            val floor = analyzed(bitmap)
+            assertEquals("Paredes: ${floor.walls}", 4, floor.walls.size)
+            assertTrue("${floor.walls}", floor.walls.all { abs(it.start.x - it.end.x) > .05 && abs(it.start.y - it.end.y) > .05 })
         } finally { bitmap.recycle() }
     }
 

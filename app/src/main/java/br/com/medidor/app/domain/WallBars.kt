@@ -32,6 +32,19 @@ internal object WallBars {
         return bands.filter { it.root === it }.map { it.bar() }
     }
 
+    /** The usual thickness of what is drawn in [mask], in pixels: the shorter way across each one of its pixels. */
+    fun thickness(mask: PlanRaster): Double {
+        val across = columnRuns(mask)
+        val along = columnRuns(mask.turned())
+        val sizes = IntArray(maxOf(mask.width, mask.height) + 1)
+        for (y in 0 until mask.height) for (x in 0 until mask.width)
+            minOf(across[y * mask.width + x], along[x * mask.height + y]).let { if (it > 0) sizes[it]++ }
+        val half = sizes.sum() / 2
+        if (half == 0) return 0.0
+        var sum = 0
+        return sizes.indexOfFirst { sum += it; sum > half }.toDouble()
+    }
+
     private class Band {
         private var parent: Band? = null
         val root: Band get() = parent?.root ?: this

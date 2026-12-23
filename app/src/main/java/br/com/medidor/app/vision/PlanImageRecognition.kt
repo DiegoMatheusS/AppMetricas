@@ -1,179 +1,176 @@
 package br.com.medidor.app.vision
 
 import android.graphics.Bitmap
-import br.com.medidor.app.domain.FloorPlanMath
+import br.com.medidor.app.domain.DoorArc
+import br.com.medidor.app.domain.LooseEnds
+import br.com.medidor.app.domain.MaskPlanReader
+import br.com.medidor.app.domain.OpeningType
+import br.com.medidor.app.domain.PaintedWalls
 import br.com.medidor.app.domain.PixelSegment
-import br.com.medidor.app.domain.PlanFloor
+import br.com.medidor.app.domain.PlanMasks
+import br.com.medidor.app.domain.PlanPhoto
 import br.com.medidor.app.domain.PlanPixel
-import br.com.medidor.app.domain.PlanPoint
 import br.com.medidor.app.domain.PlanRaster
-import br.com.medidor.app.domain.PlanReader
-import br.com.medidor.app.domain.PlanRecognitionDraft
+import br.com.medidor.app.domain.PlanReading
+import br.com.medidor.app.domain.PlanSize
+import br.com.medidor.app.domain.PlanText
 import br.com.medidor.app.domain.PlanTilt
-import br.com.medidor.app.domain.PlanWall
-import br.com.medidor.app.domain.WallSection
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import org.opencv.android.Utils
 import org.opencv.core.Core
+import org.opencv.core.CvException
 import org.opencv.core.CvType
 import org.opencv.core.Mat
 import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
 
-/** Prepares the image of a plan for [PlanReader]: even lighting, and the places that look like the body of a wall. */
-internal object PlanImageRecognition {
-    private const val MAX_SIZE = 1600.0
-    /** Finer than this, only the grain of the paper is added. */
-    private const val MAX_PIXELS_PER_METER = 120.0
-    /** Degrees. Turning blurs the lines, so an almost straight photo is read as it is. */
-    private const val MIN_TILT = .4
-    /** A plan has far fewer. More than this comes from the texture of something else. */
-    private const val MAX_STROKES = 1000
+/**
+ * Reads a photo of a plan in two looks: the first one, over the whole photo, tells where the building is, how big it
+ * is drawn and how crooked; the second one sees only the building, straight and in the size that the network knows best.
+ */
+internal class PlanImageRecognition(private val sight: PlanSight, private val texts: (Mat) -> List<PlanText> = { emptyList() }) {
+    private companion object {
+        /** Pixels per meter of the second look. */
+        const val BEST_DETAIL = 50.0
+        /** Blank paper around the building, as a share of its size. */
+        const val MARGIN = .08
+        /** Degrees. An almost straight photo is read as it is. */
+        const val MIN_TILT = .4
+        /** Side of the small copy where the shadows of a photo are measured. */
+        const val LIGHT_SIZE = 480.0
+        const val MAX_STROKES = 1000
+        const val COLOR_SIZE = 200.0
+        const val MIN_SATURATION = 80.0
+        const val COLOR_SHARE = .08
+    }
 
-    fun detect(bitmap: Bitmap, floor: PlanFloor): PlanRecognitionDraft {
+    fun read(bitmap: Bitmap): PlanPhoto {
         NativeVision.requireAvailable()
-        require(floor.calibrated) { "Calibre uma distância da planta antes de reconhecer as paredes." }
-        val scale = checkNotNull(FloorPlanMath.pixelsPerMeter(floor)) * bitmap.width / floor.imageWidth
-        val ratio = minOf(1.0, MAX_SIZE / maxOf(bitmap.width, bitmap.height), MAX_PIXELS_PER_METER / scale)
-        val small = Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).roundToInt().coerceAtLeast(1),
-            (bitmap.height * ratio).roundToInt().coerceAtLeast(1), true)
-        try {
-            require(small.width >= 32 && small.height >= 32) { "Use uma imagem maior para reconhecer a planta." }
-            val pixelsPerMeter = scale * small.width / bitmap.width
-            return MatScope().use { scope ->
-                val crooked = ink(scope, small, pixelsPerMeter)
-                val turn = Turn(PlanTilt.degrees(strokes(raster(crooked).drawn(), pixelsPerMeter)), crooked.cols(), crooked.rows())
-                val ink = turn.straighten(scope, crooked)
-                val material = material(scope, ink, pixelsPerMeter)
-                val draft = PlanReader(raster(ink), raster(material), pixelsPerMeter).read { strokes(it, pixelsPerMeter) }
-                draft.copy(walls = draft.walls.map { PlanWall(turn.back(it.start), turn.back(it.end)) })
-            }
-        } finally { if (small !== bitmap) small.recycle() }
+        return MatScope().use { scope ->
+            val rgba = scope.own(Mat())
+            Utils.bitmapToMat(bitmap, rgba)
+            val photo = evenLight(scope, rgba)
+            val plan = plan(photo)
+            // Without them only the scale is less certain, so nothing is lost when they cannot be read.
+            val written = if (plan == null) emptyList() else try { texts(photo) } catch (_: CvException) { emptyList() }
+            PlanPhoto(plan, bitmap.width, bitmap.height, isColoured(scope, rgba), written)
+        }
     }
 
-    /** Makes the walls of a crooked photo horizontal and vertical, on a canvas where nothing is cut off. */
-    private class Turn(degrees: Double, private val width: Int, private val height: Int) {
-        private val angle = Math.toRadians(degrees).takeIf { abs(degrees) >= MIN_TILT } ?: 0.0
-        private val newWidth = (abs(cos(angle)) * width + abs(sin(angle)) * height).roundToInt()
-        private val newHeight = (abs(sin(angle)) * width + abs(cos(angle)) * height).roundToInt()
+    /** Walls and openings in pixels of [photo], or null when there is no building in it. */
+    private fun plan(photo: Mat): PlanReading? {
+        return MatScope().use { scope ->
+            val whole = Look(PlanPixel(photo.cols() / 2.0, photo.rows() / 2.0), 0.0, sight.size / maxOf(photo.cols(), photo.rows()).toDouble())
+            val first = sight.look(whole.take(scope, photo))
+            val rough = MaskPlanReader(first).read { strokes(it) } ?: return@use null
+            val look = closer(whole, rough, first)
+            val picture = look.take(scope, photo)
+            val reading = MaskPlanReader(sight.look(picture)).read { strokes(it) } ?: return@use null
+            withArcs(reading, PlanRaster(sight.size, sight.size, picture.inverted()))
+                .let { found -> PlanReading(found.walls.map { PixelSegment(look.back(it.start), look.back(it.end)) },
+                    found.openings.map { it.copy(start = it.start / look.ratio, end = it.end / look.ratio, leaf = it.leaf?.div(look.ratio)) }, found.thickness / look.ratio) }
+                .let { found -> PaintedWalls(ink(photo), found.thickness).correct(found) ?: LooseEnds.cut(found) }
+        }
+    }
 
-        fun straighten(scope: MatScope, image: Mat): Mat {
-            if (angle == 0.0) return image
+    private fun ink(photo: Mat) = PlanRaster(photo.cols(), photo.rows(),
+        ByteArray(photo.cols() * photo.rows()).also { photo.get(0, 0, it) }.inverted())
+
+    private fun ByteArray.inverted() = ByteArray(size) { (255 - (this[it].toInt() and 255)).toByte() }
+
+    /** "Half moon" always means a door, whatever the network thought of it. */
+    private fun withArcs(reading: PlanReading, ink: PlanRaster): PlanReading {
+        val arcs = DoorArc(ink)
+        return PlanReading(reading.walls, reading.openings.map { opening ->
+            val wall = reading.walls[opening.wall]
+            val direction = wall.vector.unit() ?: return@map opening
+            val arc = arcs.find(wall.start + direction * opening.start, wall.start + direction * opening.end, reading.thickness)
+            if (arc == null) opening else opening.copy(type = OpeningType.DOOR, swing = arc.swing, leaf = arc.leaf)
+        }, reading.thickness)
+    }
+
+    private fun closer(whole: Look, rough: PlanReading, masks: PlanMasks): Look {
+        val tilt = PlanTilt.degrees(strokes(masks.walls.on())).takeIf { abs(it) >= MIN_TILT } ?: 0.0
+        val turned = Look(whole.center, tilt, whole.ratio)
+        // In the direction of the walls, so that the building fills the picture.
+        val ends = rough.walls.flatMap { listOf(it.start, it.end) }.map { turned.place(whole.back(it)) }
+        val left = ends.minOf { it.x }; val right = ends.maxOf { it.x }
+        val top = ends.minOf { it.y }; val bottom = ends.maxOf { it.y }
+        val side = maxOf(right - left, bottom - top) * (1 + 2 * MARGIN) + rough.thickness * 4
+        val detail = BEST_DETAIL / PlanSize.pixelsPerMeter(rough)
+        return Look(turned.back(PlanPixel((left + right) / 2, (top + bottom) / 2)), tilt, whole.ratio * minOf(detail, sight.size / side))
+    }
+
+    /** A square of the photo around [center], turned by [degrees] and resized by [ratio]. */
+    private inner class Look(val center: PlanPixel, degrees: Double, val ratio: Double) {
+        private val angle = Math.toRadians(degrees)
+        private val across = PlanPixel(cos(angle), sin(angle))
+
+        fun place(point: PlanPixel): PlanPixel {
+            val from = (point - center) * ratio
+            return PlanPixel(from.dot(across) + sight.size / 2.0, across.cross(from) + sight.size / 2.0)
+        }
+
+        fun back(point: PlanPixel): PlanPixel {
+            val x = point.x - sight.size / 2.0
+            val y = point.y - sight.size / 2.0
+            return center + (across * x + across.normal() * y) * (1 / ratio)
+        }
+
+        fun take(scope: MatScope, photo: Mat): ByteArray {
+            // Lines much thinner than a pixel of the result would be skipped if the photo was not made smaller first.
+            val small = scope.own(Mat())
+            Imgproc.resize(photo, small, Size((photo.cols() * ratio).coerceAtLeast(1.0), (photo.rows() * ratio).coerceAtLeast(1.0)), 0.0, 0.0,
+                if (ratio < 1) Imgproc.INTER_AREA else Imgproc.INTER_CUBIC)
+            val x = center.x * small.cols() / photo.cols()
+            val y = center.y * small.rows() / photo.rows()
             val matrix = scope.own(Mat(2, 3, CvType.CV_64F))
-            matrix.put(0, 0, cos(angle), sin(angle), newWidth / 2.0 - cos(angle) * width / 2 - sin(angle) * height / 2,
-                -sin(angle), cos(angle), newHeight / 2.0 + sin(angle) * width / 2 - cos(angle) * height / 2)
-            return scope.own(Mat()).also {
-                Imgproc.warpAffine(image, it, matrix, Size(newWidth.toDouble(), newHeight.toDouble()), Imgproc.INTER_LINEAR,
-                    Core.BORDER_CONSTANT, Scalar(0.0))
-            }
-        }
-
-        fun back(point: PlanPoint): PlanPoint {
-            val x = (point.x - .5) * newWidth
-            val y = (point.y - .5) * newHeight
-            return PlanPoint(((cos(angle) * x - sin(angle) * y) / width + .5).coerceIn(0.0, 1.0).toFloat(),
-                ((sin(angle) * x + cos(angle) * y) / height + .5).coerceIn(0.0, 1.0).toFloat())
+            matrix.put(0, 0, across.x, across.y, sight.size / 2.0 - across.x * x - across.y * y,
+                -across.y, across.x, sight.size / 2.0 + across.y * x - across.x * y)
+            val result = scope.own(Mat())
+            Imgproc.warpAffine(small, result, matrix, Size(sight.size.toDouble(), sight.size.toDouble()), Imgproc.INTER_LINEAR,
+                Core.BORDER_CONSTANT, Scalar(255.0))
+            return ByteArray(sight.size * sight.size).also { result.get(0, 0, it) }
         }
     }
 
-    /** How much darker each pixel is than the paper around it, whatever the shadows on the photo. */
-    private fun ink(scope: MatScope, bitmap: Bitmap, pixelsPerMeter: Double): Mat {
-        val rgba = scope.own(Mat())
+    /** The same white for the whole paper, whatever the shadows on the photo. */
+    private fun evenLight(scope: MatScope, rgba: Mat): Mat {
         val gray = scope.own(Mat())
-        Utils.bitmapToMat(bitmap, rgba)
         Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+        val ratio = minOf(1.0, LIGHT_SIZE / maxOf(gray.cols(), gray.rows()))
         val paper = scope.own(Mat())
+        Imgproc.resize(gray, paper, Size((gray.cols() * ratio).coerceAtLeast(1.0), (gray.rows() * ratio).coerceAtLeast(1.0)), 0.0, 0.0, Imgproc.INTER_AREA)
         // Wider than any wall, so that only the paper is left.
-        Imgproc.morphologyEx(gray, paper, Imgproc.MORPH_CLOSE, square(scope, .6 * pixelsPerMeter))
-        Imgproc.blur(paper, paper, odd(.6 * pixelsPerMeter).let { Size(it, it) })
-        val light = scope.own(Mat())
-        Core.divide(gray, paper, light, 255.0)
-        return scope.own(Mat()).also { Core.bitwise_not(light, it) }
+        val reach = ((LIGHT_SIZE / 12).roundToInt() / 2 * 2 + 1).toDouble().let { Size(it, it) }
+        Imgproc.morphologyEx(paper, paper, Imgproc.MORPH_CLOSE, scope.own(Imgproc.getStructuringElement(Imgproc.MORPH_RECT, reach)))
+        Imgproc.blur(paper, paper, reach)
+        Imgproc.resize(paper, paper, gray.size(), 0.0, 0.0, Imgproc.INTER_LINEAR)
+        return scope.own(Mat()).also { Core.divide(gray, paper, it, 255.0) }
     }
 
-    /** Thick strokes, and the narrow closed spaces between the two lines of a wall. */
-    private fun material(scope: MatScope, ink: Mat, pixelsPerMeter: Double): Mat {
-        val drawn = scope.own(Mat())
-        Imgproc.threshold(ink, drawn, WallSection.INK.toDouble(), 255.0, Imgproc.THRESH_BINARY)
-        val solid = scope.own(Mat())
-        Imgproc.morphologyEx(drawn, solid, Imgproc.MORPH_OPEN, disc(scope, .05 * pixelsPerMeter))
-        // Small breaks in a line would connect the inside of the wall to the room.
-        val sealed = scope.own(Mat())
-        Imgproc.morphologyEx(drawn, sealed, Imgproc.MORPH_CLOSE, square(scope, 3.0))
-        val blank = scope.own(Mat())
-        Core.bitwise_not(sealed, blank)
-        val rooms = scope.own(Mat())
-        Imgproc.morphologyEx(blank, rooms, Imgproc.MORPH_OPEN, disc(scope, .34 * pixelsPerMeter))
-        val narrow = scope.own(Mat())
-        Core.subtract(blank, rooms, narrow)
-        val inside = closedSpaces(scope, narrow, rooms, .3 * pixelsPerMeter, .04 * pixelsPerMeter)
-        // The lines around those spaces are part of the wall too.
-        Imgproc.dilate(inside, inside, square(scope, 9.0))
-        val allowed = scope.own(Mat())
-        Core.bitwise_or(sealed, narrow, allowed)
-        Core.bitwise_and(inside, allowed, inside)
-        return scope.own(Mat()).also { Core.bitwise_or(solid, inside, it) }
-    }
-
-    /** Leaves out the narrow places that are open to a room, such as the space between a bed and the wall. */
-    private fun closedSpaces(scope: MatScope, narrow: Mat, rooms: Mat, minLength: Double, maxOpening: Double): Mat {
-        val labels = scope.own(Mat())
-        val stats = scope.own(Mat())
-        val count = Imgproc.connectedComponentsWithStats(narrow, labels, stats, scope.own(Mat()), 4, CvType.CV_32S)
-        val label = IntArray(narrow.rows() * narrow.cols()).also { labels.get(0, 0, it) }
-        val room = ByteArray(label.size).also { rooms.get(0, 0, it) }
-        val border = IntArray(count)
-        val open = IntArray(count)
-        val width = narrow.cols()
-        for (index in label.indices) {
-            val own = label[index]
-            if (own == 0) continue
-            var edge = false
-            var toRoom = false
-            for (next in intArrayOf(index - 1, index + 1, index - width, index + width)) {
-                if (next !in label.indices || label[next] == own) continue
-                edge = true
-                if (room[next].toInt() != 0) toRoom = true
-            }
-            if (edge) border[own]++
-            if (toRoom) open[own]++
-        }
-        val size = IntArray(5)
-        val keep = BooleanArray(count) { own ->
-            if (own == 0) return@BooleanArray false
-            stats.get(own, 0, size)
-            val left = size[Imgproc.CC_STAT_LEFT]
-            val top = size[Imgproc.CC_STAT_TOP]
-            val right = left + size[Imgproc.CC_STAT_WIDTH]
-            val bottom = top + size[Imgproc.CC_STAT_HEIGHT]
-            // Between the frame of the sheet and the edge of the photo there is no wall.
-            val inside = left > 0 && top > 0 && right < width && bottom < narrow.rows()
-            inside && maxOf(right - left, bottom - top) >= minLength && open[own] <= minOf(border[own] * .03, maxOpening)
-        }
-        val result = scope.own(Mat(narrow.size(), CvType.CV_8U))
-        result.put(0, 0, ByteArray(label.size) { if (keep[label[it]]) -1 else 0 })
-        return result
+    /** A lamp makes the whole paper a little yellow, which is still black and white. */
+    private fun isColoured(scope: MatScope, rgba: Mat): Boolean {
+        val small = scope.own(Mat())
+        Imgproc.resize(rgba, small, Size(COLOR_SIZE, COLOR_SIZE), 0.0, 0.0, Imgproc.INTER_AREA)
+        Imgproc.cvtColor(small, small, Imgproc.COLOR_RGBA2RGB)
+        Imgproc.cvtColor(small, small, Imgproc.COLOR_RGB2HSV)
+        val vivid = scope.own(Mat())
+        Core.inRange(small, Scalar(0.0, MIN_SATURATION, 70.0), Scalar(180.0, 255.0, 255.0), vivid)
+        return Core.countNonZero(vivid) > COLOR_SIZE * COLOR_SIZE * COLOR_SHARE
     }
 
     /** Straight strokes in any direction. The same wall gives several of them. */
-    private fun strokes(raster: PlanRaster, pixelsPerMeter: Double): List<PixelSegment> = MatScope().use { scope ->
+    private fun strokes(raster: PlanRaster): List<PixelSegment> = MatScope().use { scope ->
         val mask = scope.own(Mat(raster.height, raster.width, CvType.CV_8U))
         mask.put(0, 0, raster.values)
         val lines = scope.own(Mat())
-        Imgproc.HoughLinesP(mask, lines, 1.0, Math.PI / 360, 35, .6 * pixelsPerMeter, .08 * pixelsPerMeter)
+        Imgproc.HoughLinesP(mask, lines, 1.0, Math.PI / 360, 25, 24.0, 4.0)
         (0 until lines.rows()).map { lines.get(it, 0) }.map { PixelSegment(PlanPixel(it[0], it[1]), PlanPixel(it[2], it[3])) }
             .sortedByDescending { it.vector.length }.take(MAX_STROKES)
     }
-
-    private fun raster(mat: Mat) = PlanRaster(mat.cols(), mat.rows(), ByteArray(mat.cols() * mat.rows()).also { mat.get(0, 0, it) })
-
-    private fun odd(size: Double) = (size.roundToInt() / 2 * 2 + 1).coerceAtLeast(3).toDouble()
-    private fun square(scope: MatScope, size: Double) =
-        scope.own(Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(odd(size), odd(size))))
-    private fun disc(scope: MatScope, size: Double) =
-        scope.own(Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(odd(size), odd(size))))
 }

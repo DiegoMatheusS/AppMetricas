@@ -77,6 +77,7 @@ internal object ArchitectPlanJson {
                 rotationDegrees = f.optDouble("rotationDegrees", 0.0)
                     .takeIf { it.isFinite() && it in -180.0..180.0 } ?: 0.0,
                 sheetWidthCm = f.optDouble("sheetWidthCm").takeIf { it.isFinite() && it in 1.0..200.0 },
+                scaleEstimated = f.optBoolean("scaleEstimated"),
                 roomNames = roomNames
             )
         }
@@ -126,6 +127,7 @@ internal object ArchitectPlanJson {
         put("offsetYMeters", f.offsetYMeters)
         put("rotationDegrees", f.rotationDegrees)
         f.sheetWidthCm?.let { put("sheetWidthCm", it) }
+        if (f.scaleEstimated) put("scaleEstimated", true)
         f.alignmentPoint?.let { put("alignmentPoint", point(it)) }
         f.secondAlignmentPoint?.let { put("secondAlignmentPoint", point(it)) }
         f.referenceStart?.let { put("refA", point(it)) }

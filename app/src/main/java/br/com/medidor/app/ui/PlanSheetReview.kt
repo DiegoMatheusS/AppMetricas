@@ -43,8 +43,11 @@ import br.com.medidor.app.domain.SheetFormat
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** A scanned photo waiting for the person to confirm where the sheet is. */
-internal data class PlanSheetDraft(val photo: Bitmap, val corners: List<PlanPoint>, val detected: Boolean)
+/**
+ * A photo waiting for the person to confirm it. With [cropping] only the sheet between the [corners] is used;
+ * a picture that is not a photo of a sheet is used as it is.
+ */
+internal data class PlanSheetDraft(val photo: Bitmap, val corners: List<PlanPoint>, val cropping: Boolean)
 
 private data class PhotoFrame(val left: Float, val top: Float, val width: Float, val height: Float)
 
@@ -69,9 +72,9 @@ internal fun PlanSheetCorners(draft: PlanSheetDraft, onMove: (Int, Float, Float)
     val corners by rememberUpdatedState(draft.corners)
     val move by rememberUpdatedState(onMove)
     var active by remember(draft.photo) { mutableIntStateOf(-1) }
-    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Cantos da folha" }
-        .pointerInput(draft.photo) {
-            detectDragGestures(
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = if (draft.cropping) "Cantos da folha" else "Foto da planta" }
+        .pointerInput(draft.photo, draft.cropping) {
+            if (draft.cropping) detectDragGestures(
                 onDragStart = { touch ->
                     val frame = photoFrame(size.width.toFloat(), size.height.toFloat(),
                         PhotoMargin.toPx(), draft.photo)
@@ -94,6 +97,7 @@ internal fun PlanSheetCorners(draft: PlanSheetDraft, onMove: (Int, Float, Float)
         val frame = photoFrame(size.width, size.height, PhotoMargin.toPx(), draft.photo)
         drawImage(image, dstOffset = IntOffset(frame.left.roundToInt(), frame.top.roundToInt()),
             dstSize = IntSize(frame.width.roundToInt().coerceAtLeast(1), frame.height.roundToInt().coerceAtLeast(1)))
+        if (!draft.cropping) return@Canvas
         val points = draft.corners.map { Offset(frame.left + it.x * frame.width, frame.top + it.y * frame.height) }
         val outline = Path().apply {
             points.forEachIndexed { index, point ->
@@ -114,27 +118,29 @@ internal fun PlanSheetCorners(draft: PlanSheetDraft, onMove: (Int, Float, Float)
     }
 }
 
-/** Dock content while the person checks the sheet found in the photo. */
+/** Dock content while the person checks the photo. The sheet only matters while it is being cropped. */
 @Composable
 internal fun PlanSheetActions(
+    cropping: Boolean, onCropping: (Boolean) -> Unit,
     format: SheetFormat, onFormat: (SheetFormat) -> Unit,
     printedScale: Int?, onScale: (Int?) -> Unit,
     busy: Boolean, colors: ButtonColors,
-    onUse: () -> Unit, onWholePhoto: () -> Unit, onRetake: () -> Unit
+    onAnalyze: () -> Unit, onRetake: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    if (cropping) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         OptionRow("Folha", SheetFormat.entries.map { it to it.label }, format, onFormat)
         OptionRow("Escala impressa", listOf<Pair<Int?, String>>(null to "Não sei") +
             listOf(50, 75, 100, 125, 200).map { it to "1:$it" }, printedScale, onScale)
     }
-    Button(enabled = !busy, onClick = onUse, colors = colors, shape = RoundedCornerShape(12.dp),
+    Button(enabled = !busy, onClick = onAnalyze, colors = colors, shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().height(50.dp)) {
-        Text(if (busy) "Salvando planta..." else "Recortar e usar", fontWeight = FontWeight.SemiBold)
+        Text(if (busy) "Abrindo a planta…" else "Analisar planta", fontWeight = FontWeight.SemiBold)
     }
     MeasurementToolRow(listOf(
         MeasureAction("Outra foto", "Escolher outra foto", MeasureIcon.RESET, enabled = !busy, action = onRetake),
-        MeasureAction("Foto inteira", "Usar a foto inteira sem recortar", MeasureIcon.GALLERY,
-            enabled = !busy, action = onWholePhoto)
+        if (cropping) MeasureAction("Foto inteira", "Usar a foto inteira sem recortar", MeasureIcon.GALLERY,
+            enabled = !busy) { onCropping(false) }
+        else MeasureAction("Recortar", "Recortar a folha", MeasureIcon.EDGES, enabled = !busy) { onCropping(true) }
     ), columns = 2)
 }
 
