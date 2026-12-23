@@ -103,6 +103,15 @@ class PaintedWallsTest {
         assertNotNull(PaintedWalls(plan, 10.0).correct(PlanReading(room, emptyList(), 10.0)))
     }
 
+    @Test fun shortPiecesThatStandAloneAreNotWalls() {
+        // Two lines of a table, one after the other, and a short wall that goes on after a passage of 1 m.
+        val table = listOf(line(200, 180, 240, 180), line(270, 181, 320, 181))
+        val split = listOf(line(50, 200, 300, 200), line(350, 200, 400, 200))
+        val read = LooseEnds.cut(PlanReading(table + room + split, listOf(FoundOpening(1, 5.0, 30.0, OpeningType.DOOR), FoundOpening(3, 100.0, 140.0, OpeningType.WINDOW)), 10.0))
+        assertEquals(room + split, read.walls)
+        assertEquals("A janela continua na mesma parede", listOf(1 to OpeningType.WINDOW), read.openings.map { it.wall to it.type })
+    }
+
     @Test fun linesThatLeaveTheBuildingAreNotWalls() {
         val balcony = room + line(300, 300, 580, 300)
         val out = PlanReading(room.drop(2) + line(50, 100, 580, 100) + line(50, 300, 500, 300), listOf(FoundOpening(2, 460.0, 525.0, OpeningType.WINDOW)), 10.0)

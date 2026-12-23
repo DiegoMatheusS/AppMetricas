@@ -2,7 +2,8 @@ package br.com.medidor.app.domain
 
 /**
  * Takes away what looks like a wall with a window but goes from the building to nowhere: the lines of a balcony, of a
- * roof or of the sizes around the plan. In a real wall there is always another one after the last window.
+ * roof or of the sizes around the plan. In a real wall there is always another one after the last window. Short pieces
+ * that stand alone are taken away too: they are lines of the furniture.
  */
 internal object LooseEnds {
     /** In thicknesses of a wall. */
@@ -10,8 +11,28 @@ internal object LooseEnds {
     private const val SHORT = 2.0
     /** Share of the loose stretch that is door or window. */
     private const val OPEN = .4
+    /** The longest piece that can stand alone without being a wall, in thicknesses. */
+    private const val PIECE = 8.0
 
-    fun cut(reading: PlanReading): PlanReading {
+    fun cut(reading: PlanReading): PlanReading = ends(joined(reading))
+
+    /** Without the short pieces that neither meet another wall nor go on, after a passage, in the line of a long one. */
+    private fun joined(reading: PlanReading): PlanReading {
+        val kept = reading.walls.indices.filter { index ->
+            val wall = reading.walls[index]
+            val reach = reading.thickness * TOUCH
+            val long = reading.thickness * PIECE
+            wall.vector.length > long || reading.walls.indices.any { it != index && reaches(wall, reading.walls[it], reach, long) }
+        }
+        return PlanReading(kept.map { reading.walls[it] },
+            reading.openings.filter { it.wall in kept }.map { it.copy(wall = kept.indexOf(it.wall)) }, reading.thickness)
+    }
+
+    private fun reaches(wall: PixelSegment, other: PixelSegment, reach: Double, long: Double): Boolean =
+        meeting(wall, other, reach) != null || listOf(wall.start, wall.end).any { other.distanceTo(it) <= reach } ||
+            other.vector.length > long && listOf(wall.start, wall.end).all { end -> other.line?.let { it.distanceTo(end) <= reach / 2 } == true }
+
+    private fun ends(reading: PlanReading): PlanReading {
         val openings = mutableListOf<FoundOpening>()
         val walls = reading.walls.mapIndexed { index, wall ->
             val own = reading.openings.filter { it.wall == index }
