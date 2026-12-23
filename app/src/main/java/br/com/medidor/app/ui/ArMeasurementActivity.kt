@@ -86,6 +86,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private lateinit var undo: Button
     private lateinit var discard: ImageButton
     private lateinit var mark: Button
+    private lateinit var pin: Button
+    private var pinned = false
     private lateinit var automatic: Button
     private lateinit var manual: Button
     private lateinit var objectSelection: Button
@@ -232,6 +234,11 @@ internal class ArMeasurementActivity : ComponentActivity() {
             undo.setOnClickListener { undoLast() }
             mark = mainAction(main, "Marcar", "Marcar ponto na mira", 1.5f)
             markOnClick(mark)
+            pin = mainAction(main, "Fixar", "Fixar a medida na tela", 1.5f)
+            pin.setOnClickListener {
+                pin.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                if (pinned) startOver() else if (running) renderer.requestPin()
+            }
             confirm = mainAction(main, if (tankShape == null) "Salvar" else "Confirmar",
                 if (tankShape == null) "Salvar medição" else "Confirmar medida", 1.5f)
             confirm.setOnClickListener {
@@ -243,6 +250,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
             }
             showMain(undo, visible = false, enabled = false, primary = false)
             showMain(mark, visible = false, enabled = false, primary = true)
+            showMain(pin, visible = false, enabled = false, primary = true)
             showMain(confirm, visible = true, enabled = false, primary = true)
             fun action(row: LinearLayout, text: String, description: String, drawable: Int, run: () -> Unit): Button =
                 Button(context).apply {
@@ -288,7 +296,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
                             "Tamanho do ponto" -> choosePointSize()
                             "Refazer medição" -> startOver()
                             else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle(if (tankShape == null) "Medição automática" else "Medir o tanque")
-                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. O app marca as pontas do objeto e liga com retas, que ficam presas nele enquanto a câmera se move. Em branco, a medida ainda não é conhecida; quando ela firma, as linhas ficam verdes, os centímetros aparecem e a medida se fixa sozinha, sem congelar a câmera. Medir fixa antes disso e Salvar guarda no histórico. Arraste uma ponta para corrigir. O X no canto tira a medida e o app já procura outro objeto; em Auto isso também acontece quando o objeto medido sai da tela. Objeto mede o que você tocar. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano.\n\n${edges?.summary.orEmpty()}"
+                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. O app marca as pontas do objeto e liga com retas, que ficam presas nele enquanto a câmera se move. Em branco, a medida ainda não é conhecida; quando ela firma, as linhas ficam verdes, os centímetros aparecem e a medida se fixa sozinha, sem congelar a câmera. Fixar prende a medida na tela: ela continua ali ao mover a câmera, mesmo com o objeto fora da imagem, até você tocar em Soltar. Salvar guarda no histórico. Arraste uma ponta para corrigir. O X no canto tira a medida e o app já procura outro objeto; em Auto isso também acontece quando o objeto medido sai da tela, se a medida não estiver fixada. Objeto mede o que você tocar. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano.\n\n${edges?.summary.orEmpty()}"
                                     else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar; Voltar retira o último ponto. O valor depois de ± é uma margem aproximada.\n\nVocê também pode voltar e digitar as dimensões.")
                                 .setPositiveButton("Entendi",null).show()
                         }
@@ -468,19 +476,22 @@ internal class ArMeasurementActivity : ComponentActivity() {
         val suggestion = if (frame.suggestReference && !saved) View.VISIBLE else View.GONE
         if (suggestReference.visibility != suggestion) suggestReference.visibility = suggestion
         val marking = inputMode == InputMode.POINTS && frame.aim != null
-        // The value already appears by itself; this button only keeps the one of the moment.
-        val holding = inputMode != InputMode.POINTS && tankShape == null && (frame.live || frame.points.isEmpty())
-        val markText = if (holding) "Medir" else "Marcar"
-        if (mark.text != markText) {
-            mark.text = markText
-            mark.contentDescription = if (holding) "Fixar a medida deste momento" else "Marcar ponto na mira"
+        showMain(mark, marking, enabled = !saved, primary = true)
+        // The value appears by itself; this button keeps it on the screen until it is released.
+        pinned = frame.pinned
+        val pinText = if (pinned) "Soltar" else "Fixar"
+        if (pin.text != pinText) {
+            pin.text = pinText
+            pin.contentDescription = if (pinned) "Soltar a medida e medir de novo" else "Fixar a medida na tela"
         }
-        showMain(mark, marking || holding, enabled = !saved && (marking || frame.live && frame.canConfirm), primary = true)
+        val holding = inputMode != InputMode.POINTS && tankShape == null && (frame.live || frame.points.isEmpty())
+        showMain(pin, tankShape == null && !marking && (inputMode != InputMode.POINTS || measurement != null),
+            enabled = pinned || measurement != null && (!frame.live || frame.canConfirm), primary = holding)
         // Live outlines have no points to take back; the fixed ones and the confirmed dimensions do.
         val undoable = !frame.live && frame.points.isNotEmpty() || tankShape != null && frame.dimensionIndex > 0
         // Separate points are taken back one by one; a whole object is discarded with the X.
         val whole = tankShape == null && inputMode != InputMode.POINTS
-        showMain(undo, inputMode == InputMode.POINTS || !whole && undoable, enabled = undoable, primary = false)
+        showMain(undo, !pinned && (inputMode == InputMode.POINTS || !whole && undoable), enabled = undoable, primary = false)
         val discardable = if (whole && !frame.live && frame.points.isNotEmpty()) View.VISIBLE else View.GONE
         if (discard.visibility != discardable) discard.visibility = discardable
         // The measurement was fixed: the hand feels it even when the eyes are on the object.
@@ -490,6 +501,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
         // A saved measurement made of fixed points stays on screen until another one is started.
         val finished = saved && !frame.live
         val action = when {
+            finished && pinned -> "Salvo"
             finished -> "Nova medida"
             tankShape == null -> "Salvar"
             else -> "Confirmar"
@@ -503,7 +515,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
             }
         }
         showMain(confirm, !marking || finished || measurement != null,
-            enabled = finished || !saved && frame.canConfirm && measurement != null, primary = !marking && !holding || finished)
+            enabled = finished && !pinned || !saved && frame.canConfirm && measurement != null, primary = !marking && !holding || finished)
     }
 
     /** A few times per second: a number that changes on every frame cannot be read. */
