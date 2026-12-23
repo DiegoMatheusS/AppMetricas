@@ -109,7 +109,7 @@ internal fun ModelPanel(editor: PlanEditorState, view: OrbitView, options: Model
         MeasurementToolRow(listOfNotNull(
             MeasureAction("Escala", "Ajustar o tamanho", MeasureIcon.RULER) { editor.open(PlanTool.SCALE) },
             MeasureAction("Altura", "Altura das paredes", MeasureIcon.HEIGHT, selected = height) { height = !height },
-            MeasureAction("Cores", "Cores da maquete: ${options.finish.label}", MeasureIcon.PALETTE) {
+            MeasureAction("Cores", "Cores da maquete", MeasureIcon.PALETTE) {
                 options.finish = options.finish.next
                 editor.message = "Cores: ${options.finish.label}."
             },

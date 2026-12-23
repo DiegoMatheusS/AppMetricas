@@ -220,8 +220,8 @@ class ArchitectEditorUiTest {
         open("Maquete 3D")
         listOf("Desfazer", "Refazer", "Adicionar andar", "Portas e janelas para colocar", "Ver na câmera (AR)", "Exportar",
             "Ajustar o tamanho", "Mostrar as linhas", "Recentralizar").forEach { assertTrue("$it à vista", screen.bounds(it).height() > 0) }
-        open("Cores da maquete: Papel")
-        screen.node("Cores da maquete: Branco")
+        open("Cores da maquete")
+        screen.node("Cores: Branco.")
         open("Altura das paredes")
         screen.type("3")
         open("Aplicar")
