@@ -30,7 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal enum class MeasureIcon { BACK, FORWARD, RULER, AREA, AUTO, PHOTO, MORE, POINT, GALLERY, OBJECT, UNDO, RESET, SAVE, EDGES, SCALE, HELP, PLAN, MODEL, EDIT, MOVE, DOOR, REDO, DELETE, SWAP, DONE, PLUS, MINUS, TURN, FLIP, WINDOW }
+internal enum class MeasureIcon { BACK, FORWARD, RULER, AREA, AUTO, PHOTO, MORE, POINT, GALLERY, OBJECT, UNDO, RESET, SAVE, EDGES, SCALE, HELP, PLAN, MODEL, EDIT, MOVE, DOOR, REDO, DELETE, SWAP, DONE, PLUS, MINUS, TURN, FLIP, WINDOW, HEIGHT, PALETTE, FLOORS }
 
 internal data class MeasureAction(
     val label: String,
@@ -56,6 +56,8 @@ internal fun MeasurementDock(
     modifier: Modifier = Modifier,
     collapsedAction: (@Composable () -> Unit)? = null,
     needsControls: Boolean = false,
+    /** The room for the name of the button that shows the others is given to [collapsedAction]. */
+    shortToggle: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val context = LocalContext.current
@@ -70,7 +72,7 @@ internal fun MeasurementDock(
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         BoxWithConstraints {
             // Without the word on it, the toggle leaves the title enough room on small screens.
-            val compact = collapsed && collapsedAction != null && maxWidth < 340.dp
+            val compact = collapsed && collapsedAction != null && (shortToggle || maxWidth < 340.dp)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 21.sp)
@@ -158,9 +160,11 @@ private fun ToolButton(item: MeasureAction, modifier: Modifier) {
         Column(Modifier.fillMaxSize().padding(2.dp), verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally) {
             item.icon?.let { MeasurementIcon(it, if (item.enabled) ink else ink.copy(alpha = .35f)) }
-            Text(item.label, fontSize = if (item.icon == null) 15.sp else 10.sp,
-                lineHeight = if (item.icon == null) 19.sp else 13.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Seven buttons in a row are narrow on small phones: the letters get smaller before the word is cut.
+            var size by remember(item.label) { mutableStateOf(if (item.icon == null) 15f else 10f) }
+            Text(item.label, fontSize = size.sp, lineHeight = if (item.icon == null) 19.sp else 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                onTextLayout = { if (it.hasVisualOverflow && size > 8f) size -= .5f })
         }
     }
 }
@@ -231,6 +235,10 @@ internal fun MeasurementIcon(icon: MeasureIcon, color: Color) {
                 line(3f,12f,21f,12f); line(12f,9f,12f,3f); line(12f,3f,9f,6f); line(12f,3f,15f,6f)
                 line(12f,15f,12f,21f); line(12f,21f,9f,18f); line(12f,21f,15f,18f)
             }
+            MeasureIcon.HEIGHT -> { line(5f,4f,19f,4f); line(5f,20f,19f,20f); line(12f,7f,12f,17f); line(12f,7f,9f,10f); line(12f,7f,15f,10f)
+                line(12f,17f,9f,14f); line(12f,17f,15f,14f) }
+            MeasureIcon.PALETTE -> { listOf(8f to 9f, 16f to 9f, 12f to 15.5f).forEach { (x, y) -> drawCircle(color,5.2f*unit,Offset(x*unit,y*unit),style=Stroke(1.7f*unit)) } }
+            MeasureIcon.FLOORS -> listOf(6f, 11f, 16f).forEach { y -> line(3f,y,12f,y+4); line(12f,y+4,21f,y); if (y == 6f) { line(3f,y,12f,y-4); line(12f,y-4,21f,y) } }
             MeasureIcon.WINDOW -> { box(4f,4f,16f,16f); line(12f,4f,12f,20f); line(4f,12f,20f,12f) }
             MeasureIcon.DONE -> { line(4f,13f,10f,19f); line(10f,19f,20f,6f) }
             MeasureIcon.HELP -> { drawCircle(color,9*unit,Offset(12*unit,12*unit),style=Stroke(1.7f*unit)); line(12f,11f,12f,17f); drawCircle(color,unit,Offset(12*unit,7*unit)) }

@@ -76,10 +76,10 @@ internal class OrbitView {
 /** Turns with the finger. [draw] receives the camera and where each point of the model falls on the screen. */
 @Composable
 private fun OrbitCanvas(points: List<Point3d>, view: OrbitView, modifier: Modifier,
-                        draw: DrawScope.(OrbitCamera, (Point3d) -> Offset) -> Unit) {
+                        background: Color = ModelFinish.PAPER.background, draw: DrawScope.(OrbitCamera, (Point3d) -> Offset) -> Unit) {
     val bounds = remember(points) { if (points.isEmpty()) null else ModelBounds(points) }
     Canvas(
-        modifier.clipToBounds().background(Color(0xFFEDF1E8))
+        modifier.clipToBounds().background(background)
             .semantics { contentDescription = "Modelo 3D. Arraste para girar." }
             .pointerInput(view) {
                 detectTransformGestures { _, pan, scale, twist -> view.turn(pan, scale, twist) }
@@ -104,9 +104,10 @@ internal fun rememberPlanModel(plan: ArchitectPlan, allFloors: Boolean): PlanMod
 
 /** The project as a paper model, with the walls cut at the top so that the rooms can be seen. */
 @Composable
-internal fun PlanModelCanvas(model: PlanModel?, view: OrbitView, modifier: Modifier, showLines: Boolean) {
+internal fun PlanModelCanvas(model: PlanModel?, view: OrbitView, modifier: Modifier, showLines: Boolean,
+                             finish: ModelFinish = ModelFinish.PAPER) {
     val points = remember(model) { model?.surfaces().orEmpty().flatMap { it.corners } }
-    OrbitCanvas(points, view, modifier) { camera, place ->
+    OrbitCanvas(points, view, modifier, finish.background) { camera, place ->
         val path = Path().apply { fillType = PathFillType.EvenOdd }
         // The same color around a face closes the hairline that would show between two faces side by side.
         val seam = Stroke(1f, join = StrokeJoin.Round)
@@ -114,7 +115,7 @@ internal fun PlanModelCanvas(model: PlanModel?, view: OrbitView, modifier: Modif
         fun fill(loops: List<List<Point3d>>, material: ModelMaterial, normal: Point3d) {
             path.rewind()
             loops.forEach { loop -> path.addPolygon(loop.map(place)) }
-            val color = material.color(camera.light(normal))
+            val color = material.color(camera.light(normal), finish)
             drawPath(path, color)
             if (material != ModelMaterial.GLASS) drawPath(path, color, style = seam)
         }
@@ -123,7 +124,7 @@ internal fun PlanModelCanvas(model: PlanModel?, view: OrbitView, modifier: Modif
             for (index in storey.order.seenFrom(camera.toward)) for (surface in storey.blocks[index].surfaces) {
                 if (surface.material != ModelMaterial.GLASS && !camera.faces(surface.normal)) continue
                 fill(listOf(surface.corners), surface.material, surface.normal)
-                if (showLines) surface.edges.forEach { (a, b) -> drawLine(Ink, place(a), place(b), line, StrokeCap.Round) }
+                if (showLines) surface.edges.forEach { (a, b) -> drawLine(finish.ink, place(a), place(b), line, StrokeCap.Round) }
             }
         }
     }
@@ -132,12 +133,27 @@ internal fun PlanModelCanvas(model: PlanModel?, view: OrbitView, modifier: Modif
 private val Ink = Color(0xFF234653)
 private val Up = Point3d(0.0, 0.0, 1.0)
 
+/** The colors of the model on the screen. The first one is how it opens. */
+internal enum class ModelFinish(
+    val label: String, val background: Color, val ink: Color,
+    val floor: Color, val shade: Color, val light: Color, val cut: Color, val glass: Color
+) {
+    PAPER("Papel", Color(0xFFEDF1E8), Color(0xFF234653),
+        floor = Color(0xFFDCCDB2), shade = Color(0xFFB4BFB0), light = Color(0xFFFBFAF4), cut = Color(0xFF4F6B5F), glass = Color(0x808FC4DA)),
+    WHITE("Branco", Color(0xFFDFE3E6), Color(0xFF5B656D),
+        floor = Color(0xFFF1F2F2), shade = Color(0xFFBCC3C8), light = Color(0xFFFFFFFF), cut = Color(0xFF8D979E), glass = Color(0x80B4D4E2)),
+    BLUEPRINT("Azul", Color(0xFF10304F), Color(0xFFD9EAFB),
+        floor = Color(0xFF1B4772), shade = Color(0xFF1F5085), light = Color(0xFF3A78B8), cut = Color(0xFFBCD9F3), glass = Color(0x807FC6F5));
+
+    val next get() = entries[(ordinal + 1) % entries.size]
+}
+
 /** [light] goes from 0 to 1. Even in the shade a face keeps most of its color, or the rooms would look closed. */
-internal fun ModelMaterial.color(light: Double): Color = when (this) {
-    ModelMaterial.FLOOR -> Color(0xFFDCCDB2)
-    ModelMaterial.WALL -> lerp(Color(0xFFB4BFB0), Color(0xFFFBFAF4), light.toFloat())
-    ModelMaterial.CUT -> Color(0xFF4F6B5F)
-    ModelMaterial.GLASS -> Color(0x808FC4DA)
+internal fun ModelMaterial.color(light: Double, finish: ModelFinish = ModelFinish.PAPER): Color = when (this) {
+    ModelMaterial.FLOOR -> finish.floor
+    ModelMaterial.WALL -> lerp(finish.shade, finish.light, light.toFloat())
+    ModelMaterial.CUT -> finish.cut
+    ModelMaterial.GLASS -> finish.glass
 }
 
 @Composable

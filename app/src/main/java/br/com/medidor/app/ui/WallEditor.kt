@@ -56,7 +56,7 @@ internal fun wallHandles(
 }
 
 /**
- * Exact length, undo and removal. Always the same height, whatever is selected: the plan above
+ * Exact length and removal. Always the same height, whatever is selected: the plan above
  * would otherwise move under the finger between one tap and the next.
  */
 @Composable
@@ -87,12 +87,6 @@ internal fun WallPanel(floor: PlanFloor, session: WallSession, onStep: (WallStep
         MeasurementToolRow(listOf(
             MeasureAction("Terminar", "Terminar de desenhar", MeasureIcon.DONE,
                 enabled = session.chain != null) { change(session.stopDrawing()) },
-            MeasureAction("Desfazer", icon = MeasureIcon.UNDO, enabled = session.canUndo) {
-                onStep(session.undo(floor))
-            },
-            MeasureAction("Refazer", icon = MeasureIcon.REDO, enabled = session.canRedo) {
-                onStep(session.redo(floor))
-            },
             MeasureAction("Lado fixo", "Trocar a ponta que fica parada", MeasureIcon.SWAP,
                 enabled = index != null) { change(session.swapFixedEnd()) },
             MeasureAction("Excluir", "Excluir parede", MeasureIcon.DELETE, enabled = index != null) {
@@ -100,6 +94,6 @@ internal fun WallPanel(floor: PlanFloor, session: WallSession, onStep: (WallStep
             },
             MeasureAction("Limpar", "Limpar paredes", MeasureIcon.RESET, enabled = floor.walls.isNotEmpty(),
                 action = onClear)
-        ), columns = 6)
+        ), columns = 4)
     }
 }

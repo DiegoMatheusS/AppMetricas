@@ -14,6 +14,7 @@ enum class PlanTool(val title: String) {
     FLOORS("Andares"),
     FRONT("Frente da casa"),
     POSITION("Posição"),
+    EXPORT("Exportar"),
     PROJECT("Projeto");
 
     /** [reason] tells why another tool was opened instead of the requested one. */
@@ -30,7 +31,7 @@ enum class PlanTool(val title: String) {
         /** Opens the step that is missing instead of offering a tool that could not do anything yet. */
         fun open(target: PlanTool, floor: PlanFloor): Choice = when {
             target in listOf(PLAN, FLOORS, PROJECT) -> Choice(target)
-            target == MODEL && floor.walls.isNotEmpty() -> Choice(target)
+            target in listOf(MODEL, EXPORT) && floor.walls.isNotEmpty() -> Choice(target)
             floor.imageFile == null -> Choice(PLAN, "Escaneie ou importe a planta deste andar para começar.")
             target in listOf(RECOGNIZE, SCALE, PERSPECTIVE) -> Choice(target)
             target != DRAW && floor.walls.isEmpty() ->

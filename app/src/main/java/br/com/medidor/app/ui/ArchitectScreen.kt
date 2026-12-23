@@ -50,7 +50,7 @@ import br.com.medidor.app.domain.PlanTool
 import br.com.medidor.app.domain.WallEnd
 
 private val MoreTools = mapOf(PlanTool.PLAN to "Planta", PlanTool.SCALE to "Escala", PlanTool.FLOORS to "Andares",
-    PlanTool.PROJECT to "Projeto")
+    PlanTool.EXPORT to "Exportar", PlanTool.PROJECT to "Projeto")
 
 /**
  * Plan editor laid out like the camera screens: the plan takes the space above and every control
@@ -73,8 +73,7 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, onNewFloor: () -> Un
     val hand = remember(view, density) { with(density) { OpeningHand(reach = 28.dp.toPx(), lift = 52.dp.toPx()) } }
     val analysis = rememberPlanAnalysis()
     val drag = remember(floor, editor.walls.selected) { mutableStateOf<CornerDrag?>(null) }
-    var allFloors by rememberSaveable { mutableStateOf(true) }
-    var showLines by rememberSaveable { mutableStateOf(true) }
+    val model = rememberSaveable(saver = ModelOptions.Saver) { ModelOptions() }
     var showMeasurements by rememberSaveable { mutableStateOf(true) }
     var showPieces by rememberSaveable { mutableStateOf(true) }
     var confirmClear by remember { mutableStateOf(false) }
@@ -88,6 +87,7 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, onNewFloor: () -> Un
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF14251F)).imePadding()) {
         val dockLimit = maxHeight * .6f
+        val roomy = maxWidth >= 380.dp
         DockTheme {
             if (confirmClear) ClearWallsDialog(onDismiss = { confirmClear = false }) {
                 confirmClear = false
@@ -95,6 +95,8 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, onNewFloor: () -> Un
             }
             Column(Modifier.fillMaxSize()) {
                 EditorBar(editor.project, editor.floorIndex, editor::chooseFloor, { addFloor() }, enabled = !analysis.busy,
+                    history = listOf(MeasureAction("Desfazer", icon = MeasureIcon.UNDO, enabled = editor.canUndo, action = editor::undo),
+                        MeasureAction("Refazer", icon = MeasureIcon.REDO, enabled = editor.walls.canRedo, action = editor::redo)),
                     pieces = MeasureAction("Peças", "Portas e janelas para colocar", MeasureIcon.PLUS, selected = placing && showPieces) {
                         showPieces = !placing || !showPieces
                         if (!placing) editor.open(PlanTool.OPENINGS)
@@ -103,8 +105,8 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, onNewFloor: () -> Un
                     Box(Modifier.fillMaxHeight().weight(1f).semantics { contentDescription = "Área da planta" },
                         contentAlignment = Alignment.Center) {
                         when {
-                            tool == PlanTool.MODEL ->
-                                PlanModelCanvas(rememberPlanModel(editor.project, allFloors), orbit, Modifier.fillMaxSize(), showLines)
+                            tool == PlanTool.MODEL || tool == PlanTool.EXPORT ->
+                                PlanModelCanvas(rememberPlanModel(editor.project, model.allFloors), orbit, Modifier.fillMaxSize(), model.lines, model.finish)
                             bitmap == null -> EmptyPlan(editor, onScan)
                             else -> EditorPlan(bitmap, editor, view, drag, hand, showMeasurements)
                         }
@@ -117,10 +119,11 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, onNewFloor: () -> Un
                     title = tool.title,
                     message = editor.message ?: hint(editor, bitmap, view, drag.value, hand),
                     modifier = Modifier.heightIn(max = dockLimit),
-                    collapsedAction = quickActions(editor, analysis, bitmap, hand).takeIf { it.isNotEmpty() }
+                    collapsedAction = quickActions(editor, analysis, bitmap, hand, cameraAction(editor)).take(if (roomy) 3 else 2).takeIf { it.isNotEmpty() }
                         ?.let { actions -> { MeasurementQuickActions(actions) } },
                     needsControls = tool == PlanTool.SCALE &&
-                        (editor.marks.size == 2 || editor.marks.isEmpty() && floor.scaleEstimated)
+                        (editor.marks.size == 2 || editor.marks.isEmpty() && floor.scaleEstimated) || tool == PlanTool.EXPORT,
+                    shortToggle = tool == PlanTool.MODEL
                 ) {
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -137,8 +140,8 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, onNewFloor: () -> Un
                             PlanTool.OPENINGS -> OpeningPanel(editor, hand)
                             PlanTool.ROOMS -> RoomPanel(editor)
                             PlanTool.SCALE -> ScalePanel(editor)
-                            PlanTool.MODEL -> ModelPanel(editor, orbit, allFloors, { allFloors = it },
-                                showLines, { showLines = it })
+                            PlanTool.MODEL -> ModelPanel(editor, orbit, model)
+                            PlanTool.EXPORT -> ProjectExportControls(editor.project, editor.manager) { editor.message = it }
                             PlanTool.PLAN -> PlanPanel(editor, view, bitmap != null, onScan,
                                 showMeasurements, { showMeasurements = it })
                             PlanTool.RECOGNIZE -> if (bitmap != null)
@@ -169,42 +172,40 @@ private fun editorTools(editor: PlanEditorState, onBack: () -> Unit): List<Measu
         item("3D", MeasureIcon.MODEL, PlanTool.MODEL)
     )
     return listOf(MeasureAction("Voltar", icon = MeasureIcon.BACK, action = onBack)) + main +
-        MeasureAction("Mais", "Planta, escala, andares e projeto", MeasureIcon.MORE, selected = main.none { it.selected }) {
+        MeasureAction("Mais", "Planta, escala, andares, exportar e projeto", MeasureIcon.MORE, selected = main.none { it.selected }) {
             editor.open(PlanTool.PLAN)
         }
 }
 
 /** What each tool needs most while the buttons are hidden. */
-private fun quickActions(editor: PlanEditorState, analysis: PlanAnalysis, bitmap: Bitmap?, hand: OpeningHand): List<MeasureAction> {
+private fun quickActions(
+    editor: PlanEditorState, analysis: PlanAnalysis, bitmap: Bitmap?, hand: OpeningHand, camera: MeasureAction
+): List<MeasureAction> {
     val session = editor.walls
-    val undo = MeasureAction("Desfazer", icon = MeasureIcon.UNDO, enabled = session.canUndo) {
-        editor.edit(session.undo(editor.floor))
-    }
     return when (editor.tool) {
-        PlanTool.DRAW -> listOf(undo, MeasureAction("Terminar", "Terminar de desenhar", MeasureIcon.DONE,
+        PlanTool.DRAW -> listOf(MeasureAction("Terminar", "Terminar de desenhar", MeasureIcon.DONE,
             enabled = session.chain != null) { editor.select(session.stopDrawing()) })
-        PlanTool.ADJUST -> listOf(undo)
+        PlanTool.ADJUST -> listOf(MeasureAction("Excluir", "Excluir parede", MeasureIcon.DELETE,
+            enabled = session.selected in editor.floor.walls.indices) { editor.edit(session.deleteSelected(editor.floor)) })
         PlanTool.OPENINGS -> {
             val selected = hand.selected(editor.floor)
-            listOfNotNull(selected?.let {
-                MeasureAction("Excluir", "Excluir porta ou janela", MeasureIcon.DELETE) {
-                    editor.edit(editor.floor.copy(openings = editor.floor.openings - it))
-                }
-            }, undo)
+            listOf(MeasureAction("Excluir", "Excluir porta ou janela", MeasureIcon.DELETE, enabled = selected != null) {
+                selected?.let { editor.edit(editor.floor.copy(openings = editor.floor.openings - it)) }
+            })
         }
         // With all three there would be no room for the title on a small phone.
         PlanTool.POSITION -> positionActions(editor).drop(1)
-        PlanTool.SCALE -> listOf(MeasureAction("Desfazer", "Tirar o ponto marcado", MeasureIcon.UNDO,
-            enabled = editor.marks.isNotEmpty()) { editor.removeMark() })
         // Walls that already exist are only replaced after a warning, which is with the other buttons.
         PlanTool.RECOGNIZE -> if (bitmap == null || editor.floor.walls.isNotEmpty() || analysis.busy) emptyList() else listOf(
             MeasureAction("Desenhar", "Desenhar eu mesmo", MeasureIcon.EDIT) { editor.open(PlanTool.DRAW) },
             MeasureAction("Analisar", "Analisar planta", MeasureIcon.MODEL, selected = true) { analysis.start(editor, bitmap) })
-        PlanTool.MODEL -> listOf(
-            MeasureAction("Ajustar", "Corrigir as paredes", MeasureIcon.MOVE) { editor.open(PlanTool.ADJUST) },
+        // Where there is only room for two, the size or the place that still has to be checked goes before the rest.
+        PlanTool.MODEL -> listOfNotNull(
+            MeasureAction("Ajustar", "Corrigir as paredes", MeasureIcon.EDIT) { editor.open(PlanTool.ADJUST) },
             if (editor.floor.scaleEstimated) MeasureAction("Tamanho", "Ajustar o tamanho", MeasureIcon.RULER) { editor.open(PlanTool.SCALE) }
-            else if (editor.floorIndex > 0) MeasureAction("Posição", "Posição do andar", MeasureIcon.SWAP) { editor.openPosition() }
-            else MeasureAction("Portas", "Corrigir portas e janelas", MeasureIcon.DOOR) { editor.open(PlanTool.OPENINGS) })
+            else if (editor.floorIndex > 0) MeasureAction("Posição", "Posição do andar", MeasureIcon.MOVE) { editor.openPosition() }
+            else null,
+            camera, exportAction(editor))
         else -> emptyList()
     }
 }
@@ -292,7 +293,7 @@ private fun EditorPlan(
                 PlanTool.SCALE -> editor.mark(touch.point, limit = 2)
                 PlanTool.PERSPECTIVE -> if (marks.size < 4) editor.mark(touch.point, limit = 4)
                 PlanTool.FRONT -> PlanSide.nearest(floor, touch.point)?.let(editor::markFront)
-                PlanTool.RECOGNIZE, PlanTool.POSITION, PlanTool.MODEL, PlanTool.PLAN, PlanTool.FLOORS, PlanTool.PROJECT -> Unit
+                PlanTool.RECOGNIZE, PlanTool.POSITION, PlanTool.MODEL, PlanTool.PLAN, PlanTool.FLOORS, PlanTool.EXPORT, PlanTool.PROJECT -> Unit
             }
         }
     )
@@ -357,6 +358,7 @@ private fun hint(
         PlanTool.PLAN -> if (bitmap == null) "Este andar ainda não tem planta."
             else "Use dois dedos para ampliar. Com a planta ampliada, arraste para mover."
         PlanTool.FLOORS -> "Troque de andar pelos números no alto. Aqui você adiciona, repete ou exclui um."
-        PlanTool.PROJECT -> "Projetos salvos neste aparelho, backup e exportação."
+        PlanTool.EXPORT -> "Escolha o arquivo. O Android pergunta onde salvar. As medidas são estimadas pela imagem."
+        PlanTool.PROJECT -> "Projetos salvos neste aparelho e backup."
     }
 }

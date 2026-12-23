@@ -93,9 +93,8 @@ internal fun OpeningPanel(editor: PlanEditorState, hand: OpeningHand) {
                 },
             MeasureAction("Excluir", "Excluir porta ou janela", MeasureIcon.DELETE, enabled = selected != null) {
                 selected?.let { editor.edit(floor.copy(openings = floor.openings - it)) }
-            },
-            MeasureAction("Desfazer", icon = MeasureIcon.UNDO, enabled = editor.walls.canUndo) { editor.edit(editor.walls.undo(floor)) }
-        ), columns = 6)
+            }
+        ), columns = 5)
     }
 }
 

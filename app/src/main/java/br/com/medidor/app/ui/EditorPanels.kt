@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -13,9 +12,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,24 +84,61 @@ internal fun PerspectivePanel(editor: PlanEditorState, bitmap: Bitmap) {
     }
 }
 
+/** How the model is shown. None of it changes the project. */
+@Stable
+internal class ModelOptions(allFloors: Boolean = true, lines: Boolean = true, finish: ModelFinish = ModelFinish.PAPER) {
+    var allFloors by mutableStateOf(allFloors)
+    var lines by mutableStateOf(lines)
+    var finish by mutableStateOf(finish)
+
+    companion object {
+        val Saver = listSaver<ModelOptions, Any>({ listOf(it.allFloors, it.lines, it.finish.name) },
+            { (allFloors, lines, finish) -> ModelOptions(allFloors as Boolean, lines as Boolean, ModelFinish.valueOf(finish as String)) })
+    }
+}
+
+/** What is done with the finished model, and then everything that changes how it looks, each with its own button. */
 @Composable
-internal fun ModelPanel(
-    editor: PlanEditorState, view: OrbitView,
-    allFloors: Boolean, onAllFloors: (Boolean) -> Unit, showLines: Boolean, onShowLines: (Boolean) -> Unit
-) {
-    val context = LocalContext.current
+internal fun ModelPanel(editor: PlanEditorState, view: OrbitView, options: ModelOptions) {
+    val floor = editor.floor
+    var height by remember(editor.floorIndex) { mutableStateOf(false) }
+    val camera = cameraAction(editor)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = allFloors, onClick = { onAllFloors(!allFloors) }, label = { Text("Todos os andares") })
-            FilterChip(selected = showLines, onClick = { onShowLines(!showLines) }, label = { Text("Linhas") })
-            SecondaryButton(onClick = view::reset) { Text("Recentralizar") }
-            SecondaryButton(onClick = { editor.open(PlanTool.SCALE) }) { Text("Ajustar tamanho") }
-            if (editor.floorIndex > 0) SecondaryButton(onClick = editor::openPosition) { Text("Posição do andar") }
-        }
-        Button(enabled = PlanModel.exists(editor.project), onClick = { context.startActivity(ArchitectArActivity.intent(context)) },
-            modifier = Modifier.fillMaxWidth()) { Text("Ver na câmera (AR)") }
-        Text("Em miniatura na mesa ou em tamanho real no terreno. Depende do ARCore no aparelho.",
-            style = MaterialTheme.typography.bodySmall)
+        MeasurementToolRow(listOf(camera.copy(label = "Ver na câmera (AR)"), exportAction(editor)), columns = 2)
+        if (height) WallHeightField(editor)
+        MeasurementToolRow(listOfNotNull(
+            MeasureAction("Escala", "Ajustar o tamanho", MeasureIcon.RULER) { editor.open(PlanTool.SCALE) },
+            MeasureAction("Altura", "Altura das paredes", MeasureIcon.HEIGHT, selected = height) { height = !height },
+            MeasureAction("Cores", "Cores da maquete: ${options.finish.label}", MeasureIcon.PALETTE) {
+                options.finish = options.finish.next
+                editor.message = "Cores: ${options.finish.label}."
+            },
+            MeasureAction("Linhas", "Mostrar as linhas", MeasureIcon.EDGES, selected = options.lines) { options.lines = !options.lines },
+            MeasureAction("Centro", "Recentralizar", MeasureIcon.RESET, action = view::reset),
+            MeasureAction("Andares", "Mostrar todos os andares", MeasureIcon.FLOORS, selected = options.allFloors) {
+                options.allFloors = !options.allFloors
+                editor.message = if (options.allFloors) "Todos os andares juntos." else "Só o ${floor.title}."
+            }.takeIf { editor.project.floors.size > 1 },
+            MeasureAction("Posição", "Posição do andar", MeasureIcon.MOVE, action = editor::openPosition).takeIf { editor.floorIndex > 0 }
+        ), columns = if (editor.floorIndex > 0) 7 else if (editor.project.floors.size > 1) 6 else 5)
+    }
+}
+
+@Composable
+internal fun cameraAction(editor: PlanEditorState): MeasureAction {
+    val context = LocalContext.current
+    return MeasureAction("Câmera", "Ver na câmera (AR)", MeasureIcon.PHOTO, selected = true, enabled = PlanModel.exists(editor.project)) {
+        context.startActivity(ArchitectArActivity.intent(context))
+    }
+}
+
+internal fun exportAction(editor: PlanEditorState) =
+    MeasureAction("Exportar", "Exportar", MeasureIcon.SAVE) { editor.open(PlanTool.EXPORT) }
+
+@Composable
+private fun WallHeightField(editor: PlanEditorState) = editor.floor.let { floor ->
+    MetersField("Pé-direito (m)", formatMeters(floor.wallHeightMeters), "Aplicar", enabled = { it <= 20 }) {
+        editor.edit(floor.copy(wallHeightMeters = it))
     }
 }
 
@@ -148,9 +186,7 @@ internal fun FloorsPanel(editor: PlanEditorState, onNewFloor: () -> Unit) {
                 SecondaryButton(onClick = { deleting = true }) { Text("Excluir andar") }
             }
         }
-        MetersField("Pé-direito (m)", formatMeters(floor.wallHeightMeters), "Aplicar", enabled = { it <= 20 }) {
-            editor.edit(floor.copy(wallHeightMeters = it))
-        }
+        WallHeightField(editor)
     }
 }
 
@@ -198,7 +234,6 @@ internal fun ProjectPanel(editor: PlanEditorState) {
                 style = MaterialTheme.typography.bodySmall)
         }
         ArchitectProjectControls(editor.manager, onChanged = editor::reload, onError = { editor.message = it })
-        ProjectExportControls(editor.project, editor.manager)
         ArchitectBackupControls(editor.project, onRestored = editor::reload)
     }
 }

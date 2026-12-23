@@ -28,7 +28,7 @@ class PlanToolTest {
         redirected(PlanTool.SCALE, empty, PlanTool.PLAN)
         redirected(PlanTool.DRAW, scanned, PlanTool.SCALE)
         // Nothing asks for a wall drawn by hand: the analysis finds them, with or without a scale.
-        for (floor in listOf(scanned, scaled)) for (target in listOf(PlanTool.ADJUST, PlanTool.OPENINGS, PlanTool.ROOMS, PlanTool.MODEL))
+        for (floor in listOf(scanned, scaled)) for (target in listOf(PlanTool.ADJUST, PlanTool.OPENINGS, PlanTool.ROOMS, PlanTool.MODEL, PlanTool.EXPORT))
             redirected(target, floor, PlanTool.RECOGNIZE)
     }
 
