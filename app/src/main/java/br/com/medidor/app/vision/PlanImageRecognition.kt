@@ -43,6 +43,9 @@ internal class PlanImageRecognition(private val sight: PlanSight, private val te
         /** Side of the small copy where the shadows of a photo are measured. */
         const val LIGHT_SIZE = 480.0
         const val MAX_STROKES = 1000
+        /** Pixels: how wide a wall should be to be looked at closely, and the longest side of the copy made for that. */
+        const val CLEAR_WALL = 10.0
+        const val LARGEST = 2000.0
         const val COLOR_SIZE = 200.0
         const val MIN_SATURATION = 80.0
         const val COLOR_SHARE = .08
@@ -73,9 +76,21 @@ internal class PlanImageRecognition(private val sight: PlanSight, private val te
             withArcs(reading, PlanRaster(sight.size, sight.size, picture.inverted()))
                 .let { found -> PlanReading(found.walls.map { PixelSegment(look.back(it.start), look.back(it.end)) },
                     found.openings.map { it.copy(start = it.start / look.ratio, end = it.end / look.ratio, leaf = it.leaf?.div(look.ratio)) }, found.thickness / look.ratio) }
-                .let { found -> PaintedWalls(ink(photo), found.thickness).correct(found) ?: LooseEnds.cut(found) }
+                .let { found -> painted(scope, photo, found) ?: LooseEnds.cut(found) }
         }
     }
+
+    /** In a small photo a wall is only two or three pixels wide, too few to tell its paint from a thin line. */
+    private fun painted(scope: MatScope, photo: Mat, found: PlanReading): PlanReading? {
+        val zoom = (CLEAR_WALL / found.thickness).coerceAtMost(LARGEST / maxOf(photo.cols(), photo.rows())).coerceAtLeast(1.0)
+        if (zoom == 1.0) return PaintedWalls(ink(photo), found.thickness).correct(found)
+        val large = scope.own(Mat())
+        Imgproc.resize(photo, large, Size(), zoom, zoom, Imgproc.INTER_CUBIC)
+        return PaintedWalls(ink(large), found.thickness * zoom, zoom).correct(found.times(zoom))?.times(1 / zoom)
+    }
+
+    private fun PlanReading.times(ratio: Double) = PlanReading(walls.map { PixelSegment(it.start * ratio, it.end * ratio) },
+        openings.map { it.copy(start = it.start * ratio, end = it.end * ratio, leaf = it.leaf?.times(ratio)) }, thickness * ratio)
 
     private fun ink(photo: Mat) = PlanRaster(photo.cols(), photo.rows(),
         ByteArray(photo.cols() * photo.rows()).also { photo.get(0, 0, it) }.inverted())

@@ -57,4 +57,15 @@ class WrittenSizesTest {
         assertEquals(1.8, window.widthMeters, .0001)
         assertEquals(.28, window.centerFraction, .02)
     }
+
+    @Test fun aWindowIsAsWideAsItIsWrittenEvenWhenOnlyPartsOfItWereSeen() {
+        val moon = DoorSwing(hingeAtStart = true, toTheRight = true)
+        val seen = floor(8.0, opening(OpeningType.DOOR, .26, .45, moon), opening(OpeningType.DOOR, .34, .75, moon))
+        val window = WrittenOpenings.apply(seen, listOf(text("J4 180x60cm", 330.0, 180.0))).openings.single()
+        assertEquals(OpeningType.WINDOW, window.type)
+        assertNull(window.swing)
+        assertEquals(1.8, window.widthMeters, .0001)
+        val apart = floor(8.0, opening(OpeningType.DOOR, .15, .7, moon), opening(OpeningType.WINDOW, .4, .8))
+        assertEquals("Uma porta e uma janela, cada uma no seu lugar", 2, WrittenOpenings.apply(apart, listOf(text("J4 180x60cm", 330.0, 180.0))).openings.size)
+    }
 }

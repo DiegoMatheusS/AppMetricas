@@ -8,6 +8,8 @@ internal object WrittenOpenings {
     private const val REACH = 1.1
     /** A width that differs more than this from what was found belongs to another opening. */
     private const val MAX_DIFFERENCE = .35
+    /** Share of a written width that the parts of an opening have to reach, from the first to the last. */
+    private const val MIN_SEEN = .5
 
     fun apply(found: PlanFloor, texts: List<PlanText>): PlanFloor {
         val pixelsPerMeter = FloorPlanMath.pixelsPerMeter(found) ?: return found
@@ -37,16 +39,24 @@ internal object WrittenOpenings {
     /** One wide window or sliding door is easily seen as two narrow ones: together they have the width that is written. */
     private fun joined(floor: PlanFloor, note: PlanNote.Opening, place: PlanPixel, reach: Double): PlanFloor {
         val width = note.width ?: return floor
-        val near = floor.openings.filter { it.swing == null && distance(floor, it, place) <= reach }
+        val near = floor.openings.filter { distance(floor, it, place) <= reach }
         if (near.any { fits(it, note) }) return floor
-        for (parts in near.groupBy { it.wallIndex }.values.filter { it.size > 1 }) {
+        val straight = near.filter { it.swing == null }
+        // Half moons inside the width of a single window are only lines of what stands by it.
+        val groups = if (note.type == OpeningType.WINDOW) listOf(straight, near).distinct() else listOf(straight)
+        for (parts in groups.flatMap { group -> group.groupBy { it.wallIndex }.values.filter { it.size > 1 } }) {
             val ranges = parts.mapNotNull { FloorPlanMath.openingRange(floor, it) }
             val start = ranges.minOf { it.start }
             val end = ranges.maxOf { it.endInclusive }
             val length = FloorPlanMath.wallLengthMeters(floor, floor.walls[parts.first().wallIndex]) ?: continue
-            val whole = parts.first().copy(type = note.type, widthMeters = end - start, centerFraction = (start + end) / 2 / length)
+            val whole = parts.first().copy(type = note.type, widthMeters = end - start, centerFraction = (start + end) / 2 / length, swing = null)
+            // Parts on both sides of the text are enough, even when some of the opening between or beside them was not seen.
+            val wall = floor.segment(floor.walls[whole.wallIndex])
+            val written = (place - wall.start).dot(wall.vector) / wall.vector.dot(wall.vector) * length
+            val around = written in start..end && end - start in width * MIN_SEEN..width
             val next = floor.copy(openings = floor.openings - parts.toSet())
-            if (fits(whole, note) && FloorPlanMath.canAddOpening(next, whole)) return next.copy(openings = next.openings + whole)
+            val exact = if (around) whole.copy(widthMeters = width) else whole
+            if ((around || fits(whole, note) && parts.all { it.swing == null }) && FloorPlanMath.canAddOpening(next, exact)) return next.copy(openings = next.openings + exact)
         }
         return floor
     }
