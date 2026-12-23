@@ -59,7 +59,7 @@ object PlanSheetGeometry {
             sheet.widthCm / 100 * printedScale else null
         return floor.copy(
             imageFile = imageFile, imageWidth = width, imageHeight = height,
-            sheetWidthCm = sheet?.widthCm,
+            sheetWidthCm = sheet?.widthCm, scaleEstimated = false,
             knownMeters = meters ?: floor.knownMeters,
             referenceStart = meters?.let { PlanPoint(0f, 0f) },
             referenceEnd = meters?.let { PlanPoint(1f, 0f) },

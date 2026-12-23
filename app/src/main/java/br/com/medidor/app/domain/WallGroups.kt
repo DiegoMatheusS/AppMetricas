@@ -1,37 +1,8 @@
 package br.com.medidor.app.domain
 
-import kotlin.math.abs
-
-/** Tells the walls of the building from the frame of the sheet, dimension lines and furniture by what touches what. */
+/** Tells the walls of the building from whatever else was taken for one, by what touches what. */
 internal class WallGroups(private val pixelsPerMeter: Double) {
     private fun px(meters: Double) = meters * pixelsPerMeter
-
-    /**
-     * The rectangle drawn around the whole sheet, or several of them. Unlike the outer walls it has no door, so
-     * every side is one single line, and it is not at the distance of the other side of a wall.
-     */
-    fun frame(lines: List<PixelSegment>): Set<Int> {
-        val rest = groups(lines, px(.1)).toMutableList()
-        val frames = mutableSetOf<Int>()
-        while (true) {
-            val frame = rest.firstOrNull { it.isClosed && isFrame(it, rest) } ?: return frames
-            rest -= frame
-            frames += frame.walls
-        }
-    }
-
-    private fun isFrame(frame: Group, all: List<Group>): Boolean {
-        val inside = all.filter { it !== frame && frame.surrounds(it) }
-        if (inside.sumOf { it.walls.size } < 4) return false
-        val plan = inside.reduce(Group::with)
-        // A house is not the frame of its furniture.
-        return plan.length > frame.length * .5 && plan.area > frame.area * .15 && frame.marginAround(plan) > px(.45)
-    }
-
-    /** Something closed and small, such as a sink, also has narrow sides; a wall always leads somewhere. */
-    fun smallObjects(walls: List<PixelSegment>): Set<Int> =
-        groups(walls, px(.12)).filter { it.walls.size >= 3 && it.span < px(1.3) || it.walls.size == 2 && it.span < px(1.0) }
-            .flatMap { it.walls }.toSet()
 
     /** The walls of a building touch each other; whatever is left forms other groups or stands alone. */
     fun building(walls: List<PixelSegment>): List<Int> {
@@ -62,20 +33,6 @@ internal class WallGroups(private val pixelsPerMeter: Double) {
         private val bottom = segments.maxOf { maxOf(it.start.y, it.end.y) }
         val span get() = maxOf(right - left, bottom - top)
         val area get() = (right - left) * (bottom - top)
-        fun with(other: Group) = Group(walls + other.walls, segments + other.segments)
         fun surrounds(other: Group) = left < other.left && right > other.right && top < other.top && bottom > other.bottom
-
-        /** On the side where there is most of it. */
-        fun marginAround(other: Group) = maxOf(other.left - left, right - other.right, other.top - top, bottom - other.bottom)
-
-        /** A single line goes along each one of the four sides. */
-        val isClosed: Boolean get() {
-            val slack = span * .03
-            fun side(place: (PlanPixel) -> Double, at: Double, size: Double) = segments.any {
-                abs(place(it.start) - at) <= slack && abs(place(it.end) - at) <= slack && it.vector.length >= size * .95
-            }
-            return side(PlanPixel::y, top, right - left) && side(PlanPixel::y, bottom, right - left) &&
-                side(PlanPixel::x, left, bottom - top) && side(PlanPixel::x, right, bottom - top)
-        }
     }
 }

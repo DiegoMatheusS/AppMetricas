@@ -16,7 +16,10 @@ internal class PlanRaster(val width: Int, val height: Int, val values: ByteArray
     }
 
     /** Only what is dark enough to have been drawn. */
-    fun drawn() = PlanRaster(width, height, ByteArray(values.size) { if ((values[it].toInt() and 255) > WallSection.INK) -1 else 0 })
+    fun drawn() = PlanRaster(width, height, ByteArray(values.size) { if ((values[it].toInt() and 255) > INK) -1 else 0 })
+
+    /** Only what is more likely than not, when each value is a chance. */
+    fun on() = PlanRaster(width, height, ByteArray(values.size) { if ((values[it].toInt() and 255) > 127) -1 else 0 })
 
     /** Blank paper up to [reach] pixels around [segment]. */
     fun without(segment: PixelSegment, reach: Double): PlanRaster {
@@ -26,5 +29,10 @@ internal class PlanRaster(val width: Int, val height: Int, val values: ByteArray
         for (y in range(segment.start.y, segment.end.y, height)) for (x in range(segment.start.x, segment.end.x, width))
             if (segment.distanceTo(PlanPixel(x + .5, y + .5)) <= reach) result[y * width + x] = 0
         return PlanRaster(width, height, result)
+    }
+
+    companion object {
+        /** From here on, something was drawn: lighter than this is only the grain of the paper. */
+        const val INK = 46
     }
 }

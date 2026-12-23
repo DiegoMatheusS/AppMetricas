@@ -13,8 +13,8 @@ class PlanToolTest {
 
     @Test fun theEditorStartsAtTheNextStep() {
         assertEquals(PlanTool.PLAN, PlanTool.starting(empty))
-        assertEquals(PlanTool.SCALE, PlanTool.starting(scanned))
-        assertEquals(PlanTool.DRAW, PlanTool.starting(scaled))
+        assertEquals("Planta nova: falta analisar", PlanTool.RECOGNIZE, PlanTool.starting(scanned))
+        assertEquals(PlanTool.RECOGNIZE, PlanTool.starting(scaled))
         assertEquals("Um toque distraído não pode mudar a escala", PlanTool.ADJUST, PlanTool.starting(drawn))
     }
 
@@ -27,11 +27,13 @@ class PlanToolTest {
         redirected(PlanTool.DRAW, empty, PlanTool.PLAN)
         redirected(PlanTool.SCALE, empty, PlanTool.PLAN)
         redirected(PlanTool.DRAW, scanned, PlanTool.SCALE)
-        redirected(PlanTool.RECOGNIZE, scanned, PlanTool.SCALE)
-        redirected(PlanTool.ADJUST, scaled, PlanTool.DRAW)
-        redirected(PlanTool.OPENINGS, scaled, PlanTool.DRAW)
-        redirected(PlanTool.ROOMS, scaled, PlanTool.DRAW)
-        redirected(PlanTool.MODEL, scaled, PlanTool.DRAW)
+        // Nothing asks for a wall drawn by hand: the analysis finds them, with or without a scale.
+        for (floor in listOf(scanned, scaled)) for (target in listOf(PlanTool.ADJUST, PlanTool.OPENINGS, PlanTool.ROOMS, PlanTool.MODEL))
+            redirected(target, floor, PlanTool.RECOGNIZE)
+    }
+
+    @Test fun theAnalysisDoesNotNeedAScale() {
+        assertEquals(PlanTool.Choice(PlanTool.RECOGNIZE), PlanTool.open(PlanTool.RECOGNIZE, scanned))
     }
 
     @Test fun everyToolOpensWhenItsStepsAreDone() {

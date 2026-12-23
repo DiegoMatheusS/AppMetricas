@@ -27,8 +27,8 @@ internal class ScreenActions {
         }
     }
 
-    fun node(text: String): AccessibilityNodeInfo {
-        val deadline = SystemClock.elapsedRealtime() + 10_000
+    fun node(text: String, seconds: Int = 10): AccessibilityNodeInfo {
+        val deadline = SystemClock.elapsedRealtime() + seconds * 1000
         while (find(text) == null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100)
         val found = find(text)
         assertNotNull("Controle esperado: $text", found)

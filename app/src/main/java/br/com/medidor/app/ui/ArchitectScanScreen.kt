@@ -94,8 +94,8 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
     }
     var busy by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf<PlanSheetDraft?>(null) }
-    /** The new plan waits here for the person to accept losing the current one; tells whether to crop it. */
-    var replacing by remember { mutableStateOf<Boolean?>(null) }
+    /** The new plan waits for the person to accept losing the current one. */
+    var replacing by remember { mutableStateOf(false) }
     var sheetFormat by rememberSaveable { mutableStateOf(SheetFormat.A4) }
     var printedScale by rememberSaveable { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
@@ -152,7 +152,7 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
             try {
                 draft = withContext(Dispatchers.Default) {
                     val photo = load()
-                    // Without a clear outline the person places the corners by hand.
+                    // A picture without the outline of a sheet, such as a file sent by the architect, is used whole.
                     val found = runCatching { PlanSheetDetector.detect(photo) }.getOrNull()
                     PlanSheetDraft(photo, found ?: PlanSheetGeometry.defaultCorners, found != null)
                 }
@@ -196,8 +196,7 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
     fun askForCamera() = request.launch(Manifest.permission.CAMERA)
     fun scan() = if (granted) takePhoto() else askForCamera()
 
-    /** [crop] false keeps the whole photo, for plans that are not on a flat rectangular sheet. */
-    fun saveDraft(crop: Boolean) {
+    fun saveDraft() {
         val scanned = draft ?: return
         if (busy) return
         busy = true
@@ -209,7 +208,7 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
                 withContext(Dispatchers.Default) {
                     val photo = scanned.photo
                     val corners = PlanSheetGeometry.order(scanned.corners, photo.width, photo.height)
-                    val sheet = if (crop) PlanSheetGeometry.orientedSize(format, corners, photo.width, photo.height)
+                    val sheet = if (scanned.cropping) PlanSheetGeometry.orientedSize(format, corners, photo.width, photo.height)
                         else null
                     val image = if (sheet == null) photo
                         else PlanBitmapRectifier.rectify(photo, corners, sheet.widthCm, sheet.heightCm)
@@ -233,8 +232,8 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
     }
 
     /** What was marked on the current plan is only lost here, so this is the moment to ask. */
-    fun useDraft(crop: Boolean) {
-        if (floor.hasMarks) replacing = crop else saveDraft(crop)
+    fun useDraft() {
+        if (floor.hasMarks) replacing = true else saveDraft()
     }
 
     fun discardDraft() {
@@ -244,9 +243,7 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
     }
     BackHandler(enabled = reviewing) { discardDraft() }
 
-    replacing?.let { crop ->
-        ReplacePlanDialog(floor, onConfirm = { replacing = null; saveDraft(crop) }, onDismiss = { replacing = null })
-    }
+    if (replacing) ReplacePlanDialog(floor, onConfirm = { replacing = false; saveDraft() }, onDismiss = { replacing = false })
 
     val limeButton = ButtonDefaults.buttonColors(
         containerColor = lime, contentColor = ink,
@@ -279,18 +276,17 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
                 }
             }
             MeasurementDock(
-                title = if (reviewing) "Confira a folha" else "Planta em 3D",
+                title = if (reviewing) "Confira a planta" else "Planta em 3D",
                 message = error ?: draft?.let {
-                    if (it.detected) "Folha encontrada. Se precisar, arraste os cantos para ajustar."
-                    else "Não achei a borda da folha. Arraste os cantos até ela ou use a foto inteira."
-                } ?: "Escaneie a folha ou abra uma foto da galeria. Depois é só marcar a escala e conferir as paredes.",
+                    if (it.cropping) "Deixe os cantos sobre os da folha e toque em Analisar."
+                    else "Toque em Analisar: o app encontra paredes, portas e janelas e monta o 3D."
+                } ?: "Escaneie a folha ou abra uma foto da galeria. O app monta o 3D sozinho. Use plantas em preto e branco.",
                 modifier = Modifier.heightIn(max = dockLimit).verticalScroll(rememberScrollState()),
                 collapsedAction = {
                     MeasurementQuickActions(if (reviewing) listOf(
-                        MeasureAction("Inteira", "Usar a foto inteira sem recortar", MeasureIcon.GALLERY,
-                            enabled = !busy) { useDraft(crop = false) },
-                        MeasureAction(if (busy) "Salvando" else "Recortar", "Recortar e usar", MeasureIcon.DONE,
-                            selected = !busy, enabled = !busy) { useDraft(crop = true) }
+                        MeasureAction("Outra", "Escolher outra foto", MeasureIcon.RESET, enabled = !busy) { discardDraft() },
+                        MeasureAction(if (busy) "Abrindo" else "Analisar", "Analisar planta", MeasureIcon.MODEL,
+                            selected = !busy, enabled = !busy) { useDraft() }
                     ) else listOf(
                         MeasureAction("Galeria", "Abrir da galeria", MeasureIcon.GALLERY, enabled = !busy) { openGallery() },
                         MeasureAction(if (busy) "Abrindo" else "Escanear", "Escanear planta", MeasureIcon.PHOTO,
@@ -300,11 +296,12 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
             ) {
                 if (reviewing) {
                     PlanSheetActions(
+                        cropping = draft?.cropping == true,
+                        onCropping = { cropping -> draft = draft?.copy(cropping = cropping) },
                         format = sheetFormat, onFormat = { sheetFormat = it },
                         printedScale = printedScale, onScale = { printedScale = it },
                         busy = busy, colors = limeButton,
-                        onUse = { useDraft(crop = true) },
-                        onWholePhoto = { useDraft(crop = false) },
+                        onAnalyze = { useDraft() },
                         onRetake = { discardDraft() }
                     )
                 } else {

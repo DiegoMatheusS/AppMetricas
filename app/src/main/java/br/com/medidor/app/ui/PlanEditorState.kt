@@ -10,11 +10,11 @@ import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.data.ArchitectProjectManager
 import br.com.medidor.app.domain.ArchitectPlan
 import br.com.medidor.app.domain.PlanFloor
-import br.com.medidor.app.domain.PlanGuide
 import br.com.medidor.app.domain.PlanPoint
 import br.com.medidor.app.domain.PlanRoom
 import br.com.medidor.app.domain.PlanRooms
 import br.com.medidor.app.domain.PlanSheetGeometry
+import br.com.medidor.app.domain.PlanSize
 import br.com.medidor.app.domain.PlanTool
 import br.com.medidor.app.domain.SheetSize
 import br.com.medidor.app.domain.WallSession
@@ -42,25 +42,7 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
 
     var tool by mutableStateOf(PlanTool.starting(floor)); private set
 
-    /** Set while the person follows the way from a photo to its model; choosing another tool ends it. */
-    var guide by mutableStateOf<PlanGuide?>(null); private set
-
-    fun followGuide() {
-        val step = PlanGuide.next(floor) ?: return
-        open(step.tool)
-        guide = step
-        if (step == PlanGuide.MODEL) message = PlanGuide.summary(floor)
-    }
-
-    /** The guide goes straight to the model; without it the suggested walls stay on the plan. */
-    fun use(suggestions: PlanRecognitionState) {
-        if (!edit(suggestions.preview(floor))) return
-        suggestions.discard("Sugestões aplicadas. Ajuste paredes e aberturas no editor.")
-        if (guide != null) followGuide()
-    }
-
     fun open(target: PlanTool) {
-        guide = null
         val choice = PlanTool.open(target, floor)
         tool = choice.tool
         message = choice.reason
@@ -118,9 +100,12 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         val start = marks.getOrNull(0) ?: floor.referenceStart
         val end = marks.getOrNull(1) ?: floor.referenceEnd
         val next = if (start == null || end == null || marks.size == 1) null
-            else floor.copy(referenceStart = start, referenceEnd = end, knownMeters = meters).takeIf { it.calibrated }
+            else PlanSize.corrected(floor, start, end, meters)
         if (next == null) message = "Toque nas duas pontas da medida, afastadas uma da outra."
-        else if (edit(next)) { if (guide != null) followGuide() else open(PlanTool.starting(next)) }
+        else if (edit(next)) {
+            open(if (next.walls.isEmpty()) PlanTool.DRAW else PlanTool.MODEL)
+            if (next.walls.isNotEmpty()) message = "Tamanho ajustado."
+        }
     }
 
     fun setLandmark(point: PlanPoint) {

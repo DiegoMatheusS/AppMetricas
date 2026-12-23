@@ -1,50 +1,66 @@
 package br.com.medidor.app.domain
 
-import kotlin.math.hypot
+/** What was read in a photo of [width] x [height] pixels. No [plan] means that no building was found in it. */
+internal class PlanPhoto(val plan: PlanReading?, val width: Int, val height: Int, val coloured: Boolean,
+                         val texts: List<PlanText> = emptyList())
 
-internal data class PlanRecognitionDraft(val walls: List<PlanWall>, val openings: List<PlanOpening>)
-
+/** Turns what was read in the photo of a floor into its walls, doors and windows. */
 internal object PlanRecognition {
     private const val JOIN_METERS = .2
+    private const val MAX_WALLS = 300
+    private const val DOOR_HEIGHT = 2.1
+    private const val WINDOW_SILL = .9
+    private const val WINDOW_HEIGHT = 1.1
 
-    /** Add reviewed suggestions while retaining existing walls and their opening indices. */
-    fun apply(floor: PlanFloor, draft: PlanRecognitionDraft, selected: Set<Int>,
-              doors: Boolean, windows: Boolean): PlanFloor {
-        val walls = floor.walls.toMutableList()
-        val mapping = mutableMapOf<Int, Int>()
-        fun near(a: PlanPoint, b: PlanPoint) = hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()) < .015
-        val order = selected.filter { it in draft.walls.indices }.sorted()
-        for ((index, candidate) in order.zip(joined(floor, order.map(draft.walls::get)))) {
-            val existing = walls.indexOfFirst {
-                near(it.start, candidate.start) && near(it.end, candidate.end) ||
-                    near(it.start, candidate.end) && near(it.end, candidate.start)
-            }
-            if (existing >= 0) mapping[index] = existing else if (walls.size < 300) {
-                mapping[index] = walls.size
-                walls += candidate
-            }
+    /** The floor with everything that was found in place of what it had, or null when there is nothing to use. */
+    fun apply(floor: PlanFloor, photo: PlanPhoto): PlanFloor? {
+        val plan = photo.plan ?: return null
+        fun point(pixel: PlanPixel) = PlanPoint((pixel.x / photo.width).coerceIn(0.0, 1.0).toFloat(),
+            (pixel.y / photo.height).coerceIn(0.0, 1.0).toFloat())
+        val found = plan.walls.take(MAX_WALLS).map { PlanWall(point(it.start), point(it.end)) }
+        val scaled = scaled(floor.copy(walls = found, openings = emptyList()), PlanSize.pixelsPerMeter(plan) * floor.imageWidth / photo.width)
+        var result = measured(scaled.copy(walls = joined(scaled)), plan.thickness * floor.imageWidth / photo.width, photo.texts)
+        val pixelsPerMeter = FloorPlanMath.pixelsPerMeter(result) ?: return null
+        for (opening in plan.openings.filter { it.wall < found.size }) {
+            // The ends of the wall may have moved: the place in the plan is what counts.
+            val original = floor.segment(found[opening.wall])
+            val place = original.at((opening.start + opening.end) / 2 / plan.walls[opening.wall].vector.length)
+            val door = opening.type == OpeningType.DOOR
+            val wall = floor.segment(result.walls[opening.wall])
+            val share = (opening.width * floor.imageWidth / photo.width / wall.vector.length).coerceAtMost(.98)
+            val candidate = PlanOpening(opening.wall, opening.type, wall.fractionOf(place).coerceIn(share / 2, 1 - share / 2),
+                share * wall.vector.length / pixelsPerMeter,
+                if (door) 0.0 else WINDOW_SILL, if (door) DOOR_HEIGHT else WINDOW_HEIGHT,
+                opening.swing.takeIf { door })
+            if (FloorPlanMath.canAddOpening(result, candidate)) result = result.copy(openings = result.openings + candidate)
         }
-        var updated = floor.copy(walls = walls)
-        for (opening in draft.openings) {
-            if (opening.type == OpeningType.DOOR && !doors || opening.type == OpeningType.WINDOW && !windows) continue
-            val wall = mapping[opening.wallIndex] ?: continue
-            // The wall may run the other way or have been joined to another: the place in the plan is what counts.
-            val place = floor.segment(draft.walls[opening.wallIndex]).at(opening.centerFraction)
-            val candidate = opening.copy(wallIndex = wall, centerFraction = floor.segment(updated.walls[wall]).fractionOf(place))
-            if (FloorPlanMath.canAddOpening(updated, candidate))
-                updated = updated.copy(openings = updated.openings + candidate)
-        }
-        return updated
+        return WrittenOpenings.apply(result, photo.texts)
+    }
+
+    /** The sizes written on the plan are worth more than an estimate, and less than what the person said. */
+    private fun measured(floor: PlanFloor, thickness: Double, texts: List<PlanText>): PlanFloor {
+        if (!floor.scaleEstimated) return floor
+        val scale = WrittenScale(floor, thickness).find(texts) ?: return floor
+        val before = FloorPlanMath.pixelsPerMeter(floor) ?: return floor
+        return floor.copy(knownMeters = floor.knownMeters * before / scale.pixelsPerMeter, scaleEstimated = false)
+    }
+
+    /** A measure that the person or the sheet gave is worth more than a guess. */
+    private fun scaled(floor: PlanFloor, pixelsPerMeter: Double): PlanFloor {
+        if (floor.calibrated && !floor.scaleEstimated) return floor
+        val longest = floor.walls.maxBy { floor.segment(it).vector.length }
+        return floor.copy(referenceStart = longest.start, referenceEnd = longest.end, scaleEstimated = true,
+            knownMeters = floor.segment(longest).vector.length / pixelsPerMeter)
     }
 
     /**
-     * The strokes found in a photo stop a little before or after the wall they should reach, up to about its
+     * The walls found in a photo stop a little before or after the one they should reach, up to about their
      * thickness. Each end goes to where the two lines meet, so that corners join and rooms close.
      */
-    private fun joined(floor: PlanFloor, found: List<PlanWall>): List<PlanWall> {
-        val reach = (FloorPlanMath.pixelsPerMeter(floor) ?: return found) * JOIN_METERS
-        val segments = (found + floor.walls).map(floor::segment)
-        return found.mapIndexed { index, wall ->
+    private fun joined(floor: PlanFloor): List<PlanWall> {
+        val reach = (FloorPlanMath.pixelsPerMeter(floor) ?: return floor.walls) * JOIN_METERS
+        val segments = floor.walls.map(floor::segment)
+        return floor.walls.mapIndexed { index, wall ->
             val segment = segments[index]
             val line = segment.line ?: return@mapIndexed wall
             fun meeting(end: PlanPixel): PlanPoint? = segments.indices.filter { it != index }
@@ -57,14 +73,21 @@ internal object PlanRecognition {
         }
     }
 
-    fun nearest(draft: PlanRecognitionDraft, point: PlanPoint): Int? =
-        draft.walls.indices.minByOrNull { index ->
-            val wall = draft.walls[index]
-            val dx = wall.end.x - wall.start.x
-            val dy = wall.end.y - wall.start.y
-            val fraction = (((point.x - wall.start.x) * dx + (point.y - wall.start.y) * dy) /
-                (dx * dx + dy * dy).coerceAtLeast(.000001f)).coerceIn(0f, 1f)
-            hypot((point.x - wall.start.x - dx * fraction).toDouble(),
-                (point.y - wall.start.y - dy * fraction).toDouble())
+    /** What was found, and where to correct it. [written]: the size came from what is written on the plan. */
+    fun summary(floor: PlanFloor, coloured: Boolean = false, written: Boolean = false): String {
+        val doors = floor.openings.count { it.type == OpeningType.DOOR }
+        val windows = floor.openings.size - doors
+        val parts = listOfNotNull(counted(floor.walls.size, "parede", "paredes"),
+            counted(doors, "porta", "portas").takeIf { doors > 0 },
+            counted(windows, "janela", "janelas").takeIf { windows > 0 })
+        val found = if (parts.size < 2) parts.joinToString() else parts.dropLast(1).joinToString(", ") + " e " + parts.last()
+        return "Encontrei $found. " + when {
+            coloured -> "A planta é colorida e a leitura é feita para preto e branco: confira tudo."
+            floor.scaleEstimated -> "O tamanho foi estimado: se souber uma medida, ajuste o tamanho."
+            written -> "O tamanho veio das medidas da planta."
+            else -> "Se algo ficou errado, corrija em Ajustar ou Portas."
         }
+    }
 }
+
+internal fun counted(size: Int, one: String, many: String) = "$size ${if (size == 1) one else many}"

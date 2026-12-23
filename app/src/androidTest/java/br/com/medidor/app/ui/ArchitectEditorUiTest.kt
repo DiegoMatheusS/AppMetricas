@@ -2,9 +2,7 @@ package br.com.medidor.app.ui
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.key
@@ -18,6 +16,7 @@ import br.com.medidor.app.domain.DoorSwing
 import br.com.medidor.app.domain.FloorPlanMath
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanRooms
+import br.com.medidor.app.vision.paintedPlan
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,17 +41,17 @@ class ArchitectEditorUiTest {
         savePlan(Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) })
         activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as ComponentActivity
-        show(guided = false)
+        show()
     }
 
     private fun savePlan(image: Bitmap) =
         storage.save(ArchitectPlan(listOf(PlanFloor("Térreo", storage.saveImage(image), image.width, image.height))))
 
-    private fun show(guided: Boolean) {
+    private fun show(analyze: Boolean = false) {
         // Showing it again has to open the editor anew instead of going on with what the last one remembered.
         val opening = Any()
         instrumentation.runOnMainSync {
-            activity.setContent { MedidorTheme { key(opening) { ArchitectScreen({}, {}, guided) } } }
+            activity.setContent { MedidorTheme { key(opening) { ArchitectScreen({}, {}, analyze) } } }
         }
         screen.node("Área da planta")
     }
@@ -91,7 +90,10 @@ class ArchitectEditorUiTest {
 
     private fun length(wall: Int) = FloorPlanMath.wallLengthMeters(floor, floor.walls[wall])!!
 
+    /** A new plan opens ready to be analyzed; the scale is only marked by who draws by hand. */
     private fun markScale() {
+        open("Desenhar eu mesmo")
+        screen.node("Escala da planta")
         tap(.1f, .1f); tap(.9f, .1f)
         assertFalse("Sem a distância digitada não há escala", floor.calibrated)
         screen.type("8")
@@ -116,7 +118,7 @@ class ArchitectEditorUiTest {
         assertTrue("Esconder os botões amplia a planta", screen.bounds("Área da planta").height() > area.height() + 80)
         open("Alternar botões de medição")
         open("Desenhar paredes")
-        screen.node("Marque a escala primeiro: toque nas duas pontas de uma medida que você conhece.")
+        screen.node("Para desenhar à mão, marque a escala: toque nas duas pontas de uma medida que você conhece.")
     }
 
     @Test fun roughTouchesDrawASquareRoomThatCanBeAdjusted() {
@@ -172,22 +174,20 @@ class ArchitectEditorUiTest {
         assertFalse(screen.isEnabled("Desfazer"))
     }
 
-    @Test fun aPhotoOfAPlanBecomesAModelInThreeSteps() {
-        val photo = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
-        val ink = Paint().apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 16f }
-        Canvas(photo).apply { drawRect(100f, 100f, 900f, 800f, ink); drawLine(500f, 100f, 500f, 800f, ink) }
-        savePlan(photo)
+    /** No scale to mark and no wall to draw before the model. */
+    @Test fun aPhotoOfAPlanBecomesAModelByItself() {
+        savePlan(paintedPlan())
         MeasurementPreferences(instrumentation.targetContext).controlsCollapsed = true
-        show(guided = true)
-        screen.node("Passo 1 de 3 · Escala")
-        markScale()
-        screen.node("Passo 2 de 3 · Paredes")
-        open("Usar as paredes sugeridas")
-        screen.node("Passo 3 de 3 · Maquete 3D")
-        assertEquals("Quatro lados e a divisória: ${floor.walls}", 5, floor.walls.size)
-        assertEquals("Largura do desenho na escala marcada", 8.0, floor.walls.indices.maxOf(::length), .3)
+        show(analyze = true)
+        // The emulator is much slower than a phone.
+        screen.node("Encontrei 5 paredes, 2 portas e 1 janela. O tamanho veio das medidas da planta.", seconds = 180)
+        screen.node("Maquete 3D")
+        assertEquals("${floor.walls}", 5, floor.walls.size)
+        assertEquals("Largura escrita na planta", 8.0, floor.walls.indices.maxOf(::length), .25)
         open("Corrigir as paredes")
         screen.node("Ajustar paredes")
+        open("Desfazer")
+        assertTrue("Um toque tira tudo o que a análise pôs", floor.walls.isEmpty() && floor.openings.isEmpty())
     }
 
     @Test fun aTouchPlacesADoorThatAppearsInTheModel() {
@@ -204,7 +204,7 @@ class ArchitectEditorUiTest {
         screen.node("Recentralizar")
         assertTrue("A maquete pode ir para a câmera", screen.isEnabled("Ver na câmera (AR)"))
         open("Planta, escala, andares e projeto")
-        screen.node("Reconhecer paredes")
+        screen.node("Analisar planta")
         open("Escala")
         screen.node("Distância real (m)")
     }

@@ -92,3 +92,5 @@ internal object AngledPlanWalls {
         return Cut((first + last) / 2.0, last - first + 1.0)
     }
 }
+
+private fun List<Double>.median() = if (isEmpty()) 0.0 else sorted()[size / 2]

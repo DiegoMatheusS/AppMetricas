@@ -53,14 +53,14 @@ class PlanSheetReviewUiTest {
                         }
                     }
                     MeasurementDock("Confira a folha", "Arraste os cantos") {
-                        PlanSheetActions(format, { format = it }, scale, { scale = it }, false,
-                            ButtonDefaults.buttonColors(), { used++ }, {}, {})
+                        PlanSheetActions(draft.cropping, { draft = draft.copy(cropping = it) }, format, { format = it }, scale, { scale = it }, false,
+                            ButtonDefaults.buttonColors(), { used++ }, {})
                     }
                 } } }
             }
             val view = screen.bounds("Cantos da folha")
             assertTrue("Foto visível: $view", view.height() > 100)
-            listOf("Recortar e usar", "Escolher outra foto", "Usar a foto inteira sem recortar", "A4", "1:50").forEach {
+            listOf("Analisar planta", "Escolher outra foto", "Usar a foto inteira sem recortar", "A4", "1:50").forEach {
                 assertTrue("$it abaixo da foto", screen.bounds(it).top >= view.bottom)
             }
 
@@ -74,7 +74,7 @@ class PlanSheetReviewUiTest {
             assertTrue("Canto acompanha o dedo: ${before[0]} -> ${after[0]}", after[0].y - before[0].y > .12f)
             assertEquals("Só na direção do dedo", before[0].x, after[0].x, .01f)
 
-            screen.click("1:50"); screen.click("A3"); screen.click("Recortar e usar")
+            screen.click("1:50"); screen.click("A3"); screen.click("Analisar planta")
             assertEquals(50, scale)
             assertEquals(SheetFormat.A3, format)
             assertEquals(1, used)
