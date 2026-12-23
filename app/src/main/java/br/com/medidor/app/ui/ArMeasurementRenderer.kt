@@ -37,6 +37,7 @@ import com.google.ar.core.Pose
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -64,6 +65,8 @@ internal data class ArMeasurementFrame(
     val suggestReference: Boolean = false,
     /** The outline follows the camera; nothing was fixed in the environment. */
     val live: Boolean = false,
+    /** The person asked for this measurement to stay until it is released. */
+    val pinned: Boolean = false,
     /** From the phone to the middle of what is being measured or, while aiming, to the crosshair. */
     val away: Double? = null,
     /** Crosshair of the Pontos mode and the distance from the last point to it. */
@@ -153,8 +156,11 @@ internal class ArMeasurementRenderer(
     private var lastAnalysisTimestamp = 0L
     private val background = ArCameraBackground()
     private val selection = AtomicReference<PointF?>()
-    /** When the finger came down on the button that marks the point or fixes the measurement. */
+    /** When the finger came down on the button that marks the point. */
     private val mark = AtomicReference<Long?>()
+    private val pin = AtomicBoolean()
+    /** Kept until the person releases it, even out of sight or while the camera is lost. */
+    private var pinned = false
     private data class PointEdit(val index: Int, val normalized: PointF)
     private val edit = AtomicReference<PointEdit?>()
     private val anchors = mutableListOf<Anchor>()
@@ -197,14 +203,18 @@ internal class ArMeasurementRenderer(
         }
     }
 
-    /**
-     * Marks the point under the crosshair or, while an object is measured live, fixes its measurement.
-     * [touchAgeMillis]: how long ago the finger came down.
-     */
+    /** Marks the point under the crosshair. [touchAgeMillis]: how long ago the finger came down. */
     fun requestMark(touchAgeMillis: Long) {
         latest = latest.copy(canConfirm = false)
         mark.set(SystemClock.elapsedRealtime() - touchAgeMillis.coerceAtLeast(0))
     }
+
+    /** Keeps the measurement of the moment on the screen until [setAutomatic] or [undo]. */
+    fun requestPin() {
+        latest = latest.copy(canConfirm = false)
+        pin.set(true)
+    }
+
     fun requestMove(index: Int, x: Float, y: Float) {
         if (x in 0f..1f && y in 0f..1f) {
             latest = latest.copy(canConfirm = false)
@@ -215,6 +225,7 @@ internal class ArMeasurementRenderer(
     private fun forgetRequests() {
         selection.set(null)
         mark.set(null)
+        pin.set(false)
     }
 
     fun setAutomatic(enabled: Boolean) {
@@ -228,6 +239,7 @@ internal class ArMeasurementRenderer(
         selectedTrace = emptyList()
         edit.set(null)
         automatic = false
+        pinned = false
         if (tankDimensions.isNotEmpty() && anchors.isEmpty() &&
             measuredDimensions.isNotEmpty()) {
             measuredDimensions.removeAt(measuredDimensions.lastIndex)
@@ -272,6 +284,7 @@ internal class ArMeasurementRenderer(
         unknownSince = 0L
         aimHistory.reset()
         polygonMeasure = false
+        pinned = false
         visibility.reset()
         tankLine = false
         markedFromDepth = false
@@ -364,6 +377,7 @@ internal class ArMeasurementRenderer(
             if (!sight.valid) return
             val selected = selection.getAndSet(null)
             val markedAt = mark.getAndSet(null)
+            val pinRequested = pin.getAndSet(false)
             if (anchors.any { it.trackingState == TrackingState.STOPPED }) {
                 clear()
                 notice = "A referência foi perdida. Marque os pontos novamente."
@@ -379,6 +393,10 @@ internal class ArMeasurementRenderer(
             val moved = edit.getAndSet(null)
             if (moved != null) {
                 moveRequested(frame,moved.index,PointF(moved.normalized.x*viewportWidth,moved.normalized.y*viewportHeight))
+            } else if (pinRequested) {
+                pinMeasurement()
+            } else if (selected != null && pinned) {
+                showBriefly("Esta medida está fixada. Toque em Soltar para medir outro objeto.")
             } else if (selected != null) {
                 clear()
                 automatic = true
@@ -389,7 +407,7 @@ internal class ArMeasurementRenderer(
                 lastAnalysis = 0L; lastAnalysisTimestamp = 0L
                 detectAutomatically(frame)
             } else if (markedAt != null) {
-                if (automatic) holdMeasurement() else placePoint(markedAt)
+                placePoint(markedAt)
             } else if (automatic && anchors.isEmpty() && (!waitForSelection || selectedView != null)) {
                 detectAutomatically(frame)
             }
@@ -707,12 +725,23 @@ internal class ArMeasurementRenderer(
         selectedTrace = emptyList()
         live.reset()
         anchorStability.reset()
-        notice = "Medida fixada no objeto. Salve, arraste uma ponta para ajustar ou toque no X para medir outro objeto."
+        notice = null
+    }
+
+    /** From here on only the person takes the measurement away. */
+    private fun pinMeasurement() {
+        if (automatic) holdMeasurement()
+        if (anchors.isEmpty() || aiming) {
+            showBriefly("A medida ainda está firmando. Continue apontando e toque em Fixar de novo.")
+            return
+        }
+        pinned = true
+        notice = null
     }
 
     /** In Auto the next object is measured as soon as the fixed one is out of sight. */
     private fun releaseWhenGone() {
-        if (!polygonMeasure || !preferAutomatic || waitForSelection || tankShape != null) return
+        if (pinned || !polygonMeasure || !preferAutomatic || waitForSelection || tankShape != null) return
         val origin = anchors.firstOrNull()?.pose ?: return
         val points = corners.map { (x, z) ->
             project(point3d(origin.transformPoint(floatArrayOf(x.toFloat(), 0f, z.toFloat()))))?.let { it.x to it.y }
@@ -966,13 +995,14 @@ internal class ArMeasurementRenderer(
             dimension != null && worldPoints.isEmpty() && automatic -> "Enquadre o tanque inteiro para detectar ${dimension.lowercase()}."
             dimension != null && worldPoints.isEmpty() -> "Mire no primeiro extremo de ${dimension.lowercase()} e toque em Marcar."
             dimension != null -> "Mire no extremo oposto, no mesmo eixo, e toque em Marcar."
-            area != null && polygonMeasure -> "Medida fixada no objeto. Salve ou toque no X para medir outro objeto."
+            pinned -> "Medida fixada. Pode mover a câmera à vontade. Toque em Soltar para medir de novo."
+            area != null && polygonMeasure -> "Medida pronta. Toque em Fixar para ela não sair da tela, ou no X para medir outro objeto."
             area != null -> "Área fechada. Marque mais cantos, em sequência, ou salve."
             areaMode && corners.size >= 3 -> "As linhas se cruzam. Toque em Voltar e marque os cantos em sequência."
             automatic && selectedView != null -> "Procurando as bordas do objeto escolhido…"
             automatic -> if (waitForSelection) "Toque no objeto que deseja medir."
                 else "Aponte para o objeto. As linhas e os centímetros aparecem nas bordas, sem tocar."
-            sides.isNotEmpty() && !areaMode -> "Medida pronta. Salve, ou toque em Voltar para refazer o último ponto."
+            sides.isNotEmpty() && !areaMode -> "Medida pronta. Salve, toque em Fixar para mantê-la na tela ou em Voltar para refazer o último ponto."
             aimed == null && sheet != null && reference.corners(now) == null -> searching(sheet)
             aimed == null -> "Mova o celular devagar até a mira ficar verde."
             areaMode -> "Mire em cada canto, em sequência, e toque em Marcar."
@@ -987,6 +1017,7 @@ internal class ArMeasurementRenderer(
         latest = ArMeasurementFrame(worldPoints.map { project(point3d(it)) }, sides, area,
             message, dimensionIndex, automatic, canConfirm, viewportWidth, viewportHeight, highlighted, selectionSerial,
             pendingOutline = waiting,
+            pinned = pinned,
             referenceOutline = referenceOutline(now),
             suggestReference = tankShape == null && sheet == null && !hasDepthSensor && unknownSince != 0L &&
                 now - unknownSince >= SUGGESTION_DELAY_MILLIS,
@@ -1048,7 +1079,10 @@ internal class ArMeasurementRenderer(
         edit.set(null)
         frameValidity.invalidate()
         resetStability()
-        latest = ArMeasurementFrame(message = message, dimensionIndex = measuredDimensions.size, automatic = automatic)
+        // The values of a pinned measurement stay readable while the place of its points is unknown.
+        latest = if (pinned) latest.copy(points = latest.points.map { null }, message = message, canConfirm = false,
+                selectionOutline = emptyList(), referenceOutline = emptyList(), away = null)
+            else ArMeasurementFrame(message = message, dimensionIndex = measuredDimensions.size, automatic = automatic)
         publish(latest)
     }
 
