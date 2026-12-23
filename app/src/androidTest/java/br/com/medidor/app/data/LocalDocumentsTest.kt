@@ -5,8 +5,13 @@ import android.graphics.Bitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import br.com.medidor.app.domain.ArchitectPlan
+import br.com.medidor.app.domain.DoorLeaf
+import br.com.medidor.app.domain.DoorSwing
+import br.com.medidor.app.domain.OpeningType
 import br.com.medidor.app.domain.PlanFloor
+import br.com.medidor.app.domain.PlanOpening
 import br.com.medidor.app.domain.PlanPoint
+import br.com.medidor.app.domain.PlanWall
 import br.com.medidor.app.domain.RoomName
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -154,6 +159,17 @@ class LocalDocumentsTest {
             store.save(plan)
             assertEquals("Projeto íntegro não gera cópia", 1, copies.list(UnreadableCopies.PROJECT).size)
         }
+
+    @Test fun theSideADoorOpensToIsSavedWithIt() = withDocuments("architect_plan_v1") {
+        val wall = PlanWall(PlanPoint(.1f, .2f), PlanPoint(.9f, .2f))
+        val doors = listOf(null, DoorSwing(hingeAtStart = false, toTheRight = true), DoorSwing(true, false, DoorLeaf.SLIDING))
+            .mapIndexed { index, swing -> PlanOpening(0, OpeningType.DOOR, .2 + index * .3, .9, 0.0, 2.1, swing) }
+        val plan = ArchitectPlan(listOf(PlanFloor("Casa", walls = listOf(wall), openings = doors)))
+        val store = ArchitectPlanStore(context)
+        store.save(plan)
+        assertEquals(doors, store.load().floors.single().openings)
+        assertTrue(store.isIntact())
+    }
 
     @Test fun unreadableProjectAndHistoryAreKeptBeforeBeingReplaced() =
         withDocuments("architect_plan_v1", "measurements_v1", "unreadable_copies_v1") { docs ->

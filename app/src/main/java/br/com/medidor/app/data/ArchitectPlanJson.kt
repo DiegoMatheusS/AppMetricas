@@ -1,6 +1,8 @@
 package br.com.medidor.app.data
 
 import br.com.medidor.app.domain.ArchitectPlan
+import br.com.medidor.app.domain.DoorLeaf
+import br.com.medidor.app.domain.DoorSwing
 import br.com.medidor.app.domain.OpeningType
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanOpening
@@ -85,7 +87,11 @@ internal object ArchitectPlanJson {
             centerFraction = op.getDouble("center"),
             widthMeters = op.getDouble("width"),
             sillMeters = op.getDouble("sill"),
-            heightMeters = op.getDouble("height")
+            heightMeters = op.getDouble("height"),
+            // Who reads a leaf that a newer version added still gets the door.
+            swing = op.optJSONObject("swing")?.let { swing ->
+                attempt { DoorSwing(swing.getBoolean("hingeAtStart"), swing.getBoolean("toTheRight"), DoorLeaf.valueOf(swing.getString("leaf"))) }
+            }
         )
 
         private fun JSONObject.items(name: String): List<() -> JSONObject> {
@@ -131,6 +137,9 @@ internal object ArchitectPlanJson {
             JSONObject().put("wall", op.wallIndex).put("type", op.type.name)
                 .put("center", op.centerFraction).put("width", op.widthMeters)
                 .put("sill", op.sillMeters).put("height", op.heightMeters)
+                .putOpt("swing", op.swing?.let { swing ->
+                    JSONObject().put("hingeAtStart", swing.hingeAtStart).put("toTheRight", swing.toTheRight).put("leaf", swing.leaf.name)
+                })
         })
         put("rooms", array(f.roomNames) { JSONObject().put("name", it.name).put("at", point(it.at)) })
     }

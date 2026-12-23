@@ -31,17 +31,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.data.ArchitectProjectManager
-import br.com.medidor.app.domain.FloorPlanMath
+import br.com.medidor.app.domain.OpeningMagnet
 import br.com.medidor.app.domain.PlanGuide
 import br.com.medidor.app.domain.PlanTool
-import br.com.medidor.app.domain.WallEditing
+import br.com.medidor.app.domain.WallEnd
 
 private val MoreTools = mapOf(PlanTool.PLAN to "Planta", PlanTool.SCALE to "Escala", PlanTool.FLOORS to "Andares",
     PlanTool.PROJECT to "Projeto")
@@ -62,7 +65,8 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, guided: Boolean = fa
     val bitmap = remember(floor.imageFile) { editor.storage.readImage(floor.imageFile) }
     val view = remember(bitmap) { PlanViewState() }
     val orbit = remember { OrbitView() }
-    val opening = remember { OpeningDraft() }
+    val density = LocalDensity.current
+    val hand = remember(view, density) { with(density) { OpeningHand(reach = 28.dp.toPx(), lift = 52.dp.toPx()) } }
     val recognition = rememberPlanRecognition()
     val drag = remember(floor, editor.walls.selected) { mutableStateOf<CornerDrag?>(null) }
     var allFloors by rememberSaveable { mutableStateOf(true) }
@@ -90,17 +94,17 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, guided: Boolean = fa
                             PlanModelCanvas(rememberPlanModel(editor.project, allFloors), orbit, Modifier.fillMaxSize(), showLines)
                         }
                         bitmap == null -> EmptyPlan(editor, onScan)
-                        else -> EditorPlan(bitmap, editor, view, drag, opening, recognition, showMeasurements)
+                        else -> EditorPlan(bitmap, editor, view, drag, hand, recognition, showMeasurements)
                     }
                 }
                 MeasurementDock(
                     title = editor.guide?.title ?: if (tool == PlanTool.PROJECT || editor.project.floors.size == 1) tool.title
                         else "${floor.title} · ${tool.title}",
-                    message = editor.message ?: hint(editor, bitmap, drag.value, opening, recognition),
+                    message = editor.message ?: hint(editor, bitmap, view, drag.value, hand, recognition),
                     modifier = Modifier.heightIn(max = dockLimit),
                     collapsedAction = quickActions(editor, recognition).takeIf { it.isNotEmpty() }
                         ?.let { actions -> { MeasurementQuickActions(actions) } },
-                    needsControls = tool == PlanTool.SCALE && editor.marks.size == 2
+                    needsControls = tool == PlanTool.OPENINGS || tool == PlanTool.SCALE && editor.marks.size == 2
                 ) {
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -114,9 +118,7 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, guided: Boolean = fa
                         when (tool) {
                             PlanTool.DRAW, PlanTool.ADJUST ->
                                 WallPanel(floor, editor.walls, editor::edit, onClear = { confirmClear = true })
-                            PlanTool.OPENINGS -> OpeningPanel(floor, editor.walls.selected, opening,
-                                canUndo = editor.walls.canUndo,
-                                onUndo = { editor.edit(editor.walls.undo(floor)) }, onUpdate = { editor.edit(it) })
+                            PlanTool.OPENINGS -> OpeningPanel(editor, hand, view)
                             PlanTool.ROOMS -> RoomPanel(editor)
                             PlanTool.SCALE -> ScalePanel(editor)
                             PlanTool.MODEL -> ModelPanel(editor, orbit, allFloors, { allFloors = it },
@@ -138,6 +140,7 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, guided: Boolean = fa
                     MeasurementToolRow(editorTools(editor, onBack), columns = 7)
                 }
             }
+            HeldOpeningLayer(hand, view, floor)
         }
     }
 }
@@ -189,7 +192,7 @@ private fun quickActions(editor: PlanEditorState, recognition: PlanRecognitionSt
 @Composable
 private fun EditorPlan(
     bitmap: Bitmap, editor: PlanEditorState, view: PlanViewState, drag: MutableState<CornerDrag?>,
-    opening: OpeningDraft, recognition: PlanRecognitionState, showMeasurements: Boolean
+    hand: OpeningHand, recognition: PlanRecognitionState, showMeasurements: Boolean
 ) {
     val floor = editor.floor
     val tool = editor.tool
@@ -199,11 +202,15 @@ private fun EditorPlan(
     val found = editor.rooms
     val room = editor.selectedRoom
     val rooms = remember(found, room, tool) { if (tool == PlanTool.ROOMS) RoomLayer(floor, found, room) else null }
-    val editsWalls = tool == PlanTool.DRAW || tool == PlanTool.ADJUST || tool == PlanTool.OPENINGS
+    val editsWalls = tool == PlanTool.DRAW || tool == PlanTool.ADJUST
+    val placing = tool == PlanTool.OPENINGS
+    val opening = if (placing) hand.selected(floor) else null
+    val haptics = LocalHapticFeedback.current
     PlanViewer(
         bitmap = bitmap,
         floor = when {
             preview != null -> preview
+            placing -> hand.without(floor)
             tool == PlanTool.RECOGNIZE -> recognition.preview(floor)
             tool == PlanTool.SCALE && marks.size == 2 -> floor.copy(referenceStart = marks[0], referenceEnd = marks[1])
             else -> floor
@@ -215,13 +222,26 @@ private fun EditorPlan(
         // While a new scale is being marked, lengths of the old one would only confuse.
         showMeasurements = showMeasurements && tool != PlanTool.ROOMS && tool != PlanTool.RECOGNIZE && tool != PlanTool.PERSPECTIVE &&
             (tool != PlanTool.SCALE || marks.isEmpty()),
-        handles = if (!editsWalls) null else wallHandles(floor, session, drag.value, draggable = tool == PlanTool.ADJUST,
+        // Distances of an opening are measured from the marked end of its wall.
+        handles = if (opening != null && hand.held == null) WallHandles(opening.wallIndex, WallEnd.START)
+            else if (!editsWalls) null else wallHandles(floor, session, drag.value, draggable = tool == PlanTool.ADJUST,
             onDrag = { drag.value = it }, onDrop = {
                 // The last position can be newer than the last frame drawn.
                 drag.value?.let { editor.edit(session.moveCorner(floor, it.end, it.snap.point)) }
                 drag.value = null
             }),
-        draftOpening = session.selected?.takeIf { tool == PlanTool.OPENINGS }?.let { opening.opening(floor, it) },
+        draftOpening = if (placing) hand.target(floor, view) else null,
+        selectedOpening = opening?.let(floor.openings::indexOf)?.takeIf { hand.held == null },
+        pick = if (!placing) null else OpeningPick(
+            onStart = { touch, finger ->
+                hand.take(floor, touch, finger, view).also { taken ->
+                    if (taken) {
+                        editor.message = null
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                }
+            },
+            onMove = hand::move, onDrop = { editor.drop(hand, view) }, onCancel = hand::release),
         rooms = rooms,
         oneFingerPan = true,
         onTap = { touch ->
@@ -229,10 +249,13 @@ private fun EditorPlan(
                 PlanTool.DRAW -> editor.edit(session.draw(floor, touch.point, touch.tolerance))
                 PlanTool.ADJUST -> editor.select(session.select(floor, touch.point, touch.tolerance))
                 PlanTool.OPENINGS -> {
-                    val index = WallEditing.wallAt(floor, touch.point, touch.tolerance)
-                    editor.select(session.select(index))
-                    if (index != null) WallEditing.positionOn(floor, index, touch.point)?.let { (fraction, meters) ->
-                        opening.place(fraction, meters)
+                    val chosen = hand.armed
+                    val placed = hand.placeArmed(floor, touch)
+                    editor.message = null
+                    when {
+                        chosen == null -> hand.select(OpeningMagnet.at(floor, touch.point, touch.tolerance)?.let(floor.openings::get))
+                        placed != null -> editor.put(placed, null, hand)
+                        else -> editor.message = "Não há parede com espaço livre perto desse ponto."
                     }
                 }
                 PlanTool.ROOMS -> editor.selectRoom(touch.point)
@@ -271,7 +294,8 @@ private fun ClearWallsDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
 }
 
 private fun hint(
-    editor: PlanEditorState, bitmap: Bitmap?, drag: CornerDrag?, opening: OpeningDraft, recognition: PlanRecognitionState
+    editor: PlanEditorState, bitmap: Bitmap?, view: PlanViewState, drag: CornerDrag?, hand: OpeningHand,
+    recognition: PlanRecognitionState
 ): String {
     val floor = editor.floor
     val session = editor.walls
@@ -285,12 +309,7 @@ private fun hint(
             selected == null -> "Toque na parede que você quer ajustar."
             else -> "Arraste uma ponta ou digite a medida. A ponta com o quadrado fica parada."
         }
-        PlanTool.OPENINGS -> when {
-            selected == null -> "Toque na parede, no lugar da porta ou janela."
-            opening.opening(floor, selected)?.let { FloorPlanMath.canAddOpening(floor, it) } == true ->
-                "Confira o tracejado na planta e toque em Adicionar. A distância é medida do canto com o quadrado."
-            else -> "Não cabe aí. Confira as medidas, o pé-direito e as outras aberturas dessa parede."
-        }
+        PlanTool.OPENINGS -> openingHint(floor, hand, view)
         PlanTool.ROOMS -> roomHint(editor.rooms, editor.selectedRoom)
         PlanTool.SCALE -> when (marks) {
             0 -> if (floor.calibrated) "Escala marcada. Para refazer, toque nas duas pontas de outra medida conhecida."

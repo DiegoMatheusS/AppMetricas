@@ -4,7 +4,13 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** A door or window seen from above: the hole from face to face, and the stretch of the wall line that it takes. */
-internal class OpeningFootprint(val opening: PlanOpening, val corners: ConvexShape, val axis: PixelSegment)
+internal class OpeningFootprint(val opening: PlanOpening, val corners: ConvexShape, val axis: PixelSegment) {
+    /** The open leaves of a door and the arcs of their movement. */
+    val leaves: List<List<PlanPixel>> = if (opening.type == OpeningType.WINDOW) emptyList() else {
+        val along = axis.vector
+        OpeningSymbol.lines(opening.type, opening.swing).map { line -> line.map { axis.start + along * it.x + along.normal() * it.y } }
+    }
+}
 
 /**
  * The walls of a floor seen from above, with their thickness, closed at the corners and interrupted by the openings.
@@ -20,7 +26,8 @@ internal class WallFootprint(private val floor: PlanFloor, pixelsPerMeter: Doubl
     /** Convex pieces with four corners, which touch or overlap where walls meet. */
     val pieces: List<ConvexShape> = axes.indices.flatMap(::cut)
 
-    private val corners = pieces.flatten() + axes.flatMap { listOf(it.start, it.end) }
+    /** Doors that open outward also need their place around the building. */
+    private val corners = pieces.flatten() + axes.flatMap { listOf(it.start, it.end) } + openings.flatMap { it.leaves.flatten() }
     val left = corners.minOf { it.x }
     val right = corners.maxOf { it.x }
     val top = corners.minOf { it.y }

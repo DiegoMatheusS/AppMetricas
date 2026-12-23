@@ -14,6 +14,7 @@ import br.com.medidor.app.MainActivity
 import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.data.MeasurementPreferences
 import br.com.medidor.app.domain.ArchitectPlan
+import br.com.medidor.app.domain.DoorSwing
 import br.com.medidor.app.domain.FloorPlanMath
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanRooms
@@ -70,10 +71,19 @@ class ArchitectEditorUiTest {
 
     private fun tap(x: Float, y: Float) = at(x, y).let { (px, py) -> screen.tap(px, py); screen.settle() }
 
-    private fun drag(fromX: Float, fromY: Float, toX: Float, toY: Float) {
+    private fun drag(fromX: Float, fromY: Float, toX: Float, toY: Float, hold: Long = 0) {
         val (ax, ay) = at(fromX, fromY)
         val (bx, by) = at(toX, toY)
-        screen.drag(ax, ay, bx - ax, by - ay)
+        screen.drag(ax, ay, bx - ax, by - ay, hold)
+        screen.settle()
+    }
+
+    /** From the palette to the plan. The piece stays above the finger, where it can be seen. */
+    private fun dragPiece(piece: String, x: Float, y: Float) {
+        val from = screen.bounds(piece)
+        val (toX, toY) = at(x, y)
+        val lift = 52 * instrumentation.targetContext.resources.displayMetrics.density
+        screen.drag(from.exactCenterX(), from.exactCenterY(), toX - from.exactCenterX(), toY + lift - from.exactCenterY())
         screen.settle()
     }
 
@@ -183,8 +193,8 @@ class ArchitectEditorUiTest {
     @Test fun aTouchPlacesADoorThatAppearsInTheModel() {
         markScaleAndDrawRoom()
         open("Portas e janelas")
+        open("Porta com dobradiça à esquerda")
         tap(.5f, floor.walls[0].start.y)
-        open("Adicionar porta")
         val door = floor.openings.single()
         assertEquals("Na parede tocada", 0, door.wallIndex)
         assertEquals("No lugar tocado", .5, door.centerFraction, .03)
@@ -197,6 +207,32 @@ class ArchitectEditorUiTest {
         screen.node("Reconhecer paredes")
         open("Escala")
         screen.node("Distância real (m)")
+    }
+
+    @Test fun doorsAndWindowsAreDraggedToTheWallsAndOutOfThem() {
+        markScaleAndDrawRoom()
+        open("Portas e janelas")
+        dragPiece("Janela", .5f, .45f)
+        assertTrue("Longe das paredes não prende", floor.openings.isEmpty())
+        val top = floor.walls[0].start.y
+        dragPiece("Porta com dobradiça à direita", .4f, top + .03f)
+        val door = floor.openings.single()
+        assertEquals("Presa na parede mais próxima", 0, door.wallIndex)
+        assertEquals("A parede vai para a direita: abre para baixo, com a dobradiça no começo",
+            DoorSwing(hingeAtStart = true, toTheRight = true), door.swing)
+        open("Trocar o lado da dobradiça")
+        assertEquals(DoorSwing(hingeAtStart = false, toTheRight = true), floor.openings.single().swing)
+
+        drag(.4f, top, .65f, top, hold = 800)
+        val moved = floor.openings.single()
+        assertTrue("Andou na parede: $moved", moved.wallIndex == 0 && moved.centerFraction > door.centerFraction + .2)
+        assertEquals("Continua como estava", DoorSwing(hingeAtStart = false, toTheRight = true), moved.swing)
+        drag(.65f, top, .84f, .45f, hold = 800)
+        assertEquals("Passou para a outra parede", 1, floor.openings.single().wallIndex)
+        drag(.84f, .45f, .5f, .45f, hold = 800)
+        assertTrue("Solta longe das paredes, sai da planta", floor.openings.isEmpty())
+        open("Desfazer")
+        assertEquals("Desfazer traz de volta", 1, floor.openings.single().wallIndex)
     }
 
     @Test fun aClosedRoomShowsItsAreaAndReceivesAName() {

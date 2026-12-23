@@ -35,6 +35,18 @@ class PlanSheetTest {
         assertEquals(11.14 * 1000 / 50, walls.maxOf { it.y } - walls.minOf { it.y }, .01)
     }
 
+    @Test fun aDoorIsDrawnOpenAndStaysOnTheSheet() {
+        val closed = PlanOpening(0, OpeningType.DOOR, .5, .8, 0.0, 2.1)
+        // The first wall goes to the right along the top: its left side is outside.
+        val outward = closed.copy(swing = DoorSwing(hingeAtStart = true, toTheRight = false))
+        fun lines(door: PlanOpening) = sheet(building(8.0, 11.0, door)).page.marks.filterIsInstance<SheetMark.Line>()
+        assertEquals("A folha e o arco", 2, lines(outward).size - lines(closed).size)
+        val sheet = sheet(building(8.0, 11.0, outward))
+        val leaf = (lines(outward) - lines(closed).toSet()).flatMap { it.points }.filter { it.y > SheetPage.MARGIN + .5 }
+        val wall = sheet.fills().flatten().minOf { it.y } + .07 * 1000 / sheet.scale
+        assertEquals("Aberta para fora, na escala", .8 * 1000 / sheet.scale, wall - leaf.minOf { it.y }, .01)
+    }
+
     @Test fun everySizeOfBuildingFitsTheSheetAtARoundScale() {
         for ((w, h) in listOf(2.0 to 1.5, 4.0 to 3.0, 12.0 to 6.0, 6.0 to 20.0, 45.0 to 30.0, 90.0 to 200.0, 900.0 to 40.0)) {
             val sheet = sheet(building(w, h), "Projeto com um nome comprido demais para caber no rodapé da folha")

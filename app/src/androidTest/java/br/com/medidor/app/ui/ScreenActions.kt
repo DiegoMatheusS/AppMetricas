@@ -74,9 +74,11 @@ internal class ScreenActions {
         instrumentation.waitForIdleSync()
     }
 
-    fun drag(x: Float, y: Float, dx: Float, dy: Float) {
+    /** [hold] is how long the finger waits before it moves. */
+    fun drag(x: Float, y: Float, dx: Float, dy: Float, hold: Long = 0) {
         val start = SystemClock.uptimeMillis()
         touch(start, MotionEvent.ACTION_DOWN, x, y)
+        SystemClock.sleep(hold)
         for (step in 1..11) {
             SystemClock.sleep(20)
             touch(start, MotionEvent.ACTION_MOVE, x + dx * step / 11, y + dy * step / 11)

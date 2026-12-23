@@ -25,11 +25,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -60,6 +63,19 @@ internal class PlanViewState {
     }
 
     fun reset() { viewport = PlanViewport() }
+
+    /** Null while the plan was not on the screen yet. */
+    var locator: PlanLocator? = null
+    /** The part of the screen where the plan can be seen, however enlarged it is. */
+    var visible = Rect.Zero
+
+    /** Pixels of the screen for each pixel of the image. */
+    val scale get() = locator?.scale ?: 1f
+
+    /** The place of the plan at a position in the root of the screen; [reach] is in pixels of the screen. */
+    fun touch(root: Offset, reach: Float): PlanTouch? = if (visible.contains(root)) locator?.touch(root, reach) else null
+
+    fun screen(point: PlanPoint): Offset? = locator?.screen(point)
 }
 
 /**
@@ -81,12 +97,14 @@ internal fun PlanViewer(
     showMeasurements: Boolean = true,
     handles: WallHandles? = null,
     draftOpening: PlanOpening? = null,
+    selectedOpening: Int? = null,
+    pick: OpeningPick? = null,
     rooms: RoomLayer? = null,
     oneFingerPan: Boolean = false,
     onTap: (PlanTouch) -> Unit
 ) {
     Box(
-        modifier.clipToBounds().onSizeChanged(state::resize)
+        modifier.clipToBounds().onSizeChanged(state::resize).onGloballyPositioned { state.visible = it.boundsInRoot() }
             .pointerInput(state) {
                 awaitEachGesture {
                     do {
@@ -126,7 +144,7 @@ internal fun PlanViewer(
         ) {
             FloorPlanCanvas(
                 bitmap, floor, pending, perspectiveCorners, showLines, showMeasurements,
-                state.viewport.zoom, handles, draftOpening, rooms, onTap
+                state.viewport.zoom, handles, draftOpening, selectedOpening, pick, rooms, { state.locator = it }, onTap
             )
         }
     }
