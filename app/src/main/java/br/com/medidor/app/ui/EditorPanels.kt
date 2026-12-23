@@ -96,7 +96,7 @@ internal fun ModelPanel(
         }
         Button(enabled = PlanModel.exists(editor.project), onClick = { context.startActivity(ArchitectArActivity.intent(context)) },
             modifier = Modifier.fillMaxWidth()) { Text("Ver na câmera (AR)") }
-        Text("Coloque a maquete na mesa, no chão ou sobre a folha impressa. Depende do ARCore no aparelho.",
+        Text("Em miniatura na mesa ou em tamanho real no terreno. Depende do ARCore no aparelho.",
             style = MaterialTheme.typography.bodySmall)
     }
 }

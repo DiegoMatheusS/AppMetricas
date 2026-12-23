@@ -108,18 +108,21 @@ internal abstract class LiveScanRenderer(private val displayRotation: () -> Int)
     }
 
     /** Selects the space of the next drawings: world, or the one described by [model]. */
-    protected fun useSpace(camera: Camera, model: FloatArray?) {
-        camera.getProjectionMatrix(projection, 0, .05f, 40f)
+    protected fun useSpace(camera: Camera, model: FloatArray?, near: Float = .05f, far: Float = 40f) {
+        camera.getProjectionMatrix(projection, 0, near, far)
         camera.getViewMatrix(view, 0)
         if (model == null) view.copyInto(modelView) else Matrix.multiplyMM(modelView, 0, view, 0, model, 0)
         Matrix.multiplyMM(mvp, 0, projection, 0, modelView, 0)
     }
 
     /** The centre of the screen as a ray. */
-    protected fun centerRay(camera: Camera): AimRay {
+    protected fun centerRay(camera: Camera) = rayAt(camera, width / 2f, height / 2f)
+
+    /** What is behind a point of the screen, as a ray. */
+    protected fun rayAt(camera: Camera, x: Float, y: Float): AimRay {
         camera.getProjectionMatrix(projection, 0, .05f, 40f)
         val pose = camera.displayOrientedPose
-        return AimRay(point(pose.translation), direction(pose, width / 2f, height / 2f))
+        return AimRay(point(pose.translation), direction(pose, x, y))
     }
 
     /** Points around the aim and over the whole view whose distance ARCore itself trusts. */

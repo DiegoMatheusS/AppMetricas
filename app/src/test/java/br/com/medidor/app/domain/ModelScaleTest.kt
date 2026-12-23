@@ -13,10 +13,12 @@ class ModelScaleTest {
     }
 
     @Test fun buttonsGoThroughEveryScaleAndStopAtTheEnds() {
-        val up = generateSequence(500, ModelScale::larger).toList()
-        assertEquals("Chega ao tamanho real", 1, up.last())
-        assertEquals(up.reversed(), generateSequence(1, ModelScale::smaller).toList())
-        assertNull(ModelScale.larger(1))
-        assertNull(ModelScale.smaller(500))
+        val up = generateSequence(500.0, ModelScale::larger).toList()
+        assertEquals("Chega ao tamanho real", 1.0, up.last(), 0.0)
+        assertEquals(up.reversed(), generateSequence(1.0, ModelScale::smaller).toList())
+        assertNull(ModelScale.larger(1.0))
+        assertNull(ModelScale.smaller(500.0))
+        assertEquals("Entre duas escalas, vai para a próxima", 25.0, ModelScale.larger(37.4)!!, 0.0)
+        assertEquals(50.0, ModelScale.smaller(37.4)!!, 0.0)
     }
 }

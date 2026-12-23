@@ -57,7 +57,7 @@ A seleção por arestas também é aproximada: não reconhece semanticamente uma
 
 ### Realidade aumentada (ARCore)
 - A câmera ocupa a parte de cima, sem nada na frente. Os botões ficam embaixo e podem ser escondidos.
-- **Mesa ou chão:** a maquete acompanha o centro da tela até ser colocada em uma superfície horizontal. Depois, um dedo gira e dois dedos mudam a escala, sempre em escalas de arquitetura (1:100, 1:50… até o tamanho real, 1:1).
+- **Miniatura e tamanho real:** a maquete acompanha o centro da tela e pode ser colocada em qualquer lugar, mesmo antes de o ARCore reconhecer a mesa ou o chão; nesse caso, basta acertar a altura depois. Depois de colocada, ela fica presa ao lugar, inclusive quando a câmera aponta para outro lado. Um dedo a arrasta e dois dedos giram e mudam o tamanho; **Tamanho**, **Altura**, **Girar** e **Mover** fazem o ajuste fino com − e +. Em **Tamanho real** (1:1), a construção começa no ponto escolhido, à frente da pessoa, para ser vista no terreno. O ARCore acompanha o lugar pela câmera, sem GPS: ao andar muitos metros a posição pode variar um pouco, e ela não fica guardada quando a tela é fechada.
 - **Folha impressa:** tenta reconhecer a planta impressa e mostrar a maquete exatamente sobre o desenho do andar aberto, com os andares de cima, a partir da largura informada da folha.
 - Diz o que falta para a câmera reconhecer o lugar e avisa quando a imagem da planta tem poucos detalhes.
 

@@ -11,7 +11,10 @@ internal object ModelScale {
     fun forTable(groundSideMeters: Double): Int =
         all.firstOrNull { it >= 10 && groundSideMeters / it <= TABLE_METERS } ?: all.last()
 
-    fun larger(current: Int): Int? = all.lastOrNull { it < current }
+    /** The next scale of the list; two fingers can leave the model between two of them. */
+    fun larger(current: Double): Double? = all.lastOrNull { it < current - SAME }?.toDouble()
 
-    fun smaller(current: Int): Int? = all.firstOrNull { it > current }
+    fun smaller(current: Double): Double? = all.firstOrNull { it > current + SAME }?.toDouble()
+
+    private const val SAME = 1e-6
 }
