@@ -358,7 +358,7 @@ private fun hint(
         PlanTool.PLAN -> if (bitmap == null) "Este andar ainda não tem planta."
             else "Use dois dedos para ampliar. Com a planta ampliada, arraste para mover."
         PlanTool.FLOORS -> "Troque de andar pelos números no alto. Aqui você adiciona, repete ou exclui um."
-        PlanTool.EXPORT -> "Escolha o arquivo. O Android pergunta onde salvar. As medidas são estimadas pela imagem."
+        PlanTool.EXPORT -> "PDF para imprimir em escala, DXF para AutoCAD e OBJ para programas de 3D. As medidas são estimadas pela imagem."
         PlanTool.PROJECT -> "Projetos salvos neste aparelho e backup."
     }
 }
