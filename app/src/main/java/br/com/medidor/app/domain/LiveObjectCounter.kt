@@ -11,26 +11,17 @@ data class CountRegion(
 )
 
 /**
- * Offline, experimental foreground segmentation against the border background.
+ * Foreground segmentation against the border background, for the outline of one object of ordinary
+ * size. Loose pieces are counted by [PieceFinder].
  * Removes isolated noise and traces component boundaries. Joined or similarly
  * colored objects may still count as a single region.
  */
 object LiveObjectCounter {
-    fun detect(pixels: IntArray, width: Int, height: Int, sensitivity: Int = 45, referenceArea: Double? = null,
-               reference: PieceAppearance? = null): List<CountRegion> {
+    fun detect(pixels: IntArray, width: Int, height: Int, sensitivity: Int = 45): List<CountRegion> {
         require(width in 8..512 && height in 8..512 && pixels.size == width * height)
         require(sensitivity in 15..100)
-        val background = if (reference == null) BorderBackground.fit(pixels, width, height) else null
-        val raw = BooleanArray(pixels.size)
-        for (i in pixels.indices) {
-            val p = pixels[i]
-            raw[i] = if (reference == null)
-                checkNotNull(background).difference(p, i % width, i / width) >= sensitivity else maxOf(
-                abs(((p ushr 16) and 255) - reference.red),
-                abs(((p ushr 8) and 255) - reference.green),
-                abs((p and 255) - reference.blue)
-            ) <= (110 - sensitivity).coerceIn(20, 80)
-        }
+        val background = BorderBackground.fit(pixels, width, height)
+        val raw = BooleanArray(pixels.size) { background.difference(pixels[it], it % width, it / width) >= sensitivity }
         // 3x3 majority filter removes pepper noise and reconnects small gaps.
         val mask = BooleanArray(raw.size)
         for (y in 1 until height - 1) for (x in 1 until width - 1) {
@@ -42,11 +33,8 @@ object LiveObjectCounter {
 
         val components = PieceSegmentation.components(mask, width, height)
         val described = components.map { it to describe(it, pixels, width, height) }
-        val matchingAreas = if (reference == null) emptyList() else described.mapNotNull { (_, region) ->
-            region?.takeIf { SimilarObjectCounter.matches(reference, it) }?.area?.toDouble()
-        }.sorted()
         // Learn the current image scale from intact matching pieces before splitting joined regions.
-        val inferred = if (reference == null && described.size >= 3) {
+        val inferred = if (described.size >= 3) {
             val intact = described.mapNotNull { it.second }.sortedBy { it.area }
             intact.firstNotNullOfOrNull { exemplar ->
                 val appearance = SimilarObjectCounter.appearance(exemplar) ?: return@firstNotNullOfOrNull null
@@ -55,9 +43,9 @@ object LiveObjectCounter {
                 peers.takeIf { it.size >= 2 }?.map { it.area.toDouble() }?.average()?.let { it to appearance }
             }
         } else null
-        val area = matchingAreas.getOrNull(matchingAreas.size / 2) ?: referenceArea ?: reference?.area ?: inferred?.first
+        val area = inferred?.first
         val regions = described.flatMap { (component, region) ->
-            val similarColor = inferred == null || reference != null || referenceArea != null || region?.let {
+            val similarColor = inferred == null || region?.let {
                 maxOf(abs(it.meanRed - inferred.second.red), abs(it.meanGreen - inferred.second.green),
                     abs(it.meanBlue - inferred.second.blue)) <= 35
             } == true
@@ -69,13 +57,6 @@ object LiveObjectCounter {
         return regions.sortedByDescending { it.area }.take(100)
     }
 
-    /** A tap can select a colored piece even when the frame border is a poor background sample. */
-    fun selectAt(pixels: IntArray, width: Int, height: Int, x: Int, y: Int, sensitivity: Int = 45): CountRegion? {
-        require(pixels.size == width * height && x in 0 until width && y in 0 until height)
-        val color = pixels[y * width + x]
-        val sample = PieceAppearance(1.0, 1.0, (color ushr 16) and 255, (color ushr 8) and 255, color and 255)
-        return SimilarObjectCounter.at(detect(pixels, width, height, sensitivity, reference = sample), x, y)
-    }
     private fun describe(indices: IntArray, pixels: IntArray, width: Int, height: Int): CountRegion? {
         val minArea = maxOf(24, pixels.size / 600)
         if (indices.size < minArea || indices.size > pixels.size * .65) return null
@@ -106,30 +87,4 @@ object LiveObjectCounter {
             (indices.sumOf { pixels[it] and 255 } / indices.size), aspect, fill.coerceIn(0.0, 1.0))
     }
 
-}
-
-/** Debounces fleeting count changes. Never claims accuracy or tracks identities. */
-class LiveCountStabilizer(private val confirmations: Int = 3) {
-    init { require(confirmations >= 1) }
-    private var candidate: Int? = null
-    private var streak = 0
-    var stableCount: Int? = null
-        private set
-
-    fun update(count: Int): Int? {
-        require(count >= 0)
-        if (count == stableCount) {
-            candidate = null
-            streak = 0
-            return stableCount
-        }
-        if (candidate == count) streak++ else { candidate = count; streak = 1 }
-        if (streak >= confirmations) {
-            stableCount = count
-            candidate = null
-            streak = 0
-        }
-        return stableCount
-    }
-    fun reset() { candidate = null; streak = 0; stableCount = null }
 }

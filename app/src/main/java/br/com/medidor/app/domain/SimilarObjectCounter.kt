@@ -6,7 +6,6 @@ import kotlin.math.max
 /**
  * Offline exemplar-based visual similarity for already-segmented connected regions.
  * It DOES NOT recognize semantic object categories or recover hidden/stacked pieces.
- * A piece must be selected by the user before counting matches.
  */
 data class PieceAppearance(
     val aspectRatio: Double,
@@ -50,12 +49,4 @@ object SimilarObjectCounter {
         )
         return colorDelta <= 65
     }
-
-    fun matches(reference: PieceAppearance, regions: List<CountRegion>): List<CountRegion> =
-        regions.filter { matches(reference, it) }
-
-    fun at(regions: List<CountRegion>, x: Int, y: Int): CountRegion? =
-        regions
-            .filter { x in it.left..it.right && y in it.top..it.bottom }
-            .minByOrNull { (it.right - it.left + 1) * (it.bottom - it.top + 1) }
 }

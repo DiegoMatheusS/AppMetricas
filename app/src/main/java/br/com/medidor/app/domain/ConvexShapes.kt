@@ -1,5 +1,6 @@
 package br.com.medidor.app.domain
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -14,13 +15,36 @@ private const val SKIN = .0001
 
 internal fun ConvexShape.center(): PlanPixel = reduce(PlanPixel::plus) * (1.0 / size)
 
+internal fun ConvexShape.area(): Double = abs(sides().sumOf { it.start.cross(it.end) }) / 2
+
+/** Length and breadth of the narrowest rectangle around the shape. */
+internal fun ConvexShape.extent(): Pair<Double, Double> = sides().mapNotNull { it.vector.unit() }.map { along ->
+    val across = along.normal()
+    maxOf(along::dot) - minOf(along::dot) to maxOf(across::dot) - minOf(across::dot)
+}.minBy { it.first * it.second }.let { (a, b) -> max(a, b) to min(a, b) }
+
+/** The smallest convex shape around the points. */
+internal fun List<PlanPixel>.convexHull(): ConvexShape {
+    val sorted = distinct().sortedWith(compareBy({ it.x }, { it.y }))
+    fun half(points: List<PlanPixel>): List<PlanPixel> {
+        val chain = ArrayList<PlanPixel>()
+        for (point in points) {
+            while (chain.size > 1 && (chain.last() - chain[chain.size - 2]).cross(point - chain.last()) <= 0) chain.removeAt(chain.size - 1)
+            chain += point
+        }
+        return chain.dropLast(1)
+    }
+    return half(sorted) + half(sorted.reversed())
+}
+
 internal fun ConvexShape.sides(): List<PixelSegment> = indices.map { PixelSegment(this[it], this[(it + 1) % size]) }
 
 /** Unit vector that leaves the shape through one of its [sides]. */
 internal fun ConvexShape.outward(side: PixelSegment): PlanPixel? =
     side.vector.unit()?.normal()?.let { if (it.dot(center() - side.start) > 0) it * -1.0 else it }
 
-internal fun ConvexShape.contains(point: PlanPixel): Boolean =
+/** Not named contains, which for a list of corners asks if the point is one of them. */
+internal fun ConvexShape.covers(point: PlanPixel): Boolean =
     sides().all { side -> outward(side)?.let { it.dot(point - side.start) <= 0 } ?: true }
 
 /** [direction] goes from one shape to another. A negative [gap] is how much they overlap along it. */
