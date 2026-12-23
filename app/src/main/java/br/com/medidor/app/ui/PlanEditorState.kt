@@ -78,6 +78,21 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
             closed.joinToString(" e ") + ". Dê um nome em Áreas."
     }
 
+    val canUndo: Boolean get() = marks.isNotEmpty() || walls.canUndo
+
+    /** Takes back the last point marked or the last change of this floor, whatever tool is open. */
+    fun undo() {
+        if (marks.isNotEmpty()) return removeMark()
+        edit(walls.undo(floor))
+        // Taking back the whole analysis leaves nothing for the other tools.
+        if (floor.walls.isEmpty() && tool != PlanTool.DRAW && tool !in WithoutWalls) open(PlanTool.starting(floor))
+    }
+
+    fun redo() {
+        edit(walls.redo(floor))
+        if (floor.walls.isNotEmpty() && tool == PlanTool.RECOGNIZE) open(PlanTool.MODEL)
+    }
+
     fun selectRoom(point: PlanPoint) {
         roomPoint = point
         message = null
@@ -239,7 +254,7 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         message = null
         joining = null
         // Browsing floors or projects should not close the panel being used for it, nor the tool that works on every floor.
-        val stays = tool in setOf(PlanTool.FLOORS, PlanTool.PROJECT, PlanTool.MODEL, PlanTool.OPENINGS, PlanTool.ROOMS) &&
+        val stays = tool in setOf(PlanTool.FLOORS, PlanTool.PROJECT, PlanTool.MODEL, PlanTool.EXPORT, PlanTool.OPENINGS, PlanTool.ROOMS) &&
             PlanTool.open(tool, floor).tool == tool
         if (!stays) tool = PlanTool.starting(floor)
     }
@@ -254,5 +269,10 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
     } catch (e: Exception) {
         message = "Não foi possível salvar o projeto: ${e.localizedMessage}"
         false
+    }
+
+    private companion object {
+        /** What can be open on a floor that has no walls. */
+        val WithoutWalls = setOf(PlanTool.RECOGNIZE, PlanTool.SCALE, PlanTool.PERSPECTIVE, PlanTool.PLAN, PlanTool.FLOORS, PlanTool.PROJECT)
     }
 }

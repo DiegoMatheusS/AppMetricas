@@ -59,9 +59,9 @@ import br.com.medidor.app.domain.PlanPoint
 import br.com.medidor.app.domain.PlanRoom
 import br.com.medidor.app.domain.PlanRooms
 import br.com.medidor.app.domain.WallEnd
+import br.com.medidor.app.domain.WallLabels
 import br.com.medidor.app.domain.at
 import java.util.Locale
-import kotlin.math.atan2
 import kotlin.math.min
 
 internal fun formatMeters(meters: Double): String = String.format(Locale("pt", "BR"), "%.2f", meters)
@@ -285,12 +285,7 @@ internal fun FloorPlanCanvas(
             handles?.guides?.forEach { (from, to) ->
                 line(GuideColor, from, to, 1.5f, PathEffect.dashPathEffect(floatArrayOf(6 * unit, 5 * unit)))
             }
-            if (showMeasurements) floor.walls.forEachIndexed { index, wall ->
-                FloorPlanMath.wallLengthMeters(floor, wall)?.let { meters ->
-                    measurement(text, "${formatMeters(meters)} m", index == handles?.wall,
-                        frame.offset(wall.start), frame.offset(wall.end), zoom)
-                }
-            }
+            if (showMeasurements) measurements(text, floor, handles?.wall, frame, zoom)
             // Over the lengths, which would hide the side it opens to.
             if (showLines) floor.openings.filter { it.type == OpeningType.DOOR }.forEach { door ->
                 span(floor, door)?.let { (a, b) -> openingSymbol(door, frame.offset(a), frame.offset(b), 1.8f * unit) }
@@ -366,20 +361,30 @@ private fun span(floor: PlanFloor, opening: PlanOpening): Pair<PlanPoint, PlanPo
     return at(range.start) to at(range.endInclusive)
 }
 
-/** Along the wall and beside it, like a dimension in a technical drawing, so labels of crossing walls stay apart. */
-private fun DrawScope.measurement(
-    measurer: TextMeasurer, label: String, highlighted: Boolean, start: Offset, end: Offset, zoom: Float
-) {
-    val layout = measurer.measure(label, TextStyle(
-        color = if (highlighted) Lime else Ink, fontSize = (11 / zoom).sp, fontWeight = FontWeight.SemiBold
-    ))
+/** The length of each wall along it, like a dimension in a technical drawing. */
+private fun DrawScope.measurements(measurer: TextMeasurer, floor: PlanFloor, highlighted: Int?, frame: PlanFrame, zoom: Float) {
     val unit = 1.dp.toPx() / zoom
-    val box = Size(layout.size.width + 8 * unit, layout.size.height + 2 * unit)
-    val middle = (start + end) / 2f
-    val corner = middle - Offset(box.width / 2, box.height + 6 * unit)
-    rotate(readableAngle(end - start), middle) {
-        drawRoundRect(if (highlighted) Ink else Color.White.copy(alpha = .88f), corner, box, CornerRadius(5 * unit))
-        drawText(layout, topLeft = corner + Offset(4 * unit, unit))
+    val style = TextStyle(color = Ink, fontSize = (11 / zoom).sp, fontWeight = FontWeight.SemiBold)
+    val texts = floor.walls.mapIndexedNotNull { index, wall ->
+        FloorPlanMath.wallLengthMeters(floor, wall)?.let { meters ->
+            index to measurer.measure("${formatMeters(meters)} m", if (index == highlighted) style.copy(color = Lime) else style)
+        }
+    }
+    fun pixel(point: PlanPoint) = frame.offset(point).let { PlanPixel(it.x.toDouble(), it.y.toDouble()) }
+    val places = WallLabels.place(texts.map { (index, layout) ->
+        val wall = floor.walls[index]
+        WallLabels.Label(pixel(wall.start), pixel(wall.end), layout.size.width + 8.0 * unit, layout.size.height + 2.0 * unit, index == highlighted)
+    }, gap = 6.0 * unit)
+    texts.zip(places).forEach { (text, place) ->
+        val (index, layout) = text
+        if (place == null) return@forEach
+        val center = Offset(place.center.x.toFloat(), place.center.y.toFloat())
+        val box = Size(layout.size.width + 8 * unit, layout.size.height + 2 * unit)
+        val corner = center - Offset(box.width / 2, box.height / 2)
+        rotate(place.degrees.toFloat(), center) {
+            drawRoundRect(if (index == highlighted) Ink else Color.White.copy(alpha = .88f), corner, box, CornerRadius(5 * unit))
+            drawText(layout, topLeft = corner + Offset(4 * unit, unit))
+        }
     }
 }
 
@@ -397,14 +402,4 @@ private fun DrawScope.roomLabel(
     val layout = options.firstOrNull { it.size.width <= label.width * frame.scale && it.size.height <= label.height * frame.scale }
         ?: options.first().takeIf { selected } ?: return
     drawText(layout, topLeft = frame.offset(label.at) - Offset(layout.size.width / 2f, layout.size.height / 2f))
-}
-
-/** Direction of the wall in degrees, turned so that the text is never upside down. */
-private fun readableAngle(direction: Offset): Float {
-    val degrees = Math.toDegrees(atan2(direction.y, direction.x).toDouble()).toFloat()
-    return when {
-        degrees >= 89.5f -> degrees - 180
-        degrees < -90.5f -> degrees + 180
-        else -> degrees
-    }
 }

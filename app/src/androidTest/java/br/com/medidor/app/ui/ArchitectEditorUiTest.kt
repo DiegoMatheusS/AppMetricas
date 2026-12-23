@@ -117,7 +117,7 @@ class ArchitectEditorUiTest {
     @Test fun planStaysAboveTheButtonsAndGrowsWhenTheyAreHidden() {
         val area = screen.bounds("Área da planta")
         listOf("Voltar", "Desenhar paredes", "Ajustar paredes", "Portas e janelas", "Áreas dos cômodos", "Maquete 3D",
-            "Planta, escala, andares e projeto", "Alternar botões de medição").forEach {
+            "Planta, escala, andares, exportar e projeto", "Alternar botões de medição").forEach {
             assertTrue("$it abaixo da planta", screen.bounds(it).run { height() > 0 && top >= area.bottom })
         }
         open("Alternar botões de medição")
@@ -209,10 +209,31 @@ class ArchitectEditorUiTest {
         open("Maquete 3D")
         screen.node("Recentralizar")
         assertTrue("A maquete pode ir para a câmera", screen.isEnabled("Ver na câmera (AR)"))
-        open("Planta, escala, andares e projeto")
+        open("Planta, escala, andares, exportar e projeto")
         screen.node("Analisar planta")
         open("Escala")
         screen.node("Distância real (m)")
+    }
+
+    @Test fun whatTheModelOffersIsInSight() {
+        markScaleAndDrawRoom()
+        open("Maquete 3D")
+        listOf("Desfazer", "Refazer", "Adicionar andar", "Portas e janelas para colocar", "Ver na câmera (AR)", "Exportar",
+            "Ajustar o tamanho", "Mostrar as linhas", "Recentralizar").forEach { assertTrue("$it à vista", screen.bounds(it).height() > 0) }
+        open("Cores da maquete")
+        screen.node("Cores: Branco.")
+        open("Altura das paredes")
+        screen.type("3")
+        open("Aplicar")
+        assertEquals("Altura das paredes", 3.0, floor.wallHeightMeters, .001)
+        open("Exportar")
+        listOf("Planta em PDF", "DXF para CAD", "Maquete 3D (OBJ)").forEach { assertTrue(it, screen.isEnabled(it)) }
+        open("Maquete 3D")
+        val drawn = floor.walls
+        open("Desfazer")
+        assertEquals("Desfaz sem sair do 3D", 3, floor.walls.size)
+        open("Refazer")
+        assertEquals(drawn, floor.walls)
     }
 
     @Test fun doorsAndWindowsAreDraggedToTheWallsAndOutOfThem() {
