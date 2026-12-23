@@ -76,8 +76,8 @@ class StoreyFitTest {
         val below = StoreyFit.fit(listOf(small, ground), 1)!!.floors
         assertEquals("Ou o térreo, quando só ele foi estimado", 20.0, below[0].knownMeters, .01)
         assertEquals(20.0, below[1].knownMeters, .0)
-        assertEquals("Medidas escritas não mudam", 17.0,
-            StoreyFit.fit(listOf(ground, small.copy(scaleEstimated = false)), 1)!!.floors[1].knownMeters, .0)
+        assertEquals("A mesma planta tem um tamanho só, mesmo com outra medida", 20.0,
+            StoreyFit.fit(listOf(ground, small.copy(scaleEstimated = false)), 1)!!.floors[1].knownMeters, .01)
         assertTrue("Dois tamanhos estimados continuam estimados",
             StoreyFit.fit(listOf(small, small), 1)!!.floors.all { it.scaleEstimated })
     }
@@ -106,6 +106,52 @@ class StoreyFitTest {
         val ends = world(result.floors[1]).flatten()
         assertEquals("Na mesma frente", 3.0, ends.maxOf { it.second }, .01)
         assertEquals("No meio", -2.0, (ends.minOf { it.first } + ends.maxOf { it.first }) / 2, .01)
+    }
+
+    /** A house with a step on each side, in a photo that says nothing about its size. */
+    private val house = floor("Térreo", PlanSide.BOTTOM, 27.7, wall(2.0, 15.0, 18.0, 15.0), wall(2.0, 10.5, 9.0, 10.5), wall(4.0, 3.0, 9.0, 3.0),
+        wall(4.0, 6.5, 17.0, 6.5), wall(9.0, 4.5, 17.0, 4.5), wall(12.5, 12.0, 18.0, 12.0), wall(9.0, 3.0, 9.0, 10.5), wall(4.0, 3.0, 4.0, 15.0),
+        wall(17.0, 4.5, 17.0, 12.0), wall(12.5, 6.5, 12.5, 12.0), wall(2.0, 10.5, 2.0, 15.0), wall(14.0, 12.0, 14.0, 15.0),
+        wall(18.0, 12.0, 18.0, 15.0)).copy(scaleEstimated = true)
+
+    @Test fun theSamePhotoOnBothFloorsHasTheSameSizeInTheSamePlace() {
+        fun check(below: PlanSide, above: PlanSide, size: Double, given: Boolean, too: Boolean) {
+            val first = PlanSize.resized(house, size).copy(front = below, scaleEstimated = !given)
+            val result = StoreyFit.fit(listOf(first, house.copy(front = above, scaleEstimated = !too)), 1)!!
+            val case = "frente $below e $above, térreo x$size, medidas $given $too"
+            assertTrue(case, result.sure)
+            assertEquals(case, below != above, result.turned)
+            assertEquals(case, below, result.floors[1].front)
+            assertEquals(case, result.floors[0].knownMeters, result.floors[1].knownMeters, .001)
+            world(result.floors[0]).zip(world(result.floors[1])).forEach { (a, b) -> assertSamePlace(a, b) }
+        }
+        for (below in PlanSide.entries) for (above in PlanSide.entries) check(below, above, 1.4, given = true, too = false)
+        for (size in listOf(.5, 1.0, 2.0)) for (given in listOf(true, false)) for (too in listOf(true, false))
+            check(PlanSide.BOTTOM, PlanSide.BOTTOM, size, given, too)
+    }
+
+    @Test fun aMeasureGivenLaterIsForTheWholeBuilding() {
+        val joined = StoreyFit.fit(listOf(house, house), 1)!!.floors + floor("Garagem", PlanSide.BOTTOM, 50.0, wall(1.0, 1.0, 4.0, 1.0), wall(4.0, 1.0, 4.0, 3.0))
+        for (index in 0..1) {
+            val measured = PlanSize.corrected(joined[index], joined[index].referenceStart!!, joined[index].referenceEnd!!, 31.0)!!
+            val floors = StoreyFit.resized(joined, index, measured)
+            assertEquals(listOf(31.0, 31.0, 20.0), floors.map { it.knownMeters })
+            assertEquals("O que não está nas mesmas paredes fica como estava", joined[2], floors[2])
+            assertFalse(floors[0].scaleEstimated || floors[1].scaleEstimated)
+            world(floors[0]).zip(world(floors[1])).forEach { (a, b) -> assertSamePlace(a, b) }
+            assertEquals("E pode ser desfeito", joined, StoreyFit.resized(floors, index, joined[index]))
+        }
+    }
+
+    @Test fun aFrontOfTheUpperFloorWithFewWallsInCommonStaysWhereItWasMarked() {
+        val other = floor("2º andar", PlanSide.TOP, 50.0, wall(5.0, 5.0, 8.3, 5.0), wall(8.3, 5.0, 8.3, 7.2), wall(8.3, 7.2, 5.0, 7.2),
+            wall(5.0, 7.2, 5.0, 5.0), wall(5.9, 5.0, 5.9, 7.2), wall(7.1, 5.0, 7.1, 7.2), wall(5.9, 6.0, 7.1, 6.0)).copy(scaleEstimated = true)
+        val result = StoreyFit.fit(listOf(ground, other), 1)!!
+        assertFalse(result.sure || result.turned)
+        assertEquals(PlanSide.TOP, result.floors[1].front)
+        val below = world(ground).flatten()
+        val ends = world(result.floors[1]).flatten()
+        assertEquals("Do tamanho todo do térreo", below.maxOf { it.first } - below.minOf { it.first }, ends.maxOf { it.first } - ends.minOf { it.first }, .05)
     }
 
     @Test fun nothingToDoWithoutTheFrontOrTheWalls() {

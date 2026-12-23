@@ -25,7 +25,8 @@ enum class PlanSide(val degrees: Double) {
 
 /**
  * Puts a floor over the one below it. The front of the building, marked on both plans, tells how one is turned to the
- * other; the walls that go on from one floor to the next tell the exact place.
+ * other; the walls that go on from one floor to the next tell the exact place. Without them, the floor takes the whole
+ * rectangle of the building.
  */
 internal object StoreyFit {
     /** In meters: how far two walls can be to still be the same one. */
@@ -37,8 +38,15 @@ internal object StoreyFit {
     private const val AWAY_FROM_FRONT = .3
     /** And what it is worth, in meters of wall, that a wall ends where one of the floor below does. */
     private const val CORNER = 1.0
+    /** What all the corners together are worth, compared to all the walls. */
+    private const val CORNERS = .3
     private const val PLACES = 14
-    /** How much an estimated size may change, how many changes are tried and how close two of them are the same one. */
+    /** Share that only the same plan has. It is worth more than a front that was marked. */
+    private const val SAME_PLAN = .8
+    /**
+     * How far from both guesses the size may be, how many sizes are tried and how close two of them are the same one. One
+     * guess is the size that was estimated, the other one makes both floors as big as each other.
+     */
     private val SIZES = .75..1.35
     private const val CHANGES = 12
     private const val SAME_SIZE = .02
@@ -49,23 +57,44 @@ internal object StoreyFit {
     /** How far a floor moved by hand goes by itself to the walls below. */
     private const val MAGNET = .25
 
-    /** All the [floors] of the project after the fit. Not [sure]: too few walls are the same, someone has to check it. */
-    class Result(val floors: List<PlanFloor>, val sure: Boolean)
+    /**
+     * All the [floors] of the project after the fit. Not [sure]: too few walls are the same, someone has to check it.
+     * [turned]: the walls are the same only with the front on another side, which is now the one of the floor.
+     */
+    class Result(val floors: List<PlanFloor>, val sure: Boolean, val turned: Boolean = false)
 
-    /** Null while the front of one of the two floors is not known, or one of them has no walls. */
-    fun fit(floors: List<PlanFloor>, index: Int): Result? {
+    /**
+     * Null while the front of one of the two floors is not known, or one of them has no walls. With [exactFront] it is
+     * never moved to another side.
+     */
+    fun fit(floors: List<PlanFloor>, index: Int, exactFront: Boolean = false): Result? {
         val base = floors.getOrNull(index - 1) ?: return null
         val upper = floors.getOrNull(index) ?: return null
-        val turned = upper.copy(rotationDegrees = turn(base, upper) ?: return null)
-        val best = sizes(base, turned, first = index == 1).mapNotNull { (below, above, change) -> place(below, above, change) }
-            .maxByOrNull { it.score } ?: return null
-        return Result(floors.toMutableList().apply { set(index - 1, best.below); set(index, best.above) }, best.sure)
+        val first = index == 1
+        val marked = sizes(base, turned(base, upper) ?: return null, first).mapNotNull(::place)
+        val best = marked.filter { it.sure }.maxByOrNull { it.score }
+            ?: (if (exactFront) null else PlanSide.entries.filter { it != upper.front }
+                .flatMap { side -> sizes(base, turned(base, upper.copy(front = side))!!, first, onlyWhole = true) }
+                .mapNotNull(::place).filter { it.covered >= SAME_PLAN }.maxByOrNull { it.covered })
+            ?: marked.lastOrNull() ?: return null
+        return Result(floors.toMutableList().apply { set(index - 1, best.below); set(index, best.above) }, best.sure, best.above.front != upper.front)
     }
 
-    private class Place(val below: PlanFloor, val above: PlanFloor, val score: Double, val sure: Boolean)
+    private fun turned(below: PlanFloor, floor: PlanFloor) = turn(below, floor)?.let { floor.copy(rotationDegrees = it) }
 
-    /** The best place for the floor [above], whose size changed by [change] to get here. */
-    private fun place(below: PlanFloor, above: PlanFloor, change: Double): Place? {
+    /**
+     * Both floors in sizes that they may have. [doubt]: how far those are from what was guessed. [enough]: the share of
+     * the walls that proves them.
+     */
+    private class Sizes(val below: PlanFloor, val above: PlanFloor, val doubt: Double,
+                        val enough: Double = if (doubt == 0.0) SURE else SURE_OF_SIZE)
+
+    private class Place(val below: PlanFloor, val above: PlanFloor, val covered: Double, val score: Double, val sure: Boolean)
+
+    /** The best place for the floor above in one of its sizes. */
+    private fun place(sizes: Sizes): Place? {
+        val below = sizes.below
+        val above = sizes.above
         val fixed = Outline.of(below) ?: return null
         val moving = Outline.of(above.copy(offsetXMeters = 0.0, offsetYMeters = 0.0), fixed.axis) ?: return null
         val front = checkNotNull(below.front).degrees
@@ -80,20 +109,45 @@ internal object StoreyFit {
             AWAY_FROM_FRONT * (aligned - shift).let { if (sideways) abs(it.x) else abs(it.y) }.coerceAtMost(3.0)
         val best = across.flatMap { x -> down.map { PlanPixel(x, it) } }.maxBy(::score)
         val covered = fixed.covers(moving, best) / moving.length
-        val sure = covered >= if (change == 1.0) SURE else SURE_OF_SIZE
+        val sure = covered >= sizes.enough
         val offset = fixed.world(if (sure) best else start)
         // With this many walls in the same place, both have the size of the one that is known.
         val known = covered >= SURE_OF_SIZE && !(below.scaleEstimated && above.scaleEstimated)
         return Place(if (known) below.copy(scaleEstimated = false) else below,
             above.copy(offsetXMeters = offset.x, offsetYMeters = offset.y, scaleEstimated = above.scaleEstimated && !known),
-            // By meter of wall, or the bigger size would always win.
-            (if (sure) 1.0 else 0.0) + score(best) / moving.length - DOUBT * abs(ln(change)), sure)
+            // By meter of wall and by corner, or the size alone would make one of them better.
+            covered, (score(best) - CORNER * fixed.corners(moving, best)) / moving.length +
+                CORNERS * fixed.corners(moving, best) / moving.corners - DOUBT * sizes.doubt, sure)
     }
 
     /** [fit], and then the floors above it, which stand on it. */
     fun stack(floors: List<PlanFloor>, from: Int): Result? {
         val first = fit(floors, from) ?: return null
-        return Result((from + 1..floors.lastIndex).fold(first.floors) { placed, index -> fit(placed, index)?.floors ?: placed }, first.sure)
+        return Result((from + 1..floors.lastIndex).fold(first.floors) { placed, index -> fit(placed, index)?.floors ?: placed }, first.sure, first.turned)
+    }
+
+    /**
+     * [floors] after a measure was given to the floor [index], which is [measured] now. One building has one size, so the
+     * floors that stand on its walls, or have them on theirs, grow or shrink with it.
+     */
+    fun resized(floors: List<PlanFloor>, index: Int, measured: PlanFloor): List<PlanFloor> {
+        val before = FloorPlanMath.pixelsPerMeter(floors[index])
+        val after = FloorPlanMath.pixelsPerMeter(measured)
+        val ratio = if (before == null || after == null) 1.0 else before / after
+        if (ratio == 1.0) return floors.mapIndexed { at, floor -> if (at == index) measured else floor }
+        fun joined(upper: Int): Boolean {
+            val fixed = Outline.of(floors[upper - 1]) ?: return false
+            val moving = Outline.of(floors[upper], fixed.axis) ?: return false
+            return fixed.covers(moving, PlanPixel(0.0, 0.0)) >= moving.length * SURE
+        }
+        val lowest = (index downTo 1).firstOrNull { !joined(it) } ?: 0
+        val highest = (index + 1..floors.lastIndex).firstOrNull { !joined(it) }?.minus(1) ?: floors.lastIndex
+        return floors.mapIndexed { at, floor -> when {
+            at == index -> measured.copy(offsetXMeters = floor.offsetXMeters * ratio, offsetYMeters = floor.offsetYMeters * ratio)
+            at in lowest..highest -> PlanSize.resized(floor, ratio).copy(offsetXMeters = floor.offsetXMeters * ratio,
+                offsetYMeters = floor.offsetYMeters * ratio, scaleEstimated = measured.scaleEstimated)
+            else -> floor
+        } }
     }
 
     /** [floor] after a small slip to where more of its walls stand on the ones [below]. */
@@ -116,33 +170,38 @@ internal object StoreyFit {
     private fun lean(floor: PlanFloor) = PlanTilt.degrees(floor.walls.map(floor::segment))
 
     /**
-     * Both floors in the sizes that they may have. One that was only estimated can be a little off: the outer walls of
-     * the floor above usually stand on walls of the one below, and the distances between those tell its real size.
+     * The sizes to try. One that was only estimated can be far off: the outer walls of the floor above usually stand on
+     * walls of the one below, and the distances between those tell its real size. The last one is for when no wall
+     * helps: the building has the same rectangle on both floors. With [onlyWhole] just that one is tried.
      */
-    private fun sizes(below: PlanFloor, above: PlanFloor, first: Boolean): List<Triple<PlanFloor, PlanFloor, Double>> {
-        val same = listOf(Triple(below, above, 1.0))
-        // The floors under this one were already placed with its size.
-        if (!above.scaleEstimated && !(below.scaleEstimated && first)) return same
+    private fun sizes(below: PlanFloor, above: PlanFloor, first: Boolean, onlyWhole: Boolean = false): List<Sizes> {
+        val same = listOf(Sizes(below, above, 0.0))
         val fixed = Outline.of(below) ?: return same
         val moving = Outline.of(above, fixed.axis) ?: return same
-        return same + changes(fixed, moving).map { ratio ->
-            if (above.scaleEstimated) Triple(below, PlanSize.resized(above, ratio), ratio) else Triple(PlanSize.resized(below, 1 / ratio), above, ratio)
+        val whole = minOf(fixed.size.x / moving.size.x, fixed.size.y / moving.size.y)
+        // Both sizes were given, or the floors under this one were already placed with theirs: only the same plan changes one.
+        if (!above.scaleEstimated && !(below.scaleEstimated && first))
+            return listOf(Sizes(below, PlanSize.resized(above, whole), abs(ln(whole)), SAME_PLAN)) + same
+        fun resized(ratio: Double) = minOf(abs(ln(ratio)), abs(ln(ratio / whole))).let { doubt ->
+            if (above.scaleEstimated) Sizes(below, PlanSize.resized(above, ratio), doubt) else Sizes(PlanSize.resized(below, 1 / ratio), above, doubt)
         }
+        if (onlyWhole) return listOf(resized(whole))
+        return same + changes(fixed, moving, SIZES.start * minOf(1.0, whole)..SIZES.endInclusive * maxOf(1.0, whole)).map(::resized) + resized(whole)
     }
 
     /** Every distance between two walls of one floor could be one between two walls of the other. The most repeated ratios win. */
-    private fun changes(fixed: Outline, moving: Outline): List<Double> {
+    private fun changes(fixed: Outline, moving: Outline, range: ClosedFloatingPointRange<Double>): List<Double> {
         fun distances(lines: List<Line>) = lines.flatMapIndexed { index, a ->
             lines.drop(index + 1).map { b -> abs(a.offset - b.offset) to minOf(a.length, b.length) }
         }.filter { it.first >= FAR_APART }
-        val steps = (ln(SIZES.endInclusive / SIZES.start) / SAME_SIZE).toInt()
+        val steps = (ln(range.endInclusive / range.start) / SAME_SIZE).toInt()
         val votes = DoubleArray(steps)
         val sums = DoubleArray(steps)
         for ((below, above) in listOf(fixed.level to moving.level, fixed.upright to moving.upright)) {
             val real = distances(below)
             for ((size, wall) in distances(above)) for ((distance, other) in real) {
                 val change = ln(distance / size)
-                val step = floor((change - ln(SIZES.start)) / SAME_SIZE).toInt()
+                val step = floor((change - ln(range.start)) / SAME_SIZE).toInt()
                 if (step !in votes.indices) continue
                 // Far walls tell the size better than near ones.
                 val weight = minOf(wall, other) * minOf(size, distance)
@@ -177,6 +236,7 @@ internal object StoreyFit {
         val upright = walls.filter { abs(it.vector.x) < abs(it.vector.y) * STRAIGHT }
             .map { Line((it.start.x + it.end.x) / 2, minOf(it.start.y, it.end.y), maxOf(it.start.y, it.end.y)) }
         val length = (level + upright).sumOf { it.length }
+        val corners = 2 * walls.size
         private val ends = walls.flatMap { listOf(it.start, it.end) }
         private val low = PlanPixel(ends.minOf { it.x }, ends.minOf { it.y })
         private val high = PlanPixel(ends.maxOf { it.x }, ends.maxOf { it.y })

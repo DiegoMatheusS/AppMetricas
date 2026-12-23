@@ -316,6 +316,35 @@ class ArchitectEditorUiTest {
         assertEquals("que só existe quando a planta chega", 2, storage.load().floors.size)
     }
 
+    /** The size of the ground floor was corrected to twice what the app guesses for the photo of the upper one. */
+    @Test fun theSamePlanOnBothFloorsHasTheSizeOfTheWholeHouse() {
+        fun wall(ax: Float, ay: Float, bx: Float, by: Float) = PlanWall(PlanPoint(ax, ay), PlanPoint(bx, by))
+        val image = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val ground = PlanFloor("Térreo", storage.saveImage(image), 1000, 1000, 20.0, PlanPoint(0f, 0f), PlanPoint(1f, 0f),
+            walls = listOf(wall(.2f, .1f, .8f, .1f), wall(.8f, .1f, .8f, .9f), wall(.8f, .9f, .4f, .9f), wall(.4f, .9f, .4f, .5f),
+                wall(.4f, .5f, .2f, .5f), wall(.2f, .5f, .2f, .1f), wall(.4f, .6f, .8f, .6f)))
+        val upper = ground.copy(title = "2º andar", knownMeters = 10.0, scaleEstimated = true)
+        storage.save(ArchitectPlan(listOf(ground, upper), selectedFloor = 1))
+        show()
+        open("Maquete 3D")
+        open("Posição do andar")
+        open("Frente embaixo")
+        screen.node("E no 2º andar, onde fica essa mesma frente? Toque na seta.")
+        open("Frente embaixo")
+        screen.node("2º andar encaixado nas paredes do Térreo. O tamanho veio delas.")
+        fun corners() = storage.load().floors.map { floor -> floor.walls.map { PlanFloorPose.worldMeters(floor, it.start)!! } }
+        fun assertSame(width: Double) = corners().let { (below, above) ->
+            assertEquals(width, below.maxOf { it.first } - below.minOf { it.first }, .01)
+            below.zip(above).forEach { (a, b) -> assertEquals(a.first, b.first, .03); assertEquals(a.second, b.second, .03) }
+        }
+        assertSame(12.0)
+        open("Ajustar o tamanho")
+        screen.type("30")
+        open("Aplicar")
+        screen.node("Tamanho ajustado.")
+        assertSame(18.0)
+    }
+
     @Test fun aClosedRoomShowsItsAreaAndReceivesAName() {
         markScaleAndDrawRoom()
         val area = PlanRooms.find(floor).all.single().areaM2
