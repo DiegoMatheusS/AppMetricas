@@ -5,9 +5,10 @@ import kotlin.math.roundToInt
 
 /**
  * Doors and windows of walls that are painted in black or gray: they are exactly where the paint stops. This is the
- * usual way of drawing a plan, and there the drawing itself is more precise than what the network sees in it.
+ * usual way of drawing a plan, and there the drawing itself is more precise than what the network sees in it. The
+ * photo was made [zoom] times bigger to get here.
  */
-internal class PaintedWalls(private val ink: PlanRaster, private val thickness: Double) {
+internal class PaintedWalls(private val ink: PlanRaster, private val thickness: Double, private val zoom: Double = 1.0) {
     private companion object {
         /** Darkness from which paint is not only a shadow or a texture. */
         const val MIN_PAINT = 60
@@ -31,10 +32,15 @@ internal class PaintedWalls(private val ink: PlanRaster, private val thickness: 
         /** How far the paint can be from where the network saw the middle of the wall, and how much of its middle is looked at. */
         const val ASIDE = .5
         const val CORE = .2
+        const val JOG = .35
         /** Share of a gap that a line has to cover, to be the glass of a window or one leaf of a sliding door. */
         const val WHOLE_LINE = .85
         const val PART_LINE = .3
         const val LINE_INK = 24
+        /** With an arc, to know how wide the doors of this plan are. */
+        const val MIN_DOORS = 3
+        /** How many pixels wider a thin line gets each time that the photo grows by its own size. */
+        const val BLUR = 1.5
     }
 
     private val arcs = DoorArc(ink)
@@ -65,7 +71,48 @@ internal class PaintedWalls(private val ink: PlanRaster, private val thickness: 
                 walls += piece.wall
             }
         }
-        return if (walls.isEmpty()) null else PlanReading(walls, openings, reading.thickness)
+        return if (walls.isEmpty()) null else PlanReading(walls, openings + overPaint(walls, openings), reading.thickness)
+    }
+
+    /**
+     * Doors whose wall was painted without a gap for them: the leaf leaves the wall at a right angle and its arc comes
+     * back to it. They are about as wide as the other doors of the plan, or nobody could tell them from a round table.
+     */
+    private fun overPaint(walls: List<PixelSegment>, openings: List<FoundOpening>): List<FoundOpening> {
+        val usual = openings.filter { it.swing?.leaf == DoorLeaf.SINGLE }.mapNotNull { it.leaf }.sorted()
+        if (usual.size < MIN_DOORS) return emptyList()
+        val width = usual[usual.size / 2]
+        val hinges = openings.flatMap { found -> walls[found.wall].let { wall ->
+            val direction = wall.vector.unit() ?: return@let emptyList()
+            listOf(wall.start + direction * found.start, wall.start + direction * found.end)
+        } }
+        val result = mutableListOf<FoundOpening>()
+        for ((index, wall) in walls.withIndex()) {
+            val direction = wall.vector.unit() ?: continue
+            val length = wall.vector.length
+            val line = aligned(wall)
+            for (place in 0..length.toInt()) for (toTheRight in listOf(true, false)) for (way in listOf(1, -1)) {
+                val hinge = line.start + direction * place.toDouble()
+                val aside = direction.normal() * if (toTheRight) 1.0 else -1.0
+                val size = leaf(hinge, aside, width) ?: continue
+                val ends = listOf(place.toDouble(), place + way * size).sorted()
+                if (ends[0] < -thickness || ends[1] > length + thickness) continue
+                // The arc of a door of the wall that arrives here looks the same from this one.
+                if (hinges.any { (it - hinge).length < thickness * 2 }) continue
+                if ((openings + result).any { it.wall == index && it.start < ends[1] && it.end > ends[0] }) continue
+                val arc = arcs.findOver(hinge, hinge + direction * (way * size), toTheRight == (way > 0), thickness) ?: continue
+                result += FoundOpening(index, ends[0].coerceAtLeast(0.0), ends[1].coerceAtMost(length), OpeningType.DOOR,
+                    DoorSwing(way > 0, toTheRight), arc.leaf)
+            }
+        }
+        return result
+    }
+
+    /** How long the line is that leaves the wall at [hinge], when it is like the leaf of a door [width] wide. */
+    private fun leaf(hinge: PlanPixel, aside: PlanPixel, width: Double): Double? {
+        var end = thickness.toInt()
+        while (end < width * 1.5 && (hinge + aside * end.toDouble()).let { ink[it.x.roundToInt(), it.y.roundToInt()] } >= LINE_INK) end++
+        return end.toDouble().takeIf { it > width * .75 && it < width * 1.25 }
     }
 
     /** The whole of a wall that was only partly seen: it goes on while there is paint. */
@@ -90,9 +137,12 @@ internal class PaintedWalls(private val ink: PlanRaster, private val thickness: 
         for (wall in walls.sortedByDescending { it.vector.length }) {
             val index = result.indexOfFirst { other ->
                 val direction = other.vector.unit() ?: return@indexOfFirst false
-                val line = PixelLine(other.start, direction)
-                abs(wall.vector.dot(direction)) > wall.vector.length * .995 && listOf(wall.start, wall.end).all { abs(direction.cross(it - line.origin)) < thickness * SAME_LINE } &&
-                    listOf(wall.start, wall.end).map { (it - other.start).dot(direction) }.let { it.min() < other.vector.length + 1 && it.max() > -1 }
+                val ends = listOf(wall.start, wall.end).map { it - other.start }
+                val places = ends.map { it.dot(direction) }
+                val shared = minOf(places.max(), other.vector.length) - maxOf(places.min(), 0.0)
+                // Two walls that only touch can be out of line, and then a single one would miss the paint of both.
+                val aside = thickness * if (shared > thickness) SAME_LINE else CORE
+                abs(wall.vector.dot(direction)) > wall.vector.length * .995 && ends.all { abs(direction.cross(it)) < aside } && shared > -1
             }
             if (index < 0) { result += wall; continue }
             val other = result[index]
@@ -127,7 +177,10 @@ internal class PaintedWalls(private val ink: PlanRaster, private val thickness: 
         val line = aligned(wall)
         val reach = thickness * REACH
         val from = (-reach).toInt()
-        val fill = (from..(length + reach).toInt()).map { filled(line, it.toDouble(), direction) / paint }
+        // Two walls a little out of line were seen as one, so the paint of each is looked for beside the line of both.
+        val jog = (thickness * JOG).roundToInt()
+        val beside = (-jog..jog).map { step -> (direction.normal() * step.toDouble()).let { PixelSegment(line.start + it, line.end + it) } }
+        val fill = (from..(length + reach).toInt()).map { place -> beside.maxOf { filled(it, place.toDouble(), direction) } / paint }
         val inside = fill.subList(-from, (-from + length.toInt() + 1).coerceAtMost(fill.size))
         if (inside.count { it >= WALL } < inside.size * PAINTED) return null
         val runs = runs(fill).map { (start, end) -> start + from..end + from }.filter { run ->
@@ -204,7 +257,8 @@ internal class PaintedWalls(private val ink: PlanRaster, private val thickness: 
         val opinion = seen.groupBy { it.type }.maxByOrNull { (_, same) -> same.sumOf { it.width } }?.key
         val whole = lines.indices.count { lines[it] >= WHOLE_LINE && (it == 0 || lines[it - 1] < WHOLE_LINE) }
         val type = when {
-            whole >= 2 || lines.count { it >= WHOLE_LINE } > thickness / 2 -> OpeningType.WINDOW
+            whole == 2 && opinion == OpeningType.DOOR -> OpeningType.DOOR
+            whole >= 2 || lines.count { it >= WHOLE_LINE } - BLUR * (zoom - 1) > thickness / 2 -> OpeningType.WINDOW
             // The leaves of a sliding door.
             lines.any { it >= PART_LINE && it < WHOLE_LINE } -> OpeningType.DOOR
             // Nothing, or one line from side to side, which is only the edge of the floor.

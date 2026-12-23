@@ -82,7 +82,7 @@ internal class PlanTextReader(finder: ByteArray, reader: ByteArray, characters: 
     private class Line(val text: String, val box: Rect, val sureness: Double)
 
     /**
-     * Texts of [photo], a gray picture, straight or a quarter turned to the left. The small ones need a big copy of
+     * Texts of [photo], a gray picture, straight or a quarter turned to either side. The small ones need a big copy of
      * the photo, where the big ones are easily broken in pieces, so both sizes are read and the clearest answer stays.
      */
     fun read(photo: Mat): List<PlanText> = MatScope().use { scope ->
@@ -107,7 +107,14 @@ internal class PlanTextReader(finder: ByteArray, reader: ByteArray, characters: 
 
     private fun lines(gray: Mat, wanted: (Rect) -> Boolean): List<Line> = MatScope().use { scope ->
         boxes(gray).filter(wanted).filter { maxOf(it.width, it.height) <= minOf(it.width, it.height) * LONGEST }
-            .mapNotNull { read(straight(scope, gray, it), it) } + circled(gray, wanted)
+            .mapNotNull { line(scope, gray, it) } + circled(gray, wanted)
+    }
+
+    /** Nearly always a text that goes up. The ones that go down make no sense until they are turned to the other side. */
+    private fun line(scope: MatScope, gray: Mat, box: Rect): Line? {
+        val usual = read(straight(scope, gray, box), box)
+        if (!box.isUpward() || usual != null && usual.sureness >= usual.text.length * CLEAR) return usual
+        return listOfNotNull(usual, read(straight(scope, gray, box, Core.ROTATE_90_COUNTERCLOCKWISE), box)).maxByOrNull { it.sureness }
     }
 
     /**
@@ -200,9 +207,9 @@ internal class PlanTextReader(finder: ByteArray, reader: ByteArray, characters: 
     private fun Rect.middle() = Point(x + width / 2.0, y + height / 2.0)
 
     /** The line of text in the height that the reader expects, with blank paper after it. */
-    private fun straight(scope: MatScope, gray: Mat, box: Rect): Mat {
+    private fun straight(scope: MatScope, gray: Mat, box: Rect, turn: Int = Core.ROTATE_90_CLOCKWISE): Mat {
         val part = scope.own(gray.submat(box))
-        val turned = if (!box.isUpward()) part else scope.own(Mat()).also { Core.rotate(part, it, Core.ROTATE_90_CLOCKWISE) }
+        val turned = if (!box.isUpward()) part else scope.own(Mat()).also { Core.rotate(part, it, turn) }
         val width = (HEIGHT * turned.cols() / turned.rows().toDouble()).roundToInt().coerceIn(1, WIDTH)
         val sized = scope.own(Mat())
         Imgproc.resize(turned, sized, Size(width.toDouble(), HEIGHT.toDouble()), 0.0, 0.0,
