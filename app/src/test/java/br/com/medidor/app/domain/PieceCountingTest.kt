@@ -108,6 +108,18 @@ class PieceCountingTest {
         assertEquals(2, counting.counted().size)
     }
 
+    @Test fun aGroupSeenAtFirstDoesNotHideThePieces() {
+        val pair = listOf(box(20.0, 20.0, 18.0, 40.0), box(42.0, 20.0, 18.0, 40.0))
+        count(pair)
+        val group = box(20.0, 20.0, 40.0, 40.0)
+        counting.update(listOf(group), ++search, complete = false)
+        assertEquals(pair, counting.counted())
+        assertTrue(counting.unsettled)
+        counting.update(listOf(group), search, complete = true)
+        assertEquals(listOf(group), counting.counted())
+        assertFalse(counting.unsettled)
+    }
+
     @Test fun aSearchMayChangeItsMindAboutWhatItFound() {
         val whole = box(20.0, 20.0, 40.0, 40.0)
         counting.update(listOf(box(20.0, 20.0, 18.0, 40.0), box(42.0, 20.0, 18.0, 40.0)), 1, complete = false)

@@ -156,7 +156,7 @@ internal class PieceCountAnalyzer(context: Context, private val show: (Result<Pi
         overview = found.overview
         // The number is right when looking more does not change it.
         if (found.overview) {
-            if (found.complete || foundBefore == found.pieces.size) confirmed = counting.counted().size
+            if (found.complete || foundBefore == found.pieces.size && !counting.unsettled) confirmed = counting.counted().size
             foundBefore = found.pieces.size
         }
         report()

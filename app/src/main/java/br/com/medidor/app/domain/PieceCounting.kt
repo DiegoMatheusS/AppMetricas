@@ -15,6 +15,8 @@ internal class PieceCounting {
         /** How far a piece may go between two pictures, and how much it may change, relative to its size. */
         const val REACH = .5
         const val RESIZED = 1.25
+        /** What has inside it two pieces smaller than this part of it is a group. */
+        const val PART = .7
         /** Pieces of the same kind, nearer or farther from the camera. */
         const val SAME_SIZE = 1.35
     }
@@ -24,6 +26,9 @@ internal class PieceCounting {
 
     private var known = emptyList<Known>()
     private var nextId = 0
+    /** The last search did not say yet what happened to all the pieces found before it. */
+    var unsettled = false
+        private set
     /** The chosen piece as it was when the person touched it. */
     var sample: Piece? = null
         private set
@@ -46,24 +51,31 @@ internal class PieceCounting {
     }
 
     /** The camera went somewhere else; the chosen piece is still the same. */
-    fun forget() { known = emptyList() }
+    fun forget() {
+        known = emptyList()
+        unsettled = false
+    }
 
     /**
      * Takes the pieces [found] until now by a [search]. When it is [complete], what it did not find
-     * is gone; before that, the pieces of the search before it stay.
+     * is gone; before that, the pieces of the search before it stay, and a group is not taken for a piece.
      */
     fun update(found: List<Piece>, search: Int, complete: Boolean = true) {
         val before = known.toMutableList()
-        val now = found.sortedBy { it.center.y }.map { piece ->
+        val sure = if (complete) found else found.filter { piece ->
+            known.count { it.search != search && it.piece.area < piece.area * PART && piece.contains(it.piece.center) } < 2
+        }
+        val now = sure.sortedBy { it.center.y }.map { piece ->
             val same = before.filter { piece.center.distanceTo(it.piece.center) <= it.piece.size * REACH && similarSize(piece.size, it.piece.size, RESIZED) }
                 .minByOrNull { piece.center.distanceTo(it.piece.center) }
             before.remove(same)
             Known(same?.id ?: nextId++, piece, search)
         }
         val waiting = if (complete) emptyList() else before.filter { old ->
-            old.search != search && found.none { it.contains(old.piece.center) || old.piece.contains(it.center) }
+            old.search != search && sure.none { it.contains(old.piece.center) || old.piece.contains(it.center) }
         }
         known = (now + waiting).sortedBy { it.id }
+        unsettled = waiting.isNotEmpty() || sure.size < found.size
     }
 
     /** The camera moved over a picture of this size. Pieces that left it do not count. */
