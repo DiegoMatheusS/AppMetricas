@@ -43,6 +43,7 @@ import br.com.medidor.app.domain.MeasurementLabelLayout
 import br.com.medidor.app.domain.MeasurementPointSize
 import br.com.medidor.app.domain.ReferenceSheet
 import br.com.medidor.app.domain.TankShape
+import br.com.medidor.app.domain.ViewLens
 import br.com.medidor.app.domain.CameraViewportMapping
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.CameraConfig
@@ -86,6 +87,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private lateinit var undo: Button
     private lateinit var discard: ImageButton
     private lateinit var mark: Button
+    private lateinit var zoom: Button
     private lateinit var pin: Button
     private var pinned = false
     private lateinit var automatic: Button
@@ -132,7 +134,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
         pointPreferences = MeasurementPreferences(applicationContext)
         overlay = ArMeasurementOverlay(this, ::updateControls, onMove = { index,x,y ->
             if (running && !saved) cameraTouch(x,y)?.let { renderer.requestMove(index,it.first,it.second) }
-        }) { x, y ->
+        }, onMoveEnd = { renderer.endMove() }) { x, y ->
             if (running && !saved) when (inputMode) {
                 InputMode.OBJECT -> cameraTouch(x,y)?.let { renderer.requestSelection(it.first,it.second) }
                 InputMode.POINTS -> markHintUntil = SystemClock.uptimeMillis() + 2500
@@ -145,6 +147,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
         )
         inputMode = if (intent.getBooleanExtra(EXTRA_AUTOMATIC,true)) InputMode.AUTOMATIC else InputMode.POINTS
         renderer.setAutomatic(inputMode != InputMode.POINTS)
+        renderer.aimZoom = runCatching { pointPreferences.aimZoom }.getOrDefault(renderer.aimZoom)
         surface = GLSurfaceView(this).apply {
             setEGLContextClientVersion(2)
             setPreserveEGLContextOnPause(true)
@@ -170,11 +173,33 @@ internal class ArMeasurementActivity : ComponentActivity() {
             visibility = View.GONE
             setOnClickListener { measureAnother() }
         }
+        zoom = Button(this).apply {
+            isAllCaps = false
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            minWidth = 0; minHeight = 0
+            setPadding(0, 0, 0, 0)
+            setTextColor(LIME)
+            stateListAnimator = null
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(INK)
+                setStroke(dp(2), LIME)
+            }
+            visibility = View.GONE
+            setOnClickListener {
+                renderer.aimZoom = renderer.aimZoom.next()
+                runCatching { pointPreferences.aimZoom = renderer.aimZoom }
+                showZoom()
+            }
+        }
+        showZoom()
         val cameraFrame = FrameLayout(this).apply {
             contentDescription = "Visor livre da câmera"
             clipChildren = true
             addView(surface, FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
             addView(this@ArMeasurementActivity.overlay, FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
+            addView(zoom, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(12), dp(12)) })
             addView(discard, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(12), dp(12), 0) })
         }
         root.addView(cameraFrame,LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
@@ -296,8 +321,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
                             "Tamanho do ponto" -> choosePointSize()
                             "Refazer medição" -> startOver()
                             else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle(if (tankShape == null) "Medição automática" else "Medir o tanque")
-                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. O app marca as pontas do objeto e liga com retas, que ficam presas nele enquanto a câmera se move. Em branco, a medida ainda não é conhecida; quando ela firma, as linhas ficam verdes, os centímetros aparecem e a medida se fixa sozinha, sem congelar a câmera. Fixar prende a medida na tela: ela continua ali ao mover a câmera, mesmo com o objeto fora da imagem, até você tocar em Soltar. Salvar guarda no histórico. Arraste uma ponta para corrigir. O X no canto tira a medida e o app já procura outro objeto; em Auto isso também acontece quando o objeto medido sai da tela, se a medida não estiver fixada. Objeto mede o que você tocar. Em Pontos, mire com a cruz no centro e toque em Marcar: a medida acompanha a mira, e Voltar retira o último ponto. Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano.\n\n${edges?.summary.orEmpty()}"
-                                    else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro e toque em Marcar; Voltar retira o último ponto. O valor depois de ± é uma margem aproximada.\n\nVocê também pode voltar e digitar as dimensões.")
+                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. O app marca as pontas do objeto e liga com retas, que ficam presas nele enquanto a câmera se move. Em branco, a medida ainda não é conhecida; quando ela firma, as linhas ficam verdes, os centímetros aparecem e a medida se fixa sozinha, sem congelar a câmera. Fixar prende a medida na tela: ela continua ali ao mover a câmera, mesmo com o objeto fora da imagem, até você tocar em Soltar. Salvar guarda no histórico. Arraste uma ponta para corrigir. O X no canto tira a medida e o app já procura outro objeto; em Auto isso também acontece quando o objeto medido sai da tela, se a medida não estiver fixada. Objeto mede o que você tocar. Em Pontos, mire com a cruz no centro e toque em Marcar: a lupa amplia o lugar sob a mira, o botão redondo muda o zoom (3×, 6× ou sem zoom), a medida acompanha a mira, e Voltar retira o último ponto. Ao arrastar uma ponta, a lupa aparece ao lado do dedo. Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano.\n\n${edges?.summary.orEmpty()}"
+                                    else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro, ampliada pela lupa, e toque em Marcar; Voltar retira o último ponto. O valor depois de ± é uma margem aproximada.\n\nVocê também pode voltar e digitar as dimensões.")
                                 .setPositiveButton("Entendi",null).show()
                         }
                     }.show()
@@ -477,6 +502,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
         if (suggestReference.visibility != suggestion) suggestReference.visibility = suggestion
         val marking = inputMode == InputMode.POINTS && frame.aim != null
         showMain(mark, marking, enabled = !saved, primary = true)
+        val zoomable = if (marking) View.VISIBLE else View.GONE
+        if (zoom.visibility != zoomable) zoom.visibility = zoomable
         // The value appears by itself; this button keeps it on the screen until it is released.
         pinned = frame.pinned
         val pinText = if (pinned) "Soltar" else "Fixar"
@@ -526,6 +553,11 @@ internal class ArMeasurementActivity : ComponentActivity() {
         val text = if (away == null) NO_DISTANCE
             else "Distância do celular: ${if (away < 1) "${arWhole.format(away * 100)} cm" else "${arNumber.format(away)} m"}"
         if (distance.text != text) distance.text = text
+    }
+
+    private fun showZoom() {
+        zoom.text = renderer.aimZoom.label
+        zoom.contentDescription = "Zoom da mira: ${renderer.aimZoom.label}. Toque para mudar"
     }
 
     private fun mainAction(row: LinearLayout, text: String, description: String, weight: Float) = Button(this).apply {
@@ -706,6 +738,7 @@ private class ArMeasurementOverlay(
     context: Context,
     private val updateControls: (ArMeasurementFrame) -> Unit,
     private val onMove: (Int, Float, Float) -> Unit,
+    private val onMoveEnd: () -> Unit,
     onTouch: (x: Float, y: Float) -> Unit
 ) : View(context) {
     var cameraView: View? = null
@@ -728,6 +761,7 @@ private class ArMeasurementOverlay(
         style = Paint.Style.STROKE; strokeWidth = 3 * density; color = Color.rgb(125, 211, 252)
     }
     private val aimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2 * density }
+    private val aimDot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val aimBacking = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 5 * density; color = Color.argb(150, 20, 37, 31)
     }
@@ -764,7 +798,10 @@ private class ArMeasurementOverlay(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val handled = gestures.onTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) dragged = null
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            if (dragged != null) onMoveEnd()
+            dragged = null
+        }
         return handled
     }
     override fun performClick() = super.performClick()
@@ -794,26 +831,71 @@ private class ArMeasurementOverlay(
             ObjectSelectionEffect.draw(canvas,selection,RectF(0f,0f,width.toFloat(),height.toFloat()),progress,density)
             if (progress < 1) postInvalidateOnAnimation()
         }
-        val recognized = current.pendingOutline.mapNotNull(::map)
-        drawClosed(canvas, recognized, pending)
-        if (points.isEmpty()) for (corner in recognized) drawPoint(canvas, corner, pendingPoint)
-        drawClosed(canvas, current.referenceOutline.mapNotNull(::map), referencePaint)
-        val visible = points.filterNotNull()
+        val shapes = Shapes(current, points, current.pendingOutline.mapNotNull(::map),
+            current.referenceOutline.mapNotNull(::map), current.aim?.let(::map))
+        val lens = current.lens?.let { lens ->
+            val center = map(PointF(lens.x, lens.y))
+            val source = map(PointF(lens.sourceX, lens.sourceY))
+            if (center == null || source == null) null
+            else ViewLens(source.x, source.y, center.x, center.y, lens.radius * camera.width / current.viewportWidth, lens.zoom)
+        }
+        if (lens == null) drawShapes(canvas, shapes, 1f) else drawThroughLens(canvas, shapes, lens)
+        drawCaptions(canvas, current, points, points.filterNotNull(), shapes.aim, lens)
+    }
+
+    /** What is drawn over the camera image, in pixels of this view. */
+    private class Shapes(val frame: ArMeasurementFrame, val points: List<PointF?>, val pending: List<PointF>,
+        val reference: List<PointF>, val aim: PointF?)
+
+    /** Inside the lens the drawing is enlarged together with the image, so it stays on the same things. */
+    private fun drawThroughLens(canvas: Canvas, shapes: Shapes, lens: ViewLens) {
+        outline.rewind()
+        outline.addCircle(lens.x, lens.y, lens.radius, Path.Direction.CW)
+        val circle = Path(outline)
+        canvas.save()
+        canvas.clipOutPath(circle)
+        drawShapes(canvas, shapes, 1f)
+        canvas.restore()
+        canvas.save()
+        canvas.clipPath(circle)
+        canvas.translate(lens.x, lens.y)
+        canvas.scale(lens.zoom, lens.zoom)
+        canvas.translate(-lens.sourceX, -lens.sourceY)
+        drawShapes(canvas, shapes, lens.zoom)
+        canvas.restore()
+        aimPaint.color = if (shapes.aim == null || shapes.frame.aimOnSurface) lime else Color.WHITE
+        canvas.drawCircle(lens.x, lens.y, lens.radius, aimBacking)
+        canvas.drawCircle(lens.x, lens.y, lens.radius, aimPaint)
+        // The middle stays open: that is the exact place of the point.
+        for (paint in listOf(aimBacking, aimPaint)) for ((x, y) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1))
+            canvas.drawLine(lens.x + x * 5 * density, lens.y + y * 5 * density,
+                lens.x + x * 18 * density, lens.y + y * 18 * density, paint)
+        canvas.drawCircle(lens.x, lens.y, 1.5f * density, aimDot.apply { color = aimPaint.color })
+    }
+
+    /** [enlarged]: scale of the canvas, so lines and points keep their thickness on the screen. */
+    private fun drawShapes(canvas: Canvas, shapes: Shapes, enlarged: Float) {
+        val current = shapes.frame
+        val points = shapes.points
+        line.strokeWidth = 3 * density / enlarged
+        pending.strokeWidth = 2.5f * density / enlarged
+        referencePaint.strokeWidth = 3 * density / enlarged
+        drawClosed(canvas, shapes.pending, pending)
+        if (points.isEmpty()) for (corner in shapes.pending) drawPoint(canvas, corner, pendingPoint, enlarged)
+        drawClosed(canvas, shapes.reference, referencePaint)
         current.sides.indices.forEach { index ->
             val start = points[index] ?: return@forEach
             val end = points[(index + 1) % points.size] ?: return@forEach
             canvas.drawLine(start.x, start.y, end.x, end.y, line)
         }
-        for (point in visible) drawPoint(canvas, point, line)
-        val aim = current.aim?.let(::map)
-        if (aim != null) drawAim(canvas, aim, current, points.lastOrNull())
-        drawCaptions(canvas, current, points, visible, aim)
+        for (point in points) if (point != null) drawPoint(canvas, point, line, enlarged)
+        if (shapes.aim != null) drawAim(canvas, shapes.aim, current, points.lastOrNull())
     }
 
-    private fun drawPoint(canvas: Canvas, point: PointF, paint: Paint) {
+    private fun drawPoint(canvas: Canvas, point: PointF, paint: Paint, enlarged: Float) {
         val radius = pointSize.radiusDp * density
-        canvas.drawCircle(point.x, point.y, radius + 2 * density, backing)
-        canvas.drawCircle(point.x, point.y, radius, paint)
+        canvas.drawCircle(point.x, point.y, (radius + 2 * density) / enlarged, backing)
+        canvas.drawCircle(point.x, point.y, radius / enlarged, paint)
     }
 
     /**
@@ -828,9 +910,10 @@ private class ArMeasurementOverlay(
         canvas.drawPath(outline, paint)
     }
 
-    /** Crosshair of the Pontos mode, with a live line from the last marked point. */
+    /** Crosshair of the Pontos mode, unless the lens already has one, and a live line from the last point. */
     private fun drawAim(canvas: Canvas, aim: PointF, current: ArMeasurementFrame, last: PointF?) {
         if (last != null && current.aimLength != null) canvas.drawLine(last.x, last.y, aim.x, aim.y, line)
+        if (current.lens != null) return
         for (paint in listOf(aimBacking, aimPaint)) {
             aimPaint.color = if (current.aimOnSurface) lime else Color.WHITE
             canvas.drawCircle(aim.x, aim.y, 16 * density, paint)
@@ -841,7 +924,7 @@ private class ArMeasurementOverlay(
 
     /** Captions are drawn last and kept apart, so points and other values never cover them. */
     private fun drawCaptions(canvas: Canvas, current: ArMeasurementFrame, points: List<PointF?>,
-                             visible: List<PointF>, aim: PointF?) {
+                             visible: List<PointF>, aim: PointF?, lens: ViewLens?) {
         if (visible.isEmpty()) return
         val centerX = visible.map { it.x }.average().toFloat()
         val centerY = visible.map { it.y }.average().toFloat()
@@ -852,6 +935,10 @@ private class ArMeasurementOverlay(
             labels += MeasurementLabelLayout.Label(x, y, label.measureText(text) / 2 + 6 * density,
                 label.textSize * .7f, outX, outY)
         }
+        if (lens != null) {
+            texts += "" // Nothing is written over the lens.
+            labels += MeasurementLabelLayout.Label(lens.x, lens.y, lens.radius, lens.radius)
+        }
         current.sides.forEachIndexed { index, meters ->
             val start = points[index] ?: return@forEachIndexed
             val end = points[(index + 1) % points.size] ?: return@forEachIndexed
@@ -861,11 +948,13 @@ private class ArMeasurementOverlay(
         }
         val last = points.lastOrNull()
         if (aim != null && last != null) current.aimLength?.let {
-            add(formatArLength(it), (last.x + aim.x) / 2, (last.y + aim.y) / 2, 0f, -1f)
+            if (lens == null) add(formatArLength(it), (last.x + aim.x) / 2, (last.y + aim.y) / 2, 0f, -1f)
+            // Always in the same place while aiming: the eyes are on the lens.
+            else add(formatArLength(it), lens.x, lens.y + lens.radius + label.textSize * 1.2f, 0f, 1f)
         }
         if (current.area != null && visible.size >= 3) add(formatArArea(current.area), centerX, centerY, 0f, 0f)
         MeasurementLabelLayout.place(labels, width.toFloat(), height.toFloat(), 3 * density).forEachIndexed { index, center ->
-            val (x, y) = center ?: return@forEachIndexed
+            val (x, y) = center?.takeIf { texts[index].isNotEmpty() } ?: return@forEachIndexed
             val size = labels[index]
             canvas.drawRoundRect(x - size.halfWidth, y - size.halfHeight, x + size.halfWidth, y + size.halfHeight,
                 5 * density, 5 * density, backing)
