@@ -25,4 +25,11 @@ class MeasurementLabelLayoutTest {
     @Test fun captionsOfSidesOutsideTheScreenAreHidden() {
         assertNull(MeasurementLabelLayout.place(listOf(label(-5f, 100f)), 400f, 400f, 4f).single())
     }
+
+    @Test fun fewerStepsHideACaptionInsteadOfTakingItFarAway() {
+        val same = List(12) { label(200f, 200f) }
+        fun shown(steps: Int) = MeasurementLabelLayout.place(same, 400f, 400f, 4f, steps).filterNotNull()
+        assertTrue(shown(1).size < shown(5).size)
+        for ((x, y) in shown(1)) assertTrue(abs(x - 200f) <= 84f && abs(y - 200f) <= 28f)
+    }
 }

@@ -30,6 +30,8 @@ internal class ArEdgeWorker(context: Context) : Closeable {
     /** False while the model is loading and on phones that cannot run it well. */
     @Volatile var ready = false
         private set
+    @Volatile var loading = true
+        private set
     @Volatile var busy = false
         private set
     /** For the help of the screen: how the edges are being found on this phone. */
@@ -45,6 +47,7 @@ internal class ArEdgeWorker(context: Context) : Closeable {
                 imageMillis = timed(opened::warmUp)
                 ready = imageMillis <= SLOWEST_MILLIS
             }
+            loading = false
         }
     }
 

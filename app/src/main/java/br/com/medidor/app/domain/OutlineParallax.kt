@@ -1,7 +1,6 @@
 package br.com.medidor.app.domain
 
 import kotlin.math.abs
-import kotlin.math.acos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -167,15 +166,4 @@ internal class OutlineParallax {
     }
 
     private fun miss(point: Point3d, eye: Point3d, ray: Point3d) = unit(minus(point, eye))?.let { angle(it, ray) } ?: 1.0
-}
-
-private fun plus(a: Point3d, b: Point3d) = Point3d(a.x + b.x, a.y + b.y, a.z + b.z)
-private fun minus(a: Point3d, b: Point3d) = Point3d(a.x - b.x, a.y - b.y, a.z - b.z)
-private fun times(a: Point3d, k: Double) = Point3d(a.x * k, a.y * k, a.z * k)
-private fun dot(a: Point3d, b: Point3d) = a.x * b.x + a.y * b.y + a.z * b.z
-private fun cross(a: Point3d, b: Point3d) = Point3d(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
-private fun angle(a: Point3d, b: Point3d) = acos(dot(a, b).coerceIn(-1.0, 1.0))
-private fun unit(a: Point3d): Point3d? {
-    val size = sqrt(dot(a, a))
-    return if (size.isFinite() && size > 1e-9) times(a, 1 / size) else null
 }

@@ -10,6 +10,16 @@
   https://storage.googleapis.com/mediapipe-assets/Model%20Card%20MagicTouch.pdf
 - **Entrada:** 512 × 512 × 4 (vermelho, verde, azul e o ponto tocado, de 0 a 1). **Saída:** 512 × 512, de 0 a 1.
 
+## straight_lines.tflite
+
+- **O que faz:** acha as linhas retas de uma imagem, como as arestas de uma caixa e os rejuntes de um piso.
+- **Origem:** M-LSD-tiny 512 (NAVER Corp.), arquivo `tflite_models/M-LSD_512_tiny_fp16.tflite` de
+  https://github.com/navervision/mlsd, versão 453cafa09467d0272760578d35c1fda38e8895a5, sem alterações.
+- **SHA-256:** e869f90601ffa263f21ac47e09ff0d65dc936d1aeb47126b8499d5504adfb100
+- **Licença:** Apache License 2.0 ([texto](LICENSE-Apache-2.0.txt)), Copyright 2021-present NAVER Corp.
+- **Entrada:** 512 × 512 × 4 (vermelho, verde e azul, de 0 a 255, e um valor sempre 1). **Saídas:** o meio de até 200
+  linhas em uma grade de 256 × 256, a certeza de cada uma e, para cada ponto da grade, onde ficam as duas pontas.
+
 ## floor_plan.tflite
 
 - **O que faz:** em uma planta baixa em tons de cinza, diz quais pontos são parede, porta e janela.
