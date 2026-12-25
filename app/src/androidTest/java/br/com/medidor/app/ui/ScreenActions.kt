@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 
 /** Finds controls by what the person sees and touches the screen with real motion events. */
@@ -33,6 +34,12 @@ internal class ScreenActions {
         val found = find(text)
         assertNotNull("Controle esperado: $text", found)
         return found!!.apply { refresh() }
+    }
+
+    fun gone(text: String, seconds: Int = 10) {
+        val deadline = SystemClock.elapsedRealtime() + seconds * 1000
+        while (find(text) != null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100)
+        assertNull("Ainda na tela: $text", find(text))
     }
 
     fun bounds(text: String) = Rect().also { node(text).getBoundsInScreen(it) }
