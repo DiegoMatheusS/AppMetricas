@@ -80,6 +80,16 @@ internal object ContourEdgeRefinement {
         return (point.first + dx * offset) to (point.second + dy * offset)
     }
 
+    /** The same for one straight edge from [a] to [b]; null when there is no clear straight step near it. */
+    fun refineEdge(
+        a: Pair<Double, Double>, b: Pair<Double, Double>, width: Int, height: Int, searchRadius: Double,
+        luma: (x: Int, y: Int) -> Int
+    ): Pair<Pair<Double, Double>, Pair<Double, Double>>? {
+        val line = fitSide(a, b, width, height, searchRadius, luma) ?: return null
+        val length = hypot(b.first - a.first, b.second - a.second)
+        return (line.x to line.y) to (line.x + line.dx * length to line.y + line.dy * length)
+    }
+
     private fun side(a: Pair<Double, Double>, b: Pair<Double, Double>): Line? {
         val length = hypot(b.first - a.first, b.second - a.second)
         if (length < 1e-6) return null

@@ -47,6 +47,26 @@ internal class ArCameraView(
         val y = (1 - clip[1] / w) * height / 2
         return if (x.isFinite() && y.isFinite()) PointF(x, y) else null
     }
+
+    /** The part of a line that is in front of the camera, in the view; its ends may be outside the borders. */
+    fun project(a: Point3d, b: Point3d): Pair<PointF, PointF>? {
+        val nearA = ahead(a)
+        val nearB = ahead(b)
+        if (nearA < NEAREST && nearB < NEAREST) return null
+        fun cut(from: Point3d, to: Point3d, near: Double, far: Double): Point3d {
+            if (near >= NEAREST) return from
+            val part = (NEAREST - near) / (far - near)
+            return Point3d(from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part, from.z + (to.z - from.z) * part)
+        }
+        return (project(cut(a, b, nearA, nearB)) ?: return null) to (project(cut(b, a, nearB, nearA)) ?: return null)
+    }
+
+    private fun ahead(point: Point3d) =
+        (point.x - eye.x) * forward.x + (point.y - eye.y) * forward.y + (point.z - eye.z) * forward.z
+
+    private companion object {
+        const val NEAREST = .06
+    }
 }
 
 /** Camera image kept with the place it was taken from. */
@@ -63,6 +83,17 @@ internal class ArSnapshot(frame: Frame, image: Image, val view: ArCameraView) {
         val down = (y / picture.height).toFloat()
         PointF(corners[0] + (corners[2] - corners[0]) * right + (corners[4] - corners[0]) * down,
             corners[1] + (corners[3] - corners[1]) * right + (corners[5] - corners[1]) * down)
+    }
+
+    fun toImage(point: PointF): Pair<Double, Double> {
+        val rightX = (corners[2] - corners[0]).toDouble()
+        val rightY = (corners[3] - corners[1]).toDouble()
+        val downX = (corners[4] - corners[0]).toDouble()
+        val downY = (corners[5] - corners[1]).toDouble()
+        val x = (point.x - corners[0]).toDouble()
+        val y = (point.y - corners[1]).toDouble()
+        val size = rightX * downY - rightY * downX
+        return (x * downY - y * downX) / size * picture.width to (rightX * y - rightY * x) / size * picture.height
     }
 
     private fun copy(plane: Image.Plane): YuvPicture.Plane {

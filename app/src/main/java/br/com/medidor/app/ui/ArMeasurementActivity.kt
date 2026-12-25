@@ -78,6 +78,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private lateinit var renderer: ArMeasurementRenderer
     /** Tanks have curved edges and are found by their contour. */
     private var edges: ArEdgeWorker? = null
+    /** Finds every straight edge in view, for the ruler. */
+    private var lines: ArLineWorker? = null
     private lateinit var overlay: ArMeasurementOverlay
     private lateinit var status: TextView
     private lateinit var distance: TextView
@@ -136,14 +138,14 @@ internal class ArMeasurementActivity : ComponentActivity() {
             if (running && !saved) cameraTouch(x,y)?.let { renderer.requestMove(index,it.first,it.second) }
         }, onMoveEnd = { renderer.endMove() }) { x, y ->
             if (running && !saved) when (inputMode) {
-                InputMode.OBJECT -> cameraTouch(x,y)?.let { renderer.requestSelection(it.first,it.second) }
+                InputMode.OBJECT, InputMode.AUTOMATIC -> if (tankShape == null || inputMode == InputMode.OBJECT) cameraTouch(x,y)?.let { renderer.requestSelection(it.first,it.second) }
                 InputMode.POINTS -> markHintUntil = SystemClock.uptimeMillis() + 2500
-                InputMode.AUTOMATIC -> Unit
             }
         }
         edges = if (tankShape == null) ArEdgeWorker(applicationContext) else null
+        lines = if (tankShape == null && !areaMode) ArLineWorker(applicationContext) else null
         renderer = ArMeasurementRenderer(
-            { display?.rotation ?: Surface.ROTATION_0 }, areaMode, tankShape, dimensions, edges, overlay::publish
+            { display?.rotation ?: Surface.ROTATION_0 }, areaMode, tankShape, dimensions, edges, lines?.let(::ArEdgeScan), overlay::publish
         )
         inputMode = if (intent.getBooleanExtra(EXTRA_AUTOMATIC,true)) InputMode.AUTOMATIC else InputMode.POINTS
         renderer.setAutomatic(inputMode != InputMode.POINTS)
@@ -235,6 +237,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
             addView(result)
             status = label(13f).apply {
                 text = "Reconhecendo a superfície. Mova a câmera devagar."
+                minLines = 2
                 minHeight = dp(44)
                 setPadding(0,dp(5),0,dp(5))
                 setLineSpacing(dp(2).toFloat(),1f)
@@ -262,7 +265,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
             pin = mainAction(main, "Fixar", "Fixar a medida na tela", 1.5f)
             pin.setOnClickListener {
                 pin.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                if (pinned) startOver() else if (running) renderer.requestPin()
+                if (pinned) measureAnother() else if (running) renderer.requestPin()
             }
             confirm = mainAction(main, if (tankShape == null) "Salvar" else "Confirmar",
                 if (tankShape == null) "Salvar medição" else "Confirmar medida", 1.5f)
@@ -320,10 +323,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
                             "Cartão ou folha ao lado" -> chooseReference()
                             "Tamanho do ponto" -> choosePointSize()
                             "Refazer medição" -> startOver()
-                            else -> AlertDialog.Builder(this@ArMeasurementActivity).setTitle(if (tankShape == null) "Medição automática" else "Medir o tanque")
-                                .setMessage(if (tankShape == null) "Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. O app marca as pontas do objeto e liga com retas, que ficam presas nele enquanto a câmera se move. Em branco, a medida ainda não é conhecida; quando ela firma, as linhas ficam verdes, os centímetros aparecem e a medida se fixa sozinha, sem congelar a câmera. Fixar prende a medida na tela: ela continua ali ao mover a câmera, mesmo com o objeto fora da imagem, até você tocar em Soltar. Salvar guarda no histórico. Arraste uma ponta para corrigir. O X no canto tira a medida e o app já procura outro objeto; em Auto isso também acontece quando o objeto medido sai da tela, se a medida não estiver fixada. Objeto mede o que você tocar. Em Pontos, mire com a cruz no centro e toque em Marcar: a lupa amplia o lugar sob a mira, o botão redondo muda o zoom (3×, 6× ou sem zoom), a medida acompanha a mira, e Voltar retira o último ponto. Ao arrastar uma ponta, a lupa aparece ao lado do dedo. Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada.\n\nA leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano.\n\n${edges?.summary.orEmpty()}"
-                                    else "Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro, ampliada pela lupa, e toque em Marcar; Voltar retira o último ponto. O valor depois de ± é uma margem aproximada.\n\nVocê também pode voltar e digitar as dimensões.")
-                                .setPositiveButton("Entendi",null).show()
+                            else -> showHelp()
                         }
                     }.show()
             }
@@ -414,6 +414,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
 
     override fun onDestroy() {
         edges?.close()
+        lines?.close()
         session?.close()
         super.onDestroy()
     }
@@ -458,12 +459,23 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private fun measurementText(frame: ArMeasurementFrame): String? {
         val margin = frame.margin?.let { " ± ${formatArMargin(it)}" }.orEmpty()
         return when {
+            frame.scan != null -> scanText(frame.scan)
             areaMode -> frame.area?.let { area ->
                 formatArArea(area) + frame.areaMargin?.let { " ± ${formatArArea(it, shownWith = area)}" }.orEmpty()
             }
             frame.area != null -> "Área ${formatArArea(frame.area)} · Lados " +
                 frame.sides.joinToString(" × ") { formatArLength(it) } + margin
             else -> frame.sides.singleOrNull()?.let { formatArLength(it) + margin }
+        }
+    }
+
+    /** The main sizes of the chosen object or, without one, the edge under the crosshair. */
+    private fun scanText(scan: ArEdgeScene): String? {
+        if (scan.sizes.isNotEmpty()) return "Objeto " + if (scan.sizes.max() < 1)
+            scan.sizes.joinToString(" × ") { arCentimeters.format(it * 100) } + " cm"
+            else scan.sizes.joinToString(" × ") { formatArLength(it) }
+        return scan.aimed?.takeIf { it.firm }?.let { edge ->
+            "Borda " + (if (edge.open) "maior que " else "") + formatArLength(edge.meters) + edge.margin?.let { " ± ${formatArMargin(it)}" }.orEmpty()
         }
     }
 
@@ -475,7 +487,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
         val measurement = measurementText(frame)
         val caption = listOfNotNull(
             dimension?.let { "${frame.dimensionIndex + 1}/${dimensions.size} • $it" },
-            measurement
+            // Without a value the line stays, or the camera view would change size every time.
+            measurement ?: "Mire em uma borda".takeIf { frame.scan != null }
         ).joinToString(" · ")
         val message = when {
             saved -> "Medição salva neste aparelho."
@@ -513,13 +526,14 @@ internal class ArMeasurementActivity : ComponentActivity() {
         }
         val holding = inputMode != InputMode.POINTS && tankShape == null && (frame.live || frame.points.isEmpty())
         showMain(pin, tankShape == null && !marking && (inputMode != InputMode.POINTS || measurement != null),
-            enabled = pinned || measurement != null && (!frame.live || frame.canConfirm), primary = holding)
+            enabled = pinned || frame.scan?.lines?.any { it.firm } ?: (measurement != null && (!frame.live || frame.canConfirm)), primary = holding)
         // Live outlines have no points to take back; the fixed ones and the confirmed dimensions do.
         val undoable = !frame.live && frame.points.isNotEmpty() || tankShape != null && frame.dimensionIndex > 0
         // Separate points are taken back one by one; a whole object is discarded with the X.
         val whole = tankShape == null && inputMode != InputMode.POINTS
         showMain(undo, !pinned && (inputMode == InputMode.POINTS || !whole && undoable), enabled = undoable, primary = false)
-        val discardable = if (whole && !frame.live && frame.points.isNotEmpty()) View.VISIBLE else View.GONE
+        val chosen = frame.scan?.focused == true && !pinned
+        val discardable = if (whole && (chosen || !frame.live && frame.points.isNotEmpty())) View.VISIBLE else View.GONE
         if (discard.visibility != discardable) discard.visibility = discardable
         // The measurement was fixed: the hand feels it even when the eyes are on the object.
         val fixed = whole && !frame.live && frame.area != null
@@ -599,7 +613,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
 
     private fun measureAnother() {
         saved = false
-        surface.queueEvent { renderer.setAutomatic(true) }
+        surface.queueEvent { renderer.release(inputMode != InputMode.POINTS) }
     }
 
     private fun undoLast() {
@@ -636,6 +650,24 @@ internal class ArMeasurementActivity : ComponentActivity() {
             renderer.waitForSelection = mode == InputMode.OBJECT
             renderer.setAutomatic(mode != InputMode.POINTS)
         }
+    }
+
+    private fun showHelp() {
+        val points = "Em Pontos, mire com a cruz no centro e toque em Marcar: a lupa amplia o lugar sob a mira, o botão redondo muda o zoom (3×, 6× ou sem zoom), a medida acompanha a mira, e Voltar retira o último ponto."
+        val card = "Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada."
+        val outline = "O app marca as pontas do objeto e liga com retas, que ficam presas nele enquanto a câmera se move. Em branco, a medida ainda não é conhecida; quando ela firma, as linhas ficam verdes, os centímetros aparecem e a medida se fixa sozinha, sem congelar a câmera. Arraste uma ponta para corrigir: a lupa aparece ao lado do dedo. O X no canto tira a medida."
+        val notes = "A leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
+        val text = when {
+            tankShape != null -> listOf("Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro, ampliada pela lupa, e toque em Marcar; Voltar retira o último ponto. O valor depois de ± é uma margem aproximada.",
+                "Você também pode voltar e digitar as dimensões.")
+            lines != null -> listOf("Auto mostra todas as bordas retas que a câmera vê, em objetos, paredes e no piso. Em branco, a borda foi reconhecida e ainda falta medir: mova o celular uns 5 cm para os lados, devagar. Em verde, ela já tem medida. Mire em uma borda para ler o valor no painel. O sinal > avisa que ela continua fora da imagem ou atrás de alguma coisa.",
+                "Toque em um objeto para ficar só com as bordas dele; o X volta a mostrar todas. Fixar mantém as medidas na tela, mesmo ao mover a câmera, até você tocar em Soltar. Salvar guarda no histórico o que está no painel.",
+                "Objeto contorna o que você tocar e mostra também a área. $outline", points, card, notes, lines?.summary, edges?.summary)
+            else -> listOf("Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. $outline O app já procura outro objeto quando o medido sai da tela, se a medida não estiver fixada. Fixar prende a medida na tela até você tocar em Soltar. Salvar guarda no histórico. Objeto mede o que você tocar.",
+                points, card, notes, edges?.summary)
+        }.filterNotNull().joinToString("\n\n")
+        AlertDialog.Builder(this).setTitle(if (tankShape == null) "Como medir" else "Medir o tanque")
+            .setMessage(text).setPositiveButton("Entendi", null).show()
     }
 
     private fun chooseReference() {
@@ -771,6 +803,7 @@ private class ArMeasurementOverlay(
         textSize = 14 * resources.displayMetrics.scaledDensity
         textAlign = Paint.Align.CENTER
     }
+    private val scenePainter = ArEdgeScenePainter(density, label.textSize, ::formatArLength)
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean {
             dragged = displayedPoints.indices.filter { displayedPoints[it] != null }.minByOrNull {
@@ -838,6 +871,11 @@ private class ArMeasurementOverlay(
             val source = map(PointF(lens.sourceX, lens.sourceY))
             if (center == null || source == null) null
             else ViewLens(source.x, source.y, center.x, center.y, lens.radius * camera.width / current.viewportWidth, lens.zoom)
+        }
+        if (current.scan != null) {
+            scenePainter.draw(canvas, current.scan, width, height,
+                map(PointF(current.viewportWidth / 2f, current.viewportHeight / 2f)), ::map)
+            return
         }
         if (lens == null) drawShapes(canvas, shapes, 1f) else drawThroughLens(canvas, shapes, lens)
         drawCaptions(canvas, current, points, points.filterNotNull(), shapes.aim, lens)

@@ -79,7 +79,9 @@ internal data class ArMeasurementFrame(
     val lens: ViewLens? = null,
     /** Approximate uncertainty of the longest side, in meters, and of the area, in m². */
     val margin: Double? = null,
-    val areaMargin: Double? = null
+    val areaMargin: Double? = null,
+    /** Every edge in front of the camera, each with its length; the ruler in Auto. */
+    val scan: ArEdgeScene? = null
 )
 
 internal class ArMeasurementRenderer(
@@ -89,6 +91,8 @@ internal class ArMeasurementRenderer(
     private val tankDimensions: List<String>,
     /** Finds the edges of flat objects; null when only tanks are measured. */
     private val edges: ArEdgeWorker?,
+    /** Measures every edge in view; only the ruler has it. */
+    private val scan: ArEdgeScan?,
     private val publish: (ArMeasurementFrame) -> Unit
 ) : GLSurfaceView.Renderer {
     private companion object {
@@ -108,6 +112,9 @@ internal class ArMeasurementRenderer(
     }
 
     private val frameValidity = ArFrameValidity()
+    /** The ruler in Auto shows all the edges, unless the phone cannot do it or the size comes from a card. */
+    private val scanning get() = scan != null && scan.state != ArLineWorker.State.UNAVAILABLE &&
+        automatic && !waitForSelection && referenceSheet == null && anchors.isEmpty()
     /** True once Auto fixed a whole object outline (all edges + area) for the ruler tool. */
     private var polygonMeasure = false
     private val areaMode get() = areaToolMode || polygonMeasure
@@ -218,7 +225,7 @@ internal class ArMeasurementRenderer(
         mark.set(SystemClock.elapsedRealtime() - touchAgeMillis.coerceAtLeast(0))
     }
 
-    /** Keeps the measurement of the moment on the screen until [setAutomatic] or [undo]. */
+    /** Keeps the measurement of the moment on the screen until [release] or [undo]. */
     fun requestPin() {
         latest = latest.copy(canConfirm = false)
         pin.set(true)
@@ -241,6 +248,11 @@ internal class ArMeasurementRenderer(
         selection.set(null)
         mark.set(null)
         pin.set(false)
+    }
+
+    /** Lets go of what is fixed or of the chosen object and goes on measuring. */
+    fun release(enabled: Boolean) {
+        if (!scanning || scan?.release() != true) setAutomatic(enabled)
     }
 
     fun setAutomatic(enabled: Boolean) {
@@ -297,6 +309,7 @@ internal class ArMeasurementRenderer(
         corners.clear()
         aim = null
         unknownSince = 0L
+        scan?.reset()
         aimHistory.reset()
         polygonMeasure = false
         pinned = false
@@ -343,7 +356,7 @@ internal class ArMeasurementRenderer(
 
     fun measurement(): ArMeasurementFrame =
         if (session != null && edit.get() == null && latest.canConfirm && frameValidity.canConfirm(SystemClock.elapsedRealtime())) latest
-        else latest.copy(sides = emptyList(), area = null, canConfirm = false)
+        else latest.copy(sides = emptyList(), area = null, scan = null, canConfirm = false)
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(.04f, .08f, .1f, 1f)
@@ -410,8 +423,12 @@ internal class ArMeasurementRenderer(
                 moveRequested(frame,moved.index,PointF(moved.normalized.x*viewportWidth,moved.normalized.y*viewportHeight))
             } else if (pinRequested) {
                 pinMeasurement()
-            } else if (selected != null && pinned) {
+            } else if (selected != null && (pinned || scan?.pinned == true)) {
                 showBriefly("Esta medida está fixada. Toque em Soltar para medir outro objeto.")
+            } else if (selected != null && scanning) {
+                scan?.choose(PointF(selected.x * viewportWidth, selected.y * viewportHeight))
+            } else if (selected != null && !waitForSelection) {
+                showBriefly("Para escolher o objeto com um toque, use o modo Objeto.")
             } else if (selected != null) {
                 clear()
                 automatic = true
@@ -423,9 +440,10 @@ internal class ArMeasurementRenderer(
                 detectAutomatically(frame)
             } else if (markedAt != null) {
                 placePoint(markedAt)
-            } else if (automatic && anchors.isEmpty() && (!waitForSelection || selectedView != null)) {
+            } else if (automatic && anchors.isEmpty() && !scanning && (!waitForSelection || selectedView != null)) {
                 detectAutomatically(frame)
             }
+            if (scanning) scan?.update(arSession, frame, sight, SystemClock.elapsedRealtime())
             showLens()
             updateOverlay(frame)
         } catch (_: CameraNotAvailableException) {
@@ -471,11 +489,23 @@ internal class ArMeasurementRenderer(
     private fun detectAutomatically(frame: Frame) {
         followSelection()
         val now = SystemClock.elapsedRealtime()
+        if (edges?.loading == true && selectedView == null) {
+            notice = "Abrindo a IA que acha as bordas…"
+            return
+        }
         if (edges?.ready == true) {
             receiveEdges(edges, frame, now)
             if (anchors.isNotEmpty()) return
             requestEdges(edges, frame, now)
             if (edgeMisses < EDGE_PATIENCE) return
+            // The contrast alone also finds shapes that are no object. It only helps where a person pointed at
+            // one, or to look for the object beside the card.
+            if (selectedView == null && referenceSheet == null) {
+                pending.miss(now)
+                live.miss(now)
+                notice = "Enquadre um objeto inteiro, com as bordas visíveis."
+                return
+            }
         }
         if (now - lastAnalysis < LIVE_INTERVAL_MILLIS || frame.timestamp <= lastAnalysisTimestamp) return
         lastAnalysis = now
@@ -756,6 +786,10 @@ internal class ArMeasurementRenderer(
 
     /** From here on only the person takes the measurement away. */
     private fun pinMeasurement() {
+        if (scanning) {
+            if (scan?.pin() != true) showBriefly("Ainda não há medidas para fixar. Mova o celular devagar para os lados.")
+            return
+        }
         if (automatic) holdMeasurement()
         if (anchors.isEmpty() || aiming) {
             showBriefly("A medida ainda está firmando. Continue apontando e toque em Fixar de novo.")
@@ -982,6 +1016,10 @@ internal class ArMeasurementRenderer(
     }
 
     private fun updateOverlay(frame: Frame) {
+        if (scanning) {
+            publishScan()
+            return
+        }
         val outline = if (anchors.isEmpty()) live.shape else null
         if (outline != null) {
             publishLive(outline)
@@ -1066,6 +1104,32 @@ internal class ArMeasurementRenderer(
     private fun visible(points: List<Point3d>): List<PointF> =
         points.map { project(it) ?: return emptyList() }
 
+    private fun publishScan() {
+        val edges = scan ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (edges.missedTouch()) showBriefly("Não consegui separar esse objeto. Toque de novo, bem no meio dele.")
+        val scene = edges.scene(sight)
+        val measured = scene?.lines.orEmpty().any { it.firm }
+        if (measured || scene == null || scene.hints.isEmpty()) unknownSince = 0L else if (unknownSince == 0L) unknownSince = now
+        val message = briefMessage() ?: when {
+            edges.state == ArLineWorker.State.LOADING -> "Abrindo a IA que acha as bordas…"
+            edges.pinned -> "Medidas fixadas. Pode mover a câmera à vontade. Toque em Soltar para continuar medindo."
+            edges.choosing -> "Separando o objeto que você tocou…"
+            scene == null || scene.lines.isEmpty() && scene.hints.isEmpty() ->
+                if (edges.focused) "Aponte de volta para o objeto ou toque no X para ver todas as bordas."
+                else "Aponte para o objeto ou para o piso, em um lugar claro."
+            !measured -> "Bordas encontradas. Mova o celular devagar, uns 5 cm para os lados, para medir."
+            edges.focused -> "Medindo só este objeto. Toque no X para ver todas as bordas de novo."
+            else -> "Mire em uma borda para ler a medida aqui, ou toque no objeto para medir só ele."
+        }
+        val ready = scene != null && (scene.aimed?.firm == true || scene.sizes.isNotEmpty())
+        latest = ArMeasurementFrame(message = message, automatic = automatic,
+            canConfirm = ready && frameValidity.canConfirm(now), viewportWidth = viewportWidth, viewportHeight = viewportHeight,
+            live = true, pinned = edges.pinned, away = scene?.away, scan = scene,
+            suggestReference = !hasDepthSensor && unknownSince != 0L && now - unknownSince >= SUGGESTION_DELAY_MILLIS)
+        publish(latest)
+    }
+
     /** The outline lives in world coordinates, so the lines stay on the object between analyses. */
     private fun publishLive(outline: List<Point3d>) {
         unknownSince = 0L
@@ -1107,8 +1171,8 @@ internal class ArMeasurementRenderer(
         frameValidity.invalidate()
         resetStability()
         // The values of a pinned measurement stay readable while the place of its points is unknown.
-        latest = if (pinned) latest.copy(points = latest.points.map { null }, message = message, canConfirm = false,
-                selectionOutline = emptyList(), referenceOutline = emptyList(), away = null, lens = null)
+        latest = if (pinned || scan?.pinned == true) latest.copy(points = latest.points.map { null }, message = message, canConfirm = false,
+                selectionOutline = emptyList(), referenceOutline = emptyList(), away = null, lens = null, scan = null)
             else ArMeasurementFrame(message = message, dimensionIndex = measuredDimensions.size, automatic = automatic)
         publish(latest)
     }
