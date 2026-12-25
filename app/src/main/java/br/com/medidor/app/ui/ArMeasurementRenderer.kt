@@ -6,6 +6,7 @@ import android.opengl.GLSurfaceView
 import android.os.SystemClock
 import br.com.medidor.app.domain.AimHistory
 import br.com.medidor.app.domain.AimSurface
+import br.com.medidor.app.domain.AimZoom
 import br.com.medidor.app.domain.ArFrameValidity
 import br.com.medidor.app.domain.ArMeasurementStability
 import br.com.medidor.app.domain.AutomaticContourGeometry
@@ -27,6 +28,7 @@ import br.com.medidor.app.domain.ReferenceSheet
 import br.com.medidor.app.domain.SheetReference
 import br.com.medidor.app.domain.TankShape
 import br.com.medidor.app.domain.TankSurvey
+import br.com.medidor.app.domain.ViewLens
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.exceptions.NotYetAvailableException
 import com.google.ar.core.Anchor
@@ -73,6 +75,8 @@ internal data class ArMeasurementFrame(
     val aim: PointF? = null,
     val aimOnSurface: Boolean = false,
     val aimLength: Double? = null,
+    /** Magnifier over the camera, drawn by the renderer; whatever is drawn over it has to follow it. */
+    val lens: ViewLens? = null,
     /** Approximate uncertainty of the longest side, in meters, and of the area, in m². */
     val margin: Double? = null,
     val areaMargin: Double? = null
@@ -161,6 +165,11 @@ internal class ArMeasurementRenderer(
     private val pin = AtomicBoolean()
     /** Kept until the person releases it, even out of sight or while the camera is lost. */
     private var pinned = false
+    @Volatile var aimZoom = AimZoom.CLOSE
+    /** Where the finger that drags a point is, from 0 to 1 in the view. */
+    @Volatile private var dragged: PointF? = null
+    /** Magnifier of this frame. */
+    private var lens: ViewLens? = null
     private data class PointEdit(val index: Int, val normalized: PointF)
     private val edit = AtomicReference<PointEdit?>()
     private val anchors = mutableListOf<Anchor>()
@@ -219,7 +228,13 @@ internal class ArMeasurementRenderer(
         if (x in 0f..1f && y in 0f..1f) {
             latest = latest.copy(canConfirm = false)
             edit.set(PointEdit(index,PointF(x,y)))
+            dragged = PointF(x, y)
         }
+    }
+
+    /** The finger left the point that it was dragging. */
+    fun endMove() {
+        dragged = null
     }
 
     private fun forgetRequests() {
@@ -411,12 +426,23 @@ internal class ArMeasurementRenderer(
             } else if (automatic && anchors.isEmpty() && (!waitForSelection || selectedView != null)) {
                 detectAutomatically(frame)
             }
+            showLens()
             updateOverlay(frame)
         } catch (_: CameraNotAvailableException) {
             showUnavailable("Câmera indisponível. Feche outros apps que usam a câmera e tente novamente.")
         } catch (_: Exception) {
             showUnavailable("A medição em AR foi interrompida. Volte e abra a ferramenta novamente.")
         }
+    }
+
+    /** The place of a point is chosen on an enlarged image, under the crosshair or beside the finger. */
+    private fun showLens() {
+        val finger = dragged
+        lens = when {
+            finger != null -> ViewLens.dragging(finger.x * viewportWidth, finger.y * viewportHeight, viewportWidth, viewportHeight)
+            aiming -> ViewLens.aiming(viewportWidth, viewportHeight, aimZoom)
+            else -> null
+        }?.also { background.magnify(it, viewportWidth, viewportHeight) }
     }
 
     /** Looks for the card in one part of the image at a time, until it is found and while it stays there. */
@@ -1023,6 +1049,7 @@ internal class ArMeasurementRenderer(
                 now - unknownSince >= SUGGESTION_DELAY_MILLIS,
             away = if (aiming) aimed?.let { MeshGeometry.distance(it, cameraPosition) } else distanceTo(worldPoints.map(::point3d)),
             aim = if (aiming) center() else null, aimOnSurface = aimed != null,
+            lens = lens,
             aimLength = aimed?.let { target -> worldPoints.lastOrNull()?.let { distance(it, floatPoint(target)) } },
             margin = sides.maxOrNull()?.let { MeasurementMargin.length(it, markedDistance, 0.0, markedFromDepth, markedError) },
             areaMargin = area?.let { MeasurementMargin.area(it, markedDistance, 0.0, markedFromDepth, markedError) })
@@ -1069,7 +1096,7 @@ internal class ArMeasurementRenderer(
         latest = ArMeasurementFrame(points, if (shown) sides else emptyList(), area.takeIf { shown }, message, measuredDimensions.size, automatic, canConfirm,
             viewportWidth, viewportHeight, highlighted, selectionSerial, live = true,
             pendingOutline = if (shown || points.any { it == null }) emptyList() else points.filterNotNull(),
-            referenceOutline = referenceOutline(SystemClock.elapsedRealtime()), away = distanceTo(outline),
+            referenceOutline = referenceOutline(SystemClock.elapsedRealtime()), away = distanceTo(outline), lens = lens,
             margin = sides.maxOrNull()?.takeIf { shown }?.let { MeasurementMargin.length(it, away, live.spread, fromDepth, liveError) },
             areaMargin = area?.takeIf { shown }?.let { MeasurementMargin.area(it, away, live.spread, fromDepth, liveError) })
         publish(latest)
@@ -1081,7 +1108,7 @@ internal class ArMeasurementRenderer(
         resetStability()
         // The values of a pinned measurement stay readable while the place of its points is unknown.
         latest = if (pinned) latest.copy(points = latest.points.map { null }, message = message, canConfirm = false,
-                selectionOutline = emptyList(), referenceOutline = emptyList(), away = null)
+                selectionOutline = emptyList(), referenceOutline = emptyList(), away = null, lens = null)
             else ArMeasurementFrame(message = message, dimensionIndex = measuredDimensions.size, automatic = automatic)
         publish(latest)
     }

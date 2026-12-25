@@ -56,6 +56,9 @@ class ArchitectEditorUiTest {
     private fun show(analyze: Boolean = false) {
         // Showing it again has to open the editor anew instead of going on with what the last one remembered.
         val opening = Any()
+        // The new content only appears in the next frame; until then a touch would go to the old editor.
+        instrumentation.runOnMainSync { activity.setContent { } }
+        screen.gone("Área da planta")
         instrumentation.runOnMainSync {
             activity.setContent { MedidorTheme { key(opening) { ArchitectScreen({}, {}, { newFloors++ }, analyze) } } }
         }
