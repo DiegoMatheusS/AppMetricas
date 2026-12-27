@@ -43,4 +43,18 @@ class ArchitectGeometryTest {
         val bad = calibratedFloor.copy(referenceEnd = calibratedFloor.referenceStart)
         assertNull(FloorPlanMath.pixelsPerMeter(bad))
     }
+
+    @Test fun aFloorThatGoesAwayCanComeBackWhereItWas() {
+        val plan = ArchitectPlan(listOf(PlanFloor("Térreo", knownMeters = 1.0), PlanFloor("2º andar", knownMeters = 2.0),
+            PlanFloor("Cobertura", knownMeters = 3.0), PlanFloor("4º andar", knownMeters = 4.0)), selectedFloor = 1)
+        val less = plan.without(1)
+        assertEquals("Os de cima descem", listOf("Térreo", "Cobertura", "3º andar"), less.floors.map { it.title })
+        assertEquals(listOf(1.0, 3.0, 4.0), less.floors.map { it.knownMeters })
+        assertEquals("Fica aberto o de baixo", 0, less.selectedFloor)
+        assertEquals(plan, less.with(1, plan.floors[1]))
+        assertEquals("O de cima vira o térreo", listOf("Térreo", "Cobertura", "3º andar"), plan.without(0).floors.map { it.title })
+        assertEquals(2.0, plan.without(0).floors[0].knownMeters, .0)
+        val single = ArchitectPlan()
+        assertEquals("O último não sai", single, single.without(0))
+    }
 }

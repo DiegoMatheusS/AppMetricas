@@ -90,11 +90,17 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
             closed.joinToString(" e ") + ". Dê um nome em Áreas."
     }
 
-    val canUndo: Boolean get() = marks.isNotEmpty() || walls.canUndo
+    /** The last floor deleted and where it was, until it is brought back or another project is opened. */
+    private var deleted by mutableStateOf<Pair<Int, PlanFloor>?>(null)
+    private val canRestore get() = deleted != null && project.floors.size < ArchitectPlan.MAX_FLOORS
+
+    val canUndo: Boolean get() = marks.isNotEmpty() || walls.canUndo || canRestore
 
     /** Takes back the last point marked or the last change of this floor, whatever tool is open. */
     fun undo() {
         if (marks.isNotEmpty()) return removeMark()
+        // Deleting a floor starts the changes over, so whatever can be taken back came after it.
+        if (!walls.canUndo && canRestore) return restoreFloor()
         edit(walls.undo(floor))
         // Taking back the whole analysis leaves nothing for the other tools.
         if (floor.walls.isEmpty() && tool != PlanTool.DRAW && tool !in WithoutWalls) open(PlanTool.starting(floor))
@@ -262,8 +268,17 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
 
     fun deleteFloor() {
         if (project.floors.size < 2) return
-        val floors = project.floors.filterIndexed { index, _ -> index != floorIndex }
-        show(project.copy(floors = floors, selectedFloor = floorIndex.coerceAtMost(floors.lastIndex)))
+        val gone = floorIndex to floor
+        if (!show(project.without(floorIndex))) return
+        deleted = gone
+        message = "${gone.second.title} excluído. Desfazer traz de volta."
+    }
+
+    private fun restoreFloor() {
+        val (index, floor) = deleted ?: return
+        if (!show(project.with(index, floor))) return
+        deleted = null
+        message = "${this.floor.title} de volta."
     }
 
     /** The scale, the walls and everything marked over the previous image no longer apply. */
@@ -281,13 +296,12 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         projectId = manager.activeId()
         project = storage.load()
         settle()
+        deleted = null
         restart()
         message = damageWarning()
     }
 
-    private fun show(next: ArchitectPlan) {
-        if (save(next)) restart()
-    }
+    private fun show(next: ArchitectPlan): Boolean = save(next).also { saved -> if (saved) restart() }
 
     private fun restart() {
         walls = WallSession()

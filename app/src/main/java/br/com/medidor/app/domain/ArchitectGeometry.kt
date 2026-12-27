@@ -60,9 +60,27 @@ data class ArchitectPlan(
     val selectedFloor: Int = 0
 ) {
     /** What the plan of the floor above the last one starts from. */
-    fun nextFloor() = PlanFloor("${floors.size + 1}º andar", wallHeightMeters = floors.last().wallHeightMeters)
+    fun nextFloor() = PlanFloor(titleOf(floors.size), wallHeightMeters = floors.last().wallHeightMeters)
 
-    companion object { const val MAX_FLOORS = 6 }
+    /** Without the floor [index]. The ones above it go down, and so do their numbers. The last floor left cannot go. */
+    fun without(index: Int): ArchitectPlan =
+        if (floors.size < 2 || index !in floors.indices) this
+        else numbered(floors.filterIndexed { at, _ -> at != index }, (index - 1).coerceAtLeast(0))
+
+    /** With [floor] back at [index], and open. */
+    fun with(index: Int, floor: PlanFloor): ArchitectPlan {
+        val at = index.coerceAtMost(floors.size)
+        return numbered(floors.take(at) + floor + floors.drop(at), at)
+    }
+
+    private fun numbered(next: List<PlanFloor>, selected: Int) =
+        ArchitectPlan(next.mapIndexed { at, floor -> if (NUMBERED.matches(floor.title)) floor.copy(title = titleOf(at)) else floor }, selected)
+
+    companion object {
+        const val MAX_FLOORS = 6
+        private val NUMBERED = Regex("Térreo|\\d+º andar")
+        private fun titleOf(index: Int) = if (index == 0) "Térreo" else "${index + 1}º andar"
+    }
 }
 
 object FloorPlanMath {
