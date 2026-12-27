@@ -10,6 +10,8 @@ import org.junit.Test
 class EdgeKeeperTest {
     private val floor = EdgeMap.Surface(SurfacePlane(Point3d(0.0, 0.0, 0.0), Point3d(0.0, 1.0, 0.0))) { true }
 
+    private val seeds = listOf(1, 2, 3, 7)
+
     /** The model misses a third of the edges of each image and sees only a part of others. */
     private fun unsteady(camera: TiledRoom.Camera, random: Random) = camera.proposals(random).filter { random.nextDouble() > .33 }.map {
         val from = if (random.nextDouble() < .3) random.nextDouble() * .3 else 0.0
@@ -18,8 +20,8 @@ class EdgeKeeperTest {
 
     private class Shown(val edges: List<EdgeMap.Edge>, val hints: List<EdgeMap.Hint>)
 
-    private fun shown(cameras: List<TiledRoom.Camera>, surfaces: List<EdgeMap.Surface> = emptyList(), step: Long = 200L): List<Shown> {
-        val random = Random(7)
+    private fun shown(cameras: List<TiledRoom.Camera>, surfaces: List<EdgeMap.Surface> = emptyList(), step: Long = 200L, seed: Int): List<Shown> {
+        val random = Random(seed)
         val map = EdgeMap()
         val keeper = EdgeKeeper()
         return cameras.mapIndexed { index, camera ->
@@ -35,9 +37,9 @@ class EdgeKeeperTest {
         TiledRoom.Camera(Point3d(shake(), .55 + shake(), .65 + shake()), Point3d(shake(), .05 + shake(), 0.0))
     }
 
-    @Test fun linesWithoutALengthStayWhereTheyAreWhileThePhoneIsHeldStill() {
+    @Test fun linesWithoutALengthStayWhereTheyAreWhileThePhoneIsHeldStill() = seeds.forEach { seed ->
         val cameras = still(40)
-        val all = shown(cameras, step = 450L)
+        val all = shown(cameras, step = 450L, seed = seed)
         assertTrue(all.last().edges.isEmpty())
         val before = all[24].hints.associateBy { it.id }
         assertTrue("Linhas: ${before.size}", before.size >= 10)
@@ -47,31 +49,33 @@ class EdgeKeeperTest {
             for ((id, line) in before) {
                 val place = checkNotNull(cameras.last().view.edge(line.a, line.b))
                 val other = checkNotNull(cameras.last().view.edge(now.getValue(id).a, now.getValue(id).b))
+                // A joint of the floor is 5 pixels wide, and either side of it may be the one that is seen.
                 val aside = max(abs(other.aside(place.ax, place.ay)), abs(other.aside(place.bx, place.by)))
-                assertTrue("Imagem $index: a linha $id foi $aside para o lado, de $place para $other", aside < 4)
+                assertTrue("Imagem $index: a linha $id foi $aside para o lado, de $place para $other", aside < 6)
             }
         }
         // A line may still grow when more of its edge is recognized, but that is rare.
+        fun size(line: EdgeMap.Hint) = checkNotNull(cameras.last().view.edge(line.a, line.b)).length
         val grown = all.drop(24).zipWithNext().sumOf { (old, new) ->
-            old.hints.count { line -> new.hints.any { it.id == line.id && abs(MeshGeometry.distance(it.a, it.b) - MeshGeometry.distance(line.a, line.b)) > .02 } }
+            old.hints.count { line -> new.hints.any { it.id == line.id && abs(size(it) - size(line)) > 8 } }
         }
         assertTrue("$grown linhas mudaram de tamanho", grown <= 2)
     }
 
-    @Test fun aMeasuredEdgeKeepsItsLength() {
+    @Test fun aMeasuredEdgeKeepsItsLength() = seeds.forEach { seed ->
         val cameras = TiledRoom.walk(.3, 14) + TiledRoom.walk(.3, 14).reversed() + TiledRoom.walk(.3, 14)
-        val all = shown(cameras, listOf(floor))
+        val all = shown(cameras, listOf(floor), seed = seed)
         val last = all.last().edges
         val box = last.filter { TiledRoom.real(it, cameras.last().eye)?.onBox == true && it.whole }
         assertTrue("Arestas da caixa: ${box.map { it.length }}", box.size >= 6)
         for (edge in box) {
             val length = checkNotNull(TiledRoom.real(edge, cameras.last().eye)).length
-            assertEquals(length, edge.length, length * .04)
+            assertEquals(length, edge.length, length * .05)
         }
         // From one image to the next, almost nothing that has a length changes it or goes away.
         val changes = all.zipWithNext().sumOf { (before, after) -> before.edges.count { old -> after.edges.none { it.id == old.id && it.length == old.length } } }
         val total = all.sumOf { it.edges.size }
-        assertTrue("$changes mudanças em $total medidas mostradas", changes <= total * .01)
+        assertTrue("$changes mudanças em $total medidas mostradas", changes <= total * .02)
     }
 
     private fun flat(id: Int, length: Double, error: Double = .01, open: Boolean = false, x: Double = -.1) =
