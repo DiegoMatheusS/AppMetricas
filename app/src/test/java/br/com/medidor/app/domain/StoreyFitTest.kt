@@ -130,6 +130,55 @@ class StoreyFitTest {
             check(PlanSide.BOTTOM, PlanSide.BOTTOM, size, given, too)
     }
 
+    /** [house] in another photo: cut elsewhere, with other pixels and turned by [turn] quarters. */
+    private fun photo(turn: Int): PlanFloor {
+        fun point(at: PlanPoint) = PlanFloorPose.rotate(at.x * 20 - 10.0, at.y * 20 - 9.0, turn * 90.0)
+            .let { (x, y) -> PlanPoint(((x + 11.5) / 24).toFloat(), ((y + 14.0) / 24).toFloat()) }
+        return house.copy(title = "2º andar", imageWidth = 900, imageHeight = 900, knownMeters = 21.0,
+            walls = house.walls.map { PlanWall(point(it.start), point(it.end)) })
+    }
+
+    @Test fun theSamePlanNeedsNoMarkOfTheFront() {
+        for (turn in 0..3) for (below in listOf(null, PlanSide.BOTTOM)) for (marked in listOf(false, true)) {
+            val side = PlanSide.entries[(PlanSide.BOTTOM.ordinal + turn) % 4]
+            val case = "volta $turn, frente $below $marked"
+            val floors = listOf(house.copy(front = below), photo(turn).copy(front = side.takeIf { marked }))
+            assertFalse(case, StoreyFit.joined(floors[0], floors[1]))
+            val placed = StoreyFit.fit(floors, 1)!!
+            assertTrue(case, placed.sure)
+            world(placed.floors[0]).zip(world(placed.floors[1])).forEach { (a, b) -> assertSamePlace(a, b, .05) }
+            val known = below != null || marked
+            assertEquals("$case: uma frente dá a outra", if (known) listOf(PlanSide.BOTTOM, side) else listOf(null, null), placed.floors.map { it.front })
+        }
+    }
+
+    /** What happened when the plan of the ground floor was scanned again, or the question about the front was skipped. */
+    @Test fun aFloorThatNeverGotItsPlaceIsPutOverTheWalls() {
+        val floors = listOf(house.copy(front = null), photo(0).copy(front = PlanSide.BOTTOM), photo(0).copy(title = "3º andar"))
+        assertEquals(1, StoreyFit.loose(floors))
+        val settled = StoreyFit.settled(floors)
+        for (upper in 1..2) world(settled[0]).zip(world(settled[upper])).forEach { (a, b) -> assertSamePlace(a, b, .05) }
+        assertNull(StoreyFit.loose(settled))
+        assertEquals("Já no lugar, nada muda", settled, StoreyFit.settled(settled))
+
+        val byHand = StoreyFit.fit(listOf(house, house), 1)!!.floors.let { (below, above) -> listOf(below, above.copy(offsetYMeters = 1.7)) }
+        assertEquals("O que foi movido depois de marcar a frente fica", byHand, StoreyFit.settled(byHand))
+        assertEquals("mas o app oferece alinhar", 1, StoreyFit.loose(byHand))
+    }
+
+    @Test fun anotherPlanWaitsForTheFrontInTheMiddleOfTheFloorBelow() {
+        val upper = floor("2º andar", null, 50.0, wall(9.0, 9.0, 17.0, 9.0), wall(17.0, 9.0, 17.0, 15.0),
+            wall(17.0, 15.0, 9.0, 15.0), wall(9.0, 15.0, 9.0, 9.0))
+        val floors = listOf(ground, upper)
+        assertNull(StoreyFit.fit(floors, 1))
+        assertEquals("Sem certeza o app não mexe sozinho", floors, StoreyFit.settled(floors))
+        assertNull(StoreyFit.loose(floors))
+        val placed = StoreyFit.centered(floors, 1)
+        assertNull("A frente continua por perguntar", placed[1].front)
+        val ends = world(placed[1]).flatten()
+        assertEquals(-2.0, (ends.minOf { it.first } + ends.maxOf { it.first }) / 2, .01)
+    }
+
     @Test fun aMeasureGivenLaterIsForTheWholeBuilding() {
         val joined = StoreyFit.fit(listOf(house, house), 1)!!.floors + floor("Garagem", PlanSide.BOTTOM, 50.0, wall(1.0, 1.0, 4.0, 1.0), wall(4.0, 1.0, 4.0, 3.0))
         for (index in 0..1) {
@@ -155,8 +204,9 @@ class StoreyFitTest {
     }
 
     @Test fun nothingToDoWithoutTheFrontOrTheWalls() {
-        assertNull(StoreyFit.fit(listOf(ground, ground.copy(front = null)), 1))
-        assertNull(StoreyFit.fit(listOf(ground.copy(front = null), ground), 1))
+        val half = ground.copy(walls = ground.walls.drop(2))
+        assertNull(StoreyFit.fit(listOf(ground, half.copy(front = null)), 1))
+        assertNull(StoreyFit.fit(listOf(ground.copy(front = null), half), 1))
         assertNull(StoreyFit.fit(listOf(ground, ground.copy(walls = emptyList())), 1))
         assertNull("O térreo não tem andar abaixo", StoreyFit.fit(listOf(ground), 0))
     }

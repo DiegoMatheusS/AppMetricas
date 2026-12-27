@@ -354,7 +354,8 @@ private fun hint(
             else "Onde fica a frente da casa no ${floor.title}? Toque na seta."
         PlanTool.POSITION -> "As linhas laranja são as paredes do andar de baixo. Arraste até ficarem no lugar certo."
         PlanTool.RECOGNIZE -> "O app encontra paredes, portas e janelas e monta o 3D. Use plantas em preto e branco."
-        PlanTool.MODEL -> "Arraste para girar. Use dois dedos para aproximar ou afastar."
+        PlanTool.MODEL -> editor.looseFloor?.let { "O ${it.title} está fora das paredes de baixo. Toque em Alinhar andares." }
+            ?: "Arraste para girar. Use dois dedos para aproximar ou afastar."
         PlanTool.PLAN -> if (bitmap == null) "Este andar ainda não tem planta."
             else "Use dois dedos para ampliar. Com a planta ampliada, arraste para mover."
         PlanTool.FLOORS -> "Troque de andar pelos números no alto. Aqui você adiciona, repete ou exclui um."

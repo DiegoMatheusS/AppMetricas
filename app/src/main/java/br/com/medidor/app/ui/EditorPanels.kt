@@ -121,6 +121,9 @@ internal fun ModelPanel(editor: PlanEditorState, view: OrbitView, options: Model
             }.takeIf { editor.project.floors.size > 1 },
             MeasureAction("Posição", "Posição do andar", MeasureIcon.MOVE, action = editor::openPosition).takeIf { editor.floorIndex > 0 }
         ), columns = if (editor.floorIndex > 0) 7 else if (editor.project.floors.size > 1) 6 else 5)
+        if (editor.project.floors.size > 1) MeasurementToolRow(listOf(
+            MeasureAction("Alinhar andares", "Alinhar andares", MeasureIcon.AUTO, selected = editor.looseFloor != null) { editor.align() }
+        ), columns = 1)
     }
 }
 

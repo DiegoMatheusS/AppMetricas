@@ -25,7 +25,7 @@ enum class PlanSide(val degrees: Double) {
 
 /**
  * Puts a floor over the one below it. The front of the building, marked on both plans, tells how one is turned to the
- * other; the walls that go on from one floor to the next tell the exact place. Without them, the floor takes the whole
+ * other, unless both are the same plan, which needs no mark; the walls that go on from one floor to the next tell the exact place. Without them, the floor takes the whole
  * rectangle of the building.
  */
 internal object StoreyFit {
@@ -43,6 +43,8 @@ internal object StoreyFit {
     private const val PLACES = 14
     /** Share that only the same plan has. It is worth more than a front that was marked. */
     private const val SAME_PLAN = .8
+    /** And at least how much of the floor below it repeats, or a small room could pass for the whole building. */
+    private const val WHOLE_PLAN = .7
     /**
      * How far from both guesses the size may be, how many sizes are tried and how close two of them are the same one. One
      * guess is the size that was estimated, the other one makes both floors as big as each other.
@@ -64,12 +66,13 @@ internal object StoreyFit {
     class Result(val floors: List<PlanFloor>, val sure: Boolean, val turned: Boolean = false)
 
     /**
-     * Null while the front of one of the two floors is not known, or one of them has no walls. With [exactFront] it is
-     * never moved to another side.
+     * Null when one of the two floors has no walls, or the front of one of them is not known and they are not the same
+     * plan. With [exactFront] it is never moved to another side.
      */
     fun fit(floors: List<PlanFloor>, index: Int, exactFront: Boolean = false): Result? {
         val base = floors.getOrNull(index - 1) ?: return null
         val upper = floors.getOrNull(index) ?: return null
+        if (base.front == null || upper.front == null) return if (exactFront) null else samePlan(floors, index)
         val first = index == 1
         val marked = sizes(base, turned(base, upper) ?: return null, first).mapNotNull(::place)
         val best = marked.filter { it.sure }.maxByOrNull { it.score }
@@ -78,6 +81,64 @@ internal object StoreyFit {
                 .mapNotNull(::place).filter { it.covered >= SAME_PLAN }.maxByOrNull { it.covered })
             ?: marked.lastOrNull() ?: return null
         return Result(floors.toMutableList().apply { set(index - 1, best.below); set(index, best.above) }, best.sure, best.above.front != upper.front)
+    }
+
+    /**
+     * The fit of two floors with the same plan, which can be told without the front of the building. When only one front
+     * is known, the other one follows from it.
+     */
+    private fun samePlan(floors: List<PlanFloor>, index: Int): Result? {
+        val base = floors[index - 1]
+        val upper = floors[index]
+        val below = base.copy(front = base.front ?: PlanSide.BOTTOM)
+        val first = below.front!!.ordinal
+        val sides = PlanSide.entries
+        // Most plans of one building are drawn to the same side, so that one goes first.
+        for (turn in sides.indices) {
+            val side = sides[(first + turn) % sides.size]
+            val found = sizes(below, turned(below, upper.copy(front = side)) ?: return null, index == 1, onlyWhole = turn > 0)
+                .mapNotNull(::place).filter { it.covered >= SAME_PLAN && it.repeated >= WHOLE_PLAN }.maxByOrNull { it.score } ?: continue
+            val baseFront = base.front ?: upper.front?.let { sides[(it.ordinal + sides.size - turn) % sides.size] }
+            val upperFront = upper.front ?: side.takeIf { base.front != null }
+            return Result(floors.toMutableList().apply {
+                set(index - 1, found.below.copy(front = baseFront))
+                set(index, found.above.copy(front = upperFront))
+            }, sure = true)
+        }
+        return null
+    }
+
+    /** Whether the walls of [floor] already stand on the ones [below]. */
+    fun joined(below: PlanFloor, floor: PlanFloor): Boolean {
+        val fixed = Outline.of(below) ?: return false
+        val moving = Outline.of(floor, fixed.axis) ?: return false
+        return fixed.covers(moving, PlanPixel(0.0, 0.0)) >= moving.length * SURE
+    }
+
+    /** The lowest floor that is away from the walls below although its place on them is certain, or null. */
+    fun loose(floors: List<PlanFloor>): Int? =
+        (1..floors.lastIndex).firstOrNull { !joined(floors[it - 1], floors[it]) && fit(floors, it)?.sure == true }
+
+    /**
+     * [floors] with every one that never got a place over the floor below in it, where the walls leave no doubt. Floors
+     * with both fronts marked were already placed, perhaps by hand, and stay unless the one below moves.
+     */
+    fun settled(floors: List<PlanFloor>): List<PlanFloor> = (1..floors.lastIndex).fold(floors) { placed, index ->
+        val below = placed[index - 1]
+        val floor = placed[index]
+        val chosen = below == floors[index - 1] && below.front != null && floor.front != null
+        if (chosen || joined(below, floor)) placed else fit(placed, index)?.takeIf { it.sure }?.floors ?: placed
+    }
+
+    /** The floor [index] in the middle of the one below, as big as it: a start until its front is known. */
+    fun centered(floors: List<PlanFloor>, index: Int): List<PlanFloor> {
+        val below = floors.getOrNull(index - 1)?.copy(front = PlanSide.BOTTOM) ?: return floors
+        val upper = floors.getOrNull(index) ?: return floors
+        val place = sizes(below, turned(below, upper.copy(front = PlanSide.BOTTOM)) ?: return floors, index == 1).last().let(::place) ?: return floors
+        return floors.toMutableList().apply {
+            set(index - 1, place.below.copy(front = floors[index - 1].front))
+            set(index, place.above.copy(front = upper.front))
+        }
     }
 
     private fun turned(below: PlanFloor, floor: PlanFloor) = turn(below, floor)?.let { floor.copy(rotationDegrees = it) }
@@ -89,7 +150,8 @@ internal object StoreyFit {
     private class Sizes(val below: PlanFloor, val above: PlanFloor, val doubt: Double,
                         val enough: Double = if (doubt == 0.0) SURE else SURE_OF_SIZE)
 
-    private class Place(val below: PlanFloor, val above: PlanFloor, val covered: Double, val score: Double, val sure: Boolean)
+    /** [repeated]: how much wall of the floor above stands on the one below, compared to all that the one below has. */
+    private class Place(val below: PlanFloor, val above: PlanFloor, val covered: Double, val repeated: Double, val score: Double, val sure: Boolean)
 
     /** The best place for the floor above in one of its sizes. */
     private fun place(sizes: Sizes): Place? {
@@ -116,7 +178,7 @@ internal object StoreyFit {
         return Place(if (known) below.copy(scaleEstimated = false) else below,
             above.copy(offsetXMeters = offset.x, offsetYMeters = offset.y, scaleEstimated = above.scaleEstimated && !known),
             // By meter of wall and by corner, or the size alone would make one of them better.
-            covered, (score(best) - CORNER * fixed.corners(moving, best)) / moving.length +
+            covered, covered * moving.length / fixed.length, (score(best) - CORNER * fixed.corners(moving, best)) / moving.length +
                 CORNERS * fixed.corners(moving, best) / moving.corners - DOUBT * sizes.doubt, sure)
     }
 
@@ -135,11 +197,7 @@ internal object StoreyFit {
         val after = FloorPlanMath.pixelsPerMeter(measured)
         val ratio = if (before == null || after == null) 1.0 else before / after
         if (ratio == 1.0) return floors.mapIndexed { at, floor -> if (at == index) measured else floor }
-        fun joined(upper: Int): Boolean {
-            val fixed = Outline.of(floors[upper - 1]) ?: return false
-            val moving = Outline.of(floors[upper], fixed.axis) ?: return false
-            return fixed.covers(moving, PlanPixel(0.0, 0.0)) >= moving.length * SURE
-        }
+        fun joined(upper: Int) = joined(floors[upper - 1], floors[upper])
         val lowest = (index downTo 1).firstOrNull { !joined(it) } ?: 0
         val highest = (index + 1..floors.lastIndex).firstOrNull { !joined(it) }?.minus(1) ?: floors.lastIndex
         return floors.mapIndexed { at, floor -> when {

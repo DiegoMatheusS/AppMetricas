@@ -48,6 +48,18 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
     /** The floor being put over the one below it, while the front of the building is asked on both. */
     var joining by mutableStateOf<Int?>(null); private set
 
+    /** A floor away from the walls below although it is known where it goes, to offer putting it there. */
+    val looseFloor: PlanFloor? by derivedStateOf { StoreyFit.loose(project.floors)?.let(project.floors::get) }
+
+    init { settle() }
+
+    /** Projects can come with floors that were never put over the one below, such as when the front was not marked. */
+    private fun settle() {
+        if (!storage.isIntact()) return
+        val floors = StoreyFit.settled(project.floors)
+        if (floors != project.floors) save(project.copy(floors = floors))
+    }
+
     fun open(target: PlanTool) {
         joining = null
         val choice = PlanTool.open(target, floor)
@@ -133,14 +145,33 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
 
     /** The next step after the walls of a floor are known: its place over the floor below, or [then]. */
     fun openPlan(then: PlanTool = PlanTool.starting(floor)) {
-        if (floorIndex > 0 && floor.walls.isNotEmpty() && floor.front == null) return join()
-        joinAgain()
+        val upper = floorIndex.coerceAtLeast(1)
+        if (!joinAgain() && floor.walls.isNotEmpty() && project.floors.getOrNull(upper)?.walls?.isNotEmpty() == true &&
+            listOf(upper - 1, upper).any { project.floors[it].front == null }) {
+            // Whoever does not answer still sees one floor over the other.
+            save(project.copy(floors = StoreyFit.centered(project.floors, upper)))
+            return join(upper)
+        }
         open(then)
     }
 
     /** Floors that were already joined have to meet again after the walls or the size of one of them changed. */
-    private fun joinAgain() {
-        StoreyFit.stack(project.floors, floorIndex.coerceAtLeast(1))?.let { save(project.copy(floors = it.floors)) }
+    private fun joinAgain(): Boolean =
+        StoreyFit.stack(project.floors, floorIndex.coerceAtLeast(1))?.let { save(project.copy(floors = it.floors)) } == true
+
+    /** Puts every floor over the walls below. The first one without a certain place is left for the person to check. */
+    fun align() {
+        for (index in 1..project.floors.lastIndex) {
+            val result = StoreyFit.fit(project.floors, index) ?: return join(index)
+            if (!result.sure) {
+                chooseFloor(index)
+                open(PlanTool.POSITION)
+                message = "Poucas paredes iguais no ${floor.title}. Arraste até as linhas laranja ficarem no lugar."
+                return
+            }
+            if (!save(project.copy(floors = result.floors))) return
+        }
+        message = "Andares alinhados pelas paredes."
     }
 
     /** Puts a floor over the one below it, asking first where the front of the building is on the plans that do not tell. */
@@ -152,7 +183,8 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
             chooseFloor(without)
             open(PlanTool.RECOGNIZE)
             message = "Analise a planta do ${floor.title} para juntar os andares."
-        } else if (missing != null) askFront(missing, index) else place(index)
+        } else if (missing != null && StoreyFit.fit(project.floors, index) == null) askFront(missing, index)
+        else place(index)
     }
 
     /** [upper] is the floor that takes its place once the front of [index] is known. */
@@ -164,7 +196,12 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
 
     /** To move this floor over the one below, once it has a place there. */
     fun openPosition() {
-        if (floor.front == null || project.floors[floorIndex - 1].front == null) join() else open(PlanTool.POSITION)
+        val missing = listOf(floorIndex - 1, floorIndex).firstOrNull { project.floors[it].front == null }
+        when {
+            project.floors[floorIndex - 1].walls.isEmpty() -> join()
+            missing != null -> askFront(missing, floorIndex)
+            else -> open(PlanTool.POSITION)
+        }
     }
 
     fun markFront(side: PlanSide) {
@@ -243,6 +280,7 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
     fun reload() {
         projectId = manager.activeId()
         project = storage.load()
+        settle()
         restart()
         message = damageWarning()
     }
