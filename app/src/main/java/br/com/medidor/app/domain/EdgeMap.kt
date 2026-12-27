@@ -56,7 +56,9 @@ internal class EdgeMap {
         /** The edge goes on beyond what was seen, or behind something, so it is at least this long. */
         val openA: Boolean, val openB: Boolean, val firm: Boolean,
         /** The part of it that nothing hides from the camera now. */
-        val seenA: Point3d = a, val seenB: Point3d = b
+        val seenA: Point3d = a, val seenB: Point3d = b,
+        /** How far from the camera it was when it was measured. */
+        val away: Double = 0.0
     ) {
         val length get() = MeshGeometry.distance(a, b)
         val whole get() = !openA && !openB

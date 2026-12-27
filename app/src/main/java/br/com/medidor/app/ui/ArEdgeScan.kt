@@ -81,7 +81,7 @@ internal class ArEdgeScan(private val worker: ArLineWorker) {
 
     /** True when there is something to keep. */
     fun pin(): Boolean {
-        if (answer?.edges?.any { it.firm } == true) pinned = true
+        if (answer?.edges?.isNotEmpty() == true) pinned = true
         return pinned
     }
 

@@ -1109,7 +1109,7 @@ internal class ArMeasurementRenderer(
         val now = SystemClock.elapsedRealtime()
         if (edges.missedTouch()) showBriefly("Não consegui separar esse objeto. Toque de novo, bem no meio dele.")
         val scene = edges.scene(sight)
-        val measured = scene?.lines.orEmpty().any { it.firm }
+        val measured = scene?.lines.orEmpty().isNotEmpty()
         if (measured || scene == null || scene.hints.isEmpty()) unknownSince = 0L else if (unknownSince == 0L) unknownSince = now
         val message = briefMessage() ?: when {
             edges.state == ArLineWorker.State.LOADING -> "Abrindo a IA que acha as bordas…"
@@ -1118,11 +1118,11 @@ internal class ArMeasurementRenderer(
             scene == null || scene.lines.isEmpty() && scene.hints.isEmpty() ->
                 if (edges.focused) "Aponte de volta para o objeto ou toque no X para ver todas as bordas."
                 else "Aponte para o objeto ou para o piso, em um lugar claro."
-            !measured -> "Bordas encontradas. Mova o celular devagar, uns 5 cm para os lados, para medir."
+            !measured -> "Bordas encontradas, ainda sem tamanho. Mova o celular devagar, uns 5 cm para os lados, para medir."
             edges.focused -> "Medindo só este objeto. Toque no X para ver todas as bordas de novo."
             else -> "Mire em uma borda para ler a medida aqui, ou toque no objeto para medir só ele."
         }
-        val ready = scene != null && (scene.aimed?.firm == true || scene.sizes.isNotEmpty())
+        val ready = scene != null && (scene.aimed != null || scene.sizes.isNotEmpty())
         latest = ArMeasurementFrame(message = message, automatic = automatic,
             canConfirm = ready && frameValidity.canConfirm(now), viewportWidth = viewportWidth, viewportHeight = viewportHeight,
             live = true, pinned = edges.pinned, away = scene?.away, scan = scene,

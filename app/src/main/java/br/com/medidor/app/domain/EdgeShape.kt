@@ -81,7 +81,7 @@ internal object EdgeShape {
             val seenTo = min(end, piece.seenTo)
             if (index >= PIECES || end <= start || seenTo - seenFrom < (end - start) * .15) return@mapIndexedNotNull null
             EdgeMap.Edge(piece.id * PIECES + index, piece.at(start), piece.at(end), piece.error,
-                openA && index == 0, openB && index == places.size - 2, piece.firm, piece.at(seenFrom), piece.at(seenTo))
+                openA && index == 0, openB && index == places.size - 2, piece.firm, piece.at(seenFrom), piece.at(seenTo), piece.away)
         }
     }
 
