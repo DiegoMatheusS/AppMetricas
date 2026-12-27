@@ -474,7 +474,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
         if (scan.sizes.isNotEmpty()) return "Objeto " + if (scan.sizes.max() < 1)
             scan.sizes.joinToString(" × ") { arCentimeters.format(it * 100) } + " cm"
             else scan.sizes.joinToString(" × ") { formatArLength(it) }
-        return scan.aimed?.takeIf { it.firm }?.let { edge ->
+        return scan.aimed?.let { edge ->
             "Borda " + (if (edge.open) "maior que " else "") + formatArLength(edge.meters) + edge.margin?.let { " ± ${formatArMargin(it)}" }.orEmpty()
         }
     }
@@ -526,7 +526,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
         }
         val holding = inputMode != InputMode.POINTS && tankShape == null && (frame.live || frame.points.isEmpty())
         showMain(pin, tankShape == null && !marking && (inputMode != InputMode.POINTS || measurement != null),
-            enabled = pinned || frame.scan?.lines?.any { it.firm } ?: (measurement != null && (!frame.live || frame.canConfirm)), primary = holding)
+            enabled = pinned || frame.scan?.lines?.isNotEmpty() ?: (measurement != null && (!frame.live || frame.canConfirm)), primary = holding)
         // Live outlines have no points to take back; the fixed ones and the confirmed dimensions do.
         val undoable = !frame.live && frame.points.isNotEmpty() || tankShape != null && frame.dimensionIndex > 0
         // Separate points are taken back one by one; a whole object is discarded with the X.
@@ -660,7 +660,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
         val text = when {
             tankShape != null -> listOf("Enquadre o tanque inteiro, visto de lado. Auto mede uma dimensão por vez, ao vivo, sem tirar foto: quando o valor firmar, toque em Confirmar e siga para a próxima. As linhas vão até as bordas visíveis e o diâmetro já considera a curvatura. Arrastar uma ponta fixa a medida para corrigir; Voltar mede ao vivo de novo. Em Pontos, mire com a cruz no centro, ampliada pela lupa, e toque em Marcar; Voltar retira o último ponto. O valor depois de ± é uma margem aproximada.",
                 "Você também pode voltar e digitar as dimensões.")
-            lines != null -> listOf("Auto mostra todas as bordas retas que a câmera vê, em objetos, paredes e no piso. Em branco, a borda foi reconhecida e ainda falta medir: mova o celular uns 5 cm para os lados, devagar. Em verde, ela já tem medida. Mire em uma borda para ler o valor no painel. O sinal > avisa que ela continua fora da imagem ou atrás de alguma coisa.",
+            lines != null -> listOf("Auto mostra todas as bordas retas que a câmera vê, em objetos, paredes e no piso. As linhas ficam fixas no lugar. Em branco e sem número, ainda não há como saber o tamanho: mova o celular uns 5 cm para os lados, devagar. Em verde, a borda já tem a medida, que não muda mais sozinha a cada imagem. Mire em uma borda para ler o valor no painel. O sinal > avisa que ela continua fora da imagem ou atrás de alguma coisa.",
                 "Toque em um objeto para ficar só com as bordas dele; o X volta a mostrar todas. Fixar mantém as medidas na tela, mesmo ao mover a câmera, até você tocar em Soltar. Salvar guarda no histórico o que está no painel.",
                 "Objeto contorna o que você tocar e mostra também a área. $outline", points, card, notes, lines?.summary, edges?.summary)
             else -> listOf("Aponte para o objeto e mova o celular uns 5 cm para os lados, devagar: é esse movimento que mede a distância. $outline O app já procura outro objeto quando o medido sai da tela, se a medida não estiver fixada. Fixar prende a medida na tela até você tocar em Soltar. Salvar guarda no histórico. Objeto mede o que você tocar.",

@@ -3,6 +3,7 @@ package br.com.medidor.app.ui
 import android.content.Context
 import android.os.SystemClock
 import br.com.medidor.app.domain.EdgeFocus
+import br.com.medidor.app.domain.EdgeKeeper
 import br.com.medidor.app.domain.EdgeMap
 import br.com.medidor.app.domain.EdgePicture
 import br.com.medidor.app.domain.EdgeView
@@ -57,6 +58,7 @@ internal class ArLineWorker(private val context: Context) : Closeable {
     // Only used on the thread of the lines.
     private var lineModel: LineModel? = null
     private val map = EdgeMap()
+    private val keeper = EdgeKeeper()
     private var focus: EdgeFocus? = null
     private var mapRound = 0
     // Only used on the thread of the objects.
@@ -84,7 +86,10 @@ internal class ArLineWorker(private val context: Context) : Closeable {
         lines.guarded(after = { busy = false }) {
             val model = checkNotNull(lineModel)
             if (!start(image.round)) return@guarded
-            imageMillis = timed { map.observe(image.view, model.lines(image.picture), image.surfaces, image.points, image.time) }
+            imageMillis = timed {
+                map.observe(image.view, model.lines(image.picture), image.surfaces, image.points, image.time)
+                keeper.update(image.view, map.edges, map.hints, image.time)
+            }
             publish()
         }
     }
@@ -123,11 +128,11 @@ internal class ArLineWorker(private val context: Context) : Closeable {
         if (!start(touch.round)) return
         val current = focus
         if (touch.again) {
-            if (current != null && found != null) current.add(EdgeFocus.Look(touch.view, found), map.edges)
+            if (current != null && found != null) current.add(EdgeFocus.Look(touch.view, found), keeper.edges)
         } else {
             val ray = touch.view.toward(touch.x, touch.y)
             if (found == null || ray == null) missed.set(touch.round)
-            else focus = EdgeFocus(touch.view.eye, ray, touch.distance).also { it.add(EdgeFocus.Look(touch.view, found), map.edges) }
+            else focus = EdgeFocus(touch.view.eye, ray, touch.distance).also { it.add(EdgeFocus.Look(touch.view, found), keeper.edges) }
         }
         publish()
     }
@@ -137,6 +142,7 @@ internal class ArLineWorker(private val context: Context) : Closeable {
         if (round > mapRound) {
             mapRound = round
             map.reset()
+            keeper.reset()
             focus = null
         }
         return round == mapRound
@@ -144,9 +150,9 @@ internal class ArLineWorker(private val context: Context) : Closeable {
 
     private fun publish() {
         val chosen = focus
-        answer.set(if (chosen == null) Answer(mapRound, map.edges, map.hints) else {
-            val own = chosen.own(map.edges)
-            Answer(mapRound, own, map.hints.filter { chosen.belongs(it.a, it.b) }, chosen.place(own), chosen.whole)
+        answer.set(if (chosen == null) Answer(mapRound, keeper.edges, keeper.hints) else {
+            val own = chosen.own(keeper.edges)
+            Answer(mapRound, own, keeper.hints.filter { chosen.belongs(it.a, it.b) }, chosen.place(own), chosen.whole)
         })
     }
 

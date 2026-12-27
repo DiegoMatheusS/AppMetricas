@@ -7,8 +7,8 @@ import android.graphics.PointF
 import br.com.medidor.app.domain.MeasurementLabelLayout
 
 /**
- * Draws every edge of the scene: thin and white when it was only recognized, green when it is
- * measured and thicker under the crosshair. The caption stays on its own line, and an edge without
+ * Draws every edge of the scene: thin, white and without a value when it was only recognized, green
+ * when it is measured and thicker under the crosshair. The caption stays on its own line, and an edge without
  * room for it goes without one.
  */
 internal class ArEdgeScenePainter(private val density: Float, textSize: Float, private val caption: (Double) -> String) {
@@ -24,7 +24,6 @@ internal class ArEdgeScenePainter(private val density: Float, textSize: Float, p
     }
 
     private val measured = stroke(3f, LIME)
-    private val settling = stroke(2f, Color.argb(170, 192, 245, 101))
     private val glow = stroke(8f, Color.argb(150, 255, 255, 255))
     private val hint = stroke(1.5f, Color.argb(190, 255, 255, 255))
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK }
@@ -44,12 +43,12 @@ internal class ArEdgeScenePainter(private val density: Float, textSize: Float, p
             canvas.drawLine(a.x, a.y, b.x, b.y, paint)
         }
         for ((start, end) in scene.hints) line(start, end, hint)
-        for (edge in scene.lines) if (edge !== scene.aimed) line(edge.start, edge.end, if (edge.firm) measured else settling)
+        for (edge in scene.lines) if (edge !== scene.aimed) line(edge.start, edge.end, measured)
         scene.aimed?.let {
             line(it.start, it.end, glow)
-            line(it.start, it.end, if (it.firm) measured else settling)
+            line(it.start, it.end, measured)
         }
-        for (edge in scene.lines) if (edge.firm) {
+        for (edge in scene.lines) {
             if (edge.startSeen) map(edge.start)?.let { corner(canvas, it) }
             if (edge.endSeen) map(edge.end)?.let { corner(canvas, it) }
         }
@@ -70,7 +69,7 @@ internal class ArEdgeScenePainter(private val density: Float, textSize: Float, p
 
     private fun captions(canvas: Canvas, scene: ArEdgeScene, width: Int, height: Int, map: (PointF) -> PointF?) {
         // The first ones get the room, and the one under the crosshair is what the person is looking at.
-        val edges = (listOfNotNull(scene.aimed) + scene.lines.filter { it !== scene.aimed && it.labelled }).filter { it.firm }
+        val edges = listOfNotNull(scene.aimed) + scene.lines.filter { it !== scene.aimed && it.labelled }
         val texts = mutableListOf<String>()
         val labels = mutableListOf<MeasurementLabelLayout.Label>()
         for (edge in edges) {
@@ -84,7 +83,7 @@ internal class ArEdgeScenePainter(private val density: Float, textSize: Float, p
         MeasurementLabelLayout.place(labels, width.toFloat(), height.toFloat(), 3 * density, steps = 1).forEachIndexed { index, place ->
             val (x, y) = place ?: return@forEachIndexed
             val size = labels[index]
-            val chosen = index == 0 && scene.aimed?.firm == true
+            val chosen = index == 0 && scene.aimed != null
             canvas.drawRoundRect(x - size.halfWidth, y - size.halfHeight, x + size.halfWidth, y + size.halfHeight,
                 5 * density, 5 * density, if (chosen) measured else ink)
             label.color = if (chosen) INK else Color.WHITE
