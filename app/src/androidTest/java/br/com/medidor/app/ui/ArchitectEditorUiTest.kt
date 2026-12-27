@@ -319,6 +319,26 @@ class ArchitectEditorUiTest {
         assertEquals("que só existe quando a planta chega", 2, storage.load().floors.size)
     }
 
+    @Test fun aFloorIsDeletedOnlyAfterAskingAndUndoBringsItBack() {
+        markScaleAndDrawRoom()
+        val ground = floor
+        val plan = ArchitectPlan(listOf(ground, ground.copy(title = "2º andar")), selectedFloor = 1)
+        storage.save(plan)
+        show()
+        open("Maquete 3D")
+        open("Excluir andar")
+        screen.node("Excluir 2º andar?")
+        open("Cancelar")
+        assertEquals("Cancelar não muda nada", plan, storage.load())
+        open("Excluir andar")
+        open("Excluir")
+        screen.node("2º andar excluído. Desfazer traz de volta.")
+        assertEquals(ground, floor)
+        open("Desfazer")
+        screen.node("2º andar de volta.")
+        assertEquals(plan, storage.load())
+    }
+
     /** The size of the ground floor was corrected to twice what the app guesses for the photo of the upper one. */
     @Test fun theSamePlanOnBothFloorsHasTheSizeOfTheWholeHouse() {
         fun wall(ax: Float, ay: Float, bx: Float, by: Float) = PlanWall(PlanPoint(ax, ay), PlanPoint(bx, by))

@@ -102,6 +102,8 @@ internal class ModelOptions(allFloors: Boolean = true, lines: Boolean = true, fi
 internal fun ModelPanel(editor: PlanEditorState, view: OrbitView, options: ModelOptions) {
     val floor = editor.floor
     var height by remember(editor.floorIndex) { mutableStateOf(false) }
+    var deleting by remember(editor.floorIndex) { mutableStateOf(false) }
+    if (deleting) DeleteFloorDialog(editor) { deleting = false }
     val camera = cameraAction(editor)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MeasurementToolRow(listOf(camera.copy(label = "Ver na câmera (AR)"), exportAction(editor)), columns = 2)
@@ -122,8 +124,9 @@ internal fun ModelPanel(editor: PlanEditorState, view: OrbitView, options: Model
             MeasureAction("Posição", "Posição do andar", MeasureIcon.MOVE, action = editor::openPosition).takeIf { editor.floorIndex > 0 }
         ), columns = if (editor.floorIndex > 0) 7 else if (editor.project.floors.size > 1) 6 else 5)
         if (editor.project.floors.size > 1) MeasurementToolRow(listOf(
-            MeasureAction("Alinhar andares", "Alinhar andares", MeasureIcon.AUTO, selected = editor.looseFloor != null) { editor.align() }
-        ), columns = 1)
+            MeasureAction("Alinhar andares", "Alinhar andares", MeasureIcon.AUTO, selected = editor.looseFloor != null) { editor.align() },
+            MeasureAction("Excluir ${floor.title}", "Excluir andar", MeasureIcon.DELETE) { deleting = true }
+        ), columns = 2)
     }
 }
 
@@ -169,13 +172,7 @@ internal fun FloorsPanel(editor: PlanEditorState, onNewFloor: () -> Unit) {
     val floor = editor.floor
     val free = project.floors.size < ArchitectPlan.MAX_FLOORS
     var deleting by remember { mutableStateOf(false) }
-    if (deleting) AlertDialog(
-        onDismissRequest = { deleting = false },
-        title = { Text("Excluir ${floor.title}?") },
-        text = { Text("A planta, as paredes, as portas e as janelas deste andar saem do projeto.") },
-        confirmButton = { TextButton(onClick = { deleting = false; editor.deleteFloor() }) { Text("Excluir andar") } },
-        dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancelar") } }
-    )
+    if (deleting) DeleteFloorDialog(editor) { deleting = false }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = free, onClick = onNewFloor) { Text("Escanear mais um andar") }
@@ -191,6 +188,18 @@ internal fun FloorsPanel(editor: PlanEditorState, onNewFloor: () -> Unit) {
         }
         WallHeightField(editor)
     }
+}
+
+@Composable
+private fun DeleteFloorDialog(editor: PlanEditorState, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Excluir ${editor.floor.title}?") },
+        text = { Text("A planta, as paredes, as portas e as janelas deste andar saem do projeto. " +
+            "Desfazer traz o andar de volta enquanto o editor estiver aberto.") },
+        confirmButton = { TextButton(onClick = { onClose(); editor.deleteFloor() }) { Text("Excluir") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancelar") } }
+    )
 }
 
 internal fun positionActions(editor: PlanEditorState) = listOf(
