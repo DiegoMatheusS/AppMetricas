@@ -194,8 +194,8 @@ private fun quickActions(
                 selected?.let { editor.edit(editor.floor.copy(openings = editor.floor.openings - it)) }
             })
         }
-        // With all three there would be no room for the title on a small phone.
-        PlanTool.POSITION -> positionActions(editor).drop(1)
+        // With all of them there would be no room for the title on a small phone.
+        PlanTool.POSITION -> positionActions(editor).drop(2)
         // Walls that already exist are only replaced after a warning, which is with the other buttons.
         PlanTool.RECOGNIZE -> if (bitmap == null || editor.floor.walls.isNotEmpty() || analysis.busy) emptyList() else listOf(
             MeasureAction("Desenhar", "Desenhar eu mesmo", MeasureIcon.EDIT) { editor.open(PlanTool.DRAW) },
