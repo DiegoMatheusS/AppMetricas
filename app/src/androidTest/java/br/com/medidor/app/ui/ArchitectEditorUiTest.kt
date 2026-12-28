@@ -301,7 +301,6 @@ class ArchitectEditorUiTest {
         assertEquals("No canto da frente", 3.0, front.first, .03)
         assertEquals("No canto da frente", 4.0, front.second, .03)
 
-        open("Posição do andar")
         drag(.5f, .5f, .7f, .5f)
         assertEquals("As paredes de baixo acompanham o dedo", placed.offsetXMeters + 2, top().offsetXMeters, .4)
         assertTrue("O app não muda o que foi movido à mão", top().movedByHand)
