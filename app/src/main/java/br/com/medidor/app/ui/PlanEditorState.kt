@@ -18,11 +18,14 @@ import br.com.medidor.app.domain.PlanRooms
 import br.com.medidor.app.domain.PlanSheetGeometry
 import br.com.medidor.app.domain.PlanSide
 import br.com.medidor.app.domain.PlanSize
+import br.com.medidor.app.domain.PlanStair
 import br.com.medidor.app.domain.PlanTool
 import br.com.medidor.app.domain.SheetSize
 import br.com.medidor.app.domain.StoreyFit
 import br.com.medidor.app.domain.WallSession
 import br.com.medidor.app.domain.WallStep
+import br.com.medidor.app.domain.joinReach
+import kotlin.math.abs
 
 /** Project open in the editor. Every change is saved first and shown only if that worked. */
 @Stable
@@ -204,6 +207,30 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         }
     }
 
+    /** Two opposite corners, one touch each. With the stairs on both floors, the upper one goes over the ones below. */
+    fun markStair(point: PlanPoint) {
+        val from = marks.singleOrNull() ?: return mark(point, limit = 2)
+        if (minOf(abs(from.x - point.x) * floor.imageWidth, abs(from.y - point.y) * floor.imageHeight) < floor.joinReach) {
+            message = "Toque no canto oposto, na diagonal da escada."
+            return
+        }
+        marks = emptyList()
+        if (!edit(floor.copy(stair = PlanStair(from, point)))) return
+        joinAgain()
+        val missing = listOf(floorIndex - 1, floorIndex + 1).firstOrNull { index ->
+            project.floors.getOrNull(index)?.let { it.walls.isNotEmpty() && it.stair == null } == true
+        }
+        message = when {
+            missing != null -> "Escada marcada. Marque também no ${project.floors[missing].title}, nos números do alto."
+            floorIndex > 0 -> landed(floorIndex)
+            else -> "Escada marcada."
+        }
+    }
+
+    fun removeStair() {
+        if (edit(floor.copy(stair = null))) joinAgain()
+    }
+
     private fun place(index: Int) {
         val result = StoreyFit.stack(project.floors, index) ?: return
         if (!save(project.copy(floors = result.floors, selectedFloor = index))) return
@@ -215,7 +242,10 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
     private fun landed(index: Int): String {
         val floor = project.floors[index]
         val size = StoreyFit.rectangle(floor)?.let { " ${rectangleText(it)}." }.orEmpty()
-        return "${floor.title} encaixado sobre o ${project.floors[index - 1].title}.$size" +
+        val stairs = StoreyFit.stairGap(project.floors[index - 1], floor)?.let {
+            if (it <= StoreyFit.SAME_STAIR) " Escada sobre escada." else " As escadas ficaram a ${formatMeters(it)} m uma da outra: confira."
+        }.orEmpty()
+        return "${floor.title} encaixado sobre o ${project.floors[index - 1].title}.$stairs$size" +
             if (floor.scaleEstimated) " Tamanho estimado." else ""
     }
 
@@ -309,7 +339,7 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         message = null
         joining = null
         // Browsing floors or projects should not close the panel being used for it, nor the tool that works on every floor.
-        val stays = tool in setOf(PlanTool.FLOORS, PlanTool.PROJECT, PlanTool.MODEL, PlanTool.EXPORT, PlanTool.OPENINGS, PlanTool.ROOMS) &&
+        val stays = tool in setOf(PlanTool.FLOORS, PlanTool.PROJECT, PlanTool.MODEL, PlanTool.EXPORT, PlanTool.OPENINGS, PlanTool.ROOMS, PlanTool.STAIR) &&
             PlanTool.open(tool, floor).tool == tool
         if (!stays) tool = PlanTool.starting(floor)
     }

@@ -179,6 +179,22 @@ class NativeVisionTest {
             assertEquals("Aberturas: ${floor.openings}", listOf(OpeningType.DOOR), floor.openings.map { it.type })
             assertTrue("Nada escrito que sirva de medida", floor.scaleEstimated)
             assertEquals("Estimada pelas portas e paredes", 100.0, FloorPlanMath.pixelsPerMeter(floor)!!, 20.0)
+            assertNull("Nem escada", floor.stair)
+        } finally { bitmap.recycle() }
+    }
+
+    @Test fun theTreadsOfAPlanAreItsStairs() {
+        val bitmap = paintedPlan()
+        val thin = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; strokeWidth = 2f }
+        val left = 760f
+        val top = 220f
+        Canvas(bitmap).apply { for (step in 0..8) drawLine(left, top + step * 28, left + 100, top + step * 28, thin) }
+        try {
+            val stair = analyzed(bitmap).stair
+            assertNotNull("Escada", stair)
+            assertEquals(left, minOf(stair!!.from.x, stair.to.x) * bitmap.width, 12f)
+            assertEquals(top, minOf(stair.from.y, stair.to.y) * bitmap.height, 12f)
+            assertEquals(top + 8 * 28, maxOf(stair.from.y, stair.to.y) * bitmap.height, 12f)
         } finally { bitmap.recycle() }
     }
 

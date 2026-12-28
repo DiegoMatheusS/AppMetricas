@@ -14,6 +14,7 @@ enum class PlanTool(val title: String) {
     FLOORS("Andares"),
     FRONT("Frente da casa"),
     POSITION("Posição"),
+    STAIR("Escada"),
     EXPORT("Exportar"),
     PROJECT("Projeto");
 

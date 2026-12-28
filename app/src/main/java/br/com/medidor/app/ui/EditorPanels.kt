@@ -183,6 +183,7 @@ internal fun FloorsPanel(editor: PlanEditorState, onNewFloor: () -> Unit) {
             if (editor.floorIndex > 0) SecondaryButton(onClick = editor::openPosition) { Text("Posição sobre o de baixo") }
             if (project.floors.size > 1) {
                 SecondaryButton(enabled = floor.walls.isNotEmpty(), onClick = { editor.askFront() }) { Text("Marcar a frente") }
+                SecondaryButton(enabled = floor.walls.isNotEmpty(), onClick = { editor.open(PlanTool.STAIR) }) { Text("Marcar a escada") }
                 SecondaryButton(onClick = { deleting = true }) { Text("Excluir andar") }
             }
         }
@@ -208,12 +209,22 @@ internal fun positionActions(editor: PlanEditorState) = listOf(
     MeasureAction("Ver 3D", "Ver os andares em 3D", MeasureIcon.MODEL, selected = true) { editor.open(PlanTool.MODEL) }
 )
 
+/** For a plan where the stairs were not found, or something else was taken for them. */
+@Composable
+internal fun StairPanel(editor: PlanEditorState) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SecondaryButton(enabled = editor.floor.stair != null, onClick = editor::removeStair) { Text("Tirar a escada") }
+        SecondaryButton(onClick = { editor.open(PlanTool.MODEL) }) { Text("Ver 3D") }
+    }
+}
+
 /** The exact place of a floor over the one below it. */
 @Composable
 internal fun PositionPanel(editor: PlanEditorState) {
     val floor = editor.floor
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MeasurementToolRow(positionActions(editor), columns = 3)
+        SecondaryButton(onClick = { editor.open(PlanTool.STAIR) }) { Text("Marcar a escada") }
         var x by remember(floor.offsetXMeters) { mutableStateOf(formatMeters(floor.offsetXMeters)) }
         var y by remember(floor.offsetYMeters) { mutableStateOf(formatMeters(floor.offsetYMeters)) }
         var turn by remember(floor.rotationDegrees) { mutableStateOf(formatMeters(floor.rotationDegrees)) }

@@ -61,6 +61,7 @@ import br.com.medidor.app.domain.PlanRooms
 import br.com.medidor.app.domain.WallEnd
 import br.com.medidor.app.domain.WallLabels
 import br.com.medidor.app.domain.at
+import br.com.medidor.app.domain.stairLines
 import java.util.Locale
 import kotlin.math.min
 
@@ -135,6 +136,7 @@ private val WallColor = Color(0xFF14AD9C)
 private val ScaleColor = Color(0xFFFF9800)
 private val DoorColor = Color(0xFFE65100)
 private val WindowColor = Color(0xFF7C4DFF)
+private val StairColor = Color(0xFF8E24AA)
 private val PerspectiveColor = Color(0xFFFFC107)
 private val GuideColor = Color(0xFFD81B60)
 internal val BelowColor = Color(0xFFFF9F43)
@@ -164,6 +166,7 @@ internal fun FloorPlanCanvas(
 ) {
     val image = remember(bitmap) { bitmap.asImageBitmap() }
     val text = rememberTextMeasurer(cacheSize = 64)
+    val stair = remember(floor) { floor.stairLines() }
     val currentFloor by rememberUpdatedState(floor)
     val currentZoom by rememberUpdatedState(zoom)
     val currentHandles by rememberUpdatedState(handles)
@@ -249,6 +252,7 @@ internal fun FloorPlanCanvas(
                 dot(ScaleColor, refA, 5f)
                 dot(ScaleColor, refB, 5f)
             }
+            stair.forEach { line(StairColor, it.start, it.end, 2.5f) }
             val edited = handles?.let { floor.walls.getOrNull(it.wall) }
             if (showLines) {
                 floor.walls.forEach { wall ->

@@ -314,6 +314,33 @@ class ArchitectEditorUiTest {
         assertEquals("que só existe quando a planta chega", 2, storage.load().floors.size)
     }
 
+    @Test fun theStairsMarkedOnBothFloorsGoOneOverTheOther() {
+        fun wall(ax: Float, ay: Float, bx: Float, by: Float) = PlanWall(PlanPoint(ax, ay), PlanPoint(bx, by))
+        val image = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val ground = PlanFloor("Térreo", storage.saveImage(image), 1000, 1000, 10.0, PlanPoint(0f, 0f), PlanPoint(1f, 0f),
+            walls = listOf(wall(.2f, .1f, .8f, .1f), wall(.8f, .1f, .8f, .9f), wall(.8f, .9f, .2f, .9f), wall(.2f, .9f, .2f, .1f)))
+        val upper = ground.copy(title = "2º andar", walls = listOf(wall(.3f, .3f, .7f, .3f), wall(.7f, .3f, .7f, .8f),
+            wall(.7f, .8f, .3f, .8f), wall(.3f, .8f, .3f, .3f)))
+        storage.save(ArchitectPlan(listOf(ground, upper)))
+        show()
+        open("Planta, escala, andares, exportar e projeto")
+        open("Andares")
+        open("Marcar a escada")
+        tap(.4f, .4f)
+        screen.node("Agora toque no canto oposto da escada.")
+        tap(.5f, .6f)
+        screen.node("Escada marcada. Marque também no 2º andar, nos números do alto.")
+        open("2º andar")
+        tap(.5f, .5f)
+        tap(.6f, .7f)
+        val floors = storage.load().floors
+        val (below, above) = floors.map { PlanFloorPose.worldMeters(it, it.stair!!.from)!! }
+        assertEquals("Escada sobre escada", below.first, above.first, .3)
+        assertEquals("Escada sobre escada", below.second, above.second, .3)
+        open("Tirar a escada")
+        assertNull(storage.load().floors[1].stair)
+    }
+
     @Test fun aFloorIsDeletedOnlyAfterAskingAndUndoBringsItBack() {
         markScaleAndDrawRoom()
         val ground = floor
