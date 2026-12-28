@@ -166,17 +166,81 @@ class StoreyFitTest {
         assertEquals("mas o app oferece alinhar", 1, StoreyFit.loose(byHand))
     }
 
-    @Test fun anotherPlanWaitsForTheFrontInTheMiddleOfTheFloorBelow() {
+    /** The corners of the rectangle around a floor, where it is in the project. */
+    private fun corners(floor: PlanFloor) = world(floor).flatten().let { ends ->
+        listOf(ends.minOf { it.first } to ends.minOf { it.second }, ends.maxOf { it.first } to ends.maxOf { it.second })
+    }
+
+    /** Nothing but the outer rectangle is the same, 16 x 20 m in the photo of this one. */
+    private val another = floor("2º andar", null, 80.0, wall(2.0, 0.0, 18.0, 0.0), wall(18.0, 0.0, 18.0, 20.0), wall(18.0, 20.0, 2.0, 20.0),
+        wall(2.0, 20.0, 2.0, 0.0), wall(2.0, 5.0, 18.0, 5.0), wall(11.0, 5.0, 11.0, 20.0), wall(2.0, 14.0, 11.0, 14.0)).copy(scaleEstimated = true)
+
+    @Test fun anotherPlanGoesStraightToTheCornersOfTheFloorBelow() {
+        val floors = listOf(ground, another)
+        assertEquals("O app oferece alinhar", 1, StoreyFit.loose(floors))
+        val result = StoreyFit.fit(floors, 1)!!
+        assertTrue(result.sure)
+        assertEquals("O térreo não sai do lugar", ground, result.floors[0])
+        assertSamePlace(corners(ground), corners(result.floors[1]))
+        assertFalse("O tamanho é o do térreo", result.floors[1].scaleEstimated)
+        assertNull("Ninguém marcou a frente", result.floors[1].front)
+        assertEquals("Sozinho, ao abrir", result.floors, StoreyFit.settled(floors))
+        assertNull(StoreyFit.loose(result.floors))
+        assertEquals("De novo, no mesmo lugar", result.floors, StoreyFit.fit(result.floors, 1)!!.floors)
+    }
+
+    @Test fun theAreaIsTheOneOfTheBuildingOnEveryFloor() {
+        val above = StoreyFit.fit(listOf(ground, another.copy(openings = listOf(PlanOpening(0, OpeningType.WINDOW, .5, 3.0, 1.0, 1.0)))), 1)!!.floors[1]
+        for (floor in listOf(ground, above)) {
+            val size = StoreyFit.rectangle(floor)!!
+            assertEquals(8.0, size.width, .02)
+            assertEquals(10.0, size.depth, .02)
+            assertEquals(80.0, size.areaM2, .2)
+            assertEquals("Os cômodos fecham o retângulo", 80.0, PlanRooms.find(floor).totalM2, .2)
+        }
+        assertEquals("As janelas ficam com o tamanho da casa", 1.5, above.openings.single().widthMeters, .01)
+        assertNull(StoreyFit.rectangle(PlanFloor("Vazio")))
+    }
+
+    @Test fun aKnownSizeAboveGivesTheSizeToAllTheFloorsThatWereGuessed() {
+        val guess = ground.copy(scaleEstimated = true)
+        val two = StoreyFit.fit(listOf(guess, another), 1)!!.floors
+        assertTrue(two.all { it.scaleEstimated })
+        val floors = StoreyFit.fit(two + another.copy(title = "3º andar", scaleEstimated = false), 2)!!.floors
+        for (floor in floors) assertEquals(16.0 * 20, StoreyFit.rectangle(floor)!!.areaM2, 1.0)
+        assertSamePlace(corners(floors[0]), corners(floors[1]))
+        assertSamePlace(corners(floors[0]), corners(floors[2]))
+    }
+
+    @Test fun aMeasuredFloorKeepsItsSizeInsideTheRectangleBelow() {
         val upper = floor("2º andar", null, 50.0, wall(9.0, 9.0, 17.0, 9.0), wall(17.0, 9.0, 17.0, 15.0),
             wall(17.0, 15.0, 9.0, 15.0), wall(9.0, 15.0, 9.0, 9.0))
-        val floors = listOf(ground, upper)
-        assertNull(StoreyFit.fit(floors, 1))
-        assertEquals("Sem certeza o app não mexe sozinho", floors, StoreyFit.settled(floors))
-        assertNull(StoreyFit.loose(floors))
-        val placed = StoreyFit.centered(floors, 1)
-        assertNull("A frente continua por perguntar", placed[1].front)
-        val ends = world(placed[1]).flatten()
-        assertEquals(-2.0, (ends.minOf { it.first } + ends.maxOf { it.first }) / 2, .01)
+        val placed = StoreyFit.settled(listOf(ground, upper))
+        assertEquals(48.0, StoreyFit.rectangle(placed[1])!!.areaM2, .01)
+        val (low, high) = corners(ground)
+        val (from, to) = corners(placed[1])
+        assertEquals(low.first, from.first, .02)
+        assertEquals(high.first, to.first, .02)
+        assertTrue("$from $to", from.second >= low.second - .02 && to.second <= high.second + .02)
+    }
+
+    @Test fun aPlanDrawnSidewaysIsTurnedToFitTheRectangle() {
+        fun turned(point: PlanPoint) = PlanPoint(1 - point.y, point.x)
+        val long = floor("Térreo", null, 50.0, wall(4.0, 3.0, 10.0, 3.0), wall(10.0, 3.0, 10.0, 15.0), wall(10.0, 15.0, 4.0, 15.0), wall(4.0, 15.0, 4.0, 3.0))
+        val sideways = long.copy(walls = (long.walls + PlanWall(PlanPoint(.2f, .3f), PlanPoint(.5f, .3f))).map { PlanWall(turned(it.start), turned(it.end)) },
+            scaleEstimated = true, knownMeters = 30.0)
+        assertSamePlace(corners(long), corners(StoreyFit.fit(listOf(long, sideways), 1)!!.floors[1]))
+    }
+
+    @Test fun aFloorMovedOrTurnedByHandStaysThatWay() {
+        val placed = StoreyFit.fit(listOf(ground.copy(front = null), another), 1)!!.floors
+        val moved = listOf(placed[0], placed[1].copy(offsetXMeters = placed[1].offsetXMeters + 3, movedByHand = true))
+        assertEquals(moved, StoreyFit.settled(moved))
+        assertEquals("mas o app oferece alinhar", 1, StoreyFit.loose(moved))
+        assertEquals(placed, StoreyFit.fit(moved, 1)!!.floors)
+        val turned = generateSequence(placed) { StoreyFit.quarterTurned(it, 1)!!.floors }.take(5).toList()
+        assertEquals(listOf(0.0, 90.0, 180.0, 270.0, 0.0), turned.map { (it[1].rotationDegrees + 360) % 360 })
+        assertSamePlace(corners(ground), corners(turned[2][1]))
     }
 
     @Test fun aMeasureGivenLaterIsForTheWholeBuilding() {
@@ -203,10 +267,7 @@ class StoreyFitTest {
         assertEquals("Do tamanho todo do térreo", below.maxOf { it.first } - below.minOf { it.first }, ends.maxOf { it.first } - ends.minOf { it.first }, .05)
     }
 
-    @Test fun nothingToDoWithoutTheFrontOrTheWalls() {
-        val half = ground.copy(walls = ground.walls.drop(2))
-        assertNull(StoreyFit.fit(listOf(ground, half.copy(front = null)), 1))
-        assertNull(StoreyFit.fit(listOf(ground.copy(front = null), half), 1))
+    @Test fun nothingToDoWithoutTheWalls() {
         assertNull(StoreyFit.fit(listOf(ground, ground.copy(walls = emptyList())), 1))
         assertNull("O térreo não tem andar abaixo", StoreyFit.fit(listOf(ground), 0))
     }

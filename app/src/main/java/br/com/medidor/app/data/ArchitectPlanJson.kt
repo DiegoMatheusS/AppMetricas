@@ -78,7 +78,8 @@ internal object ArchitectPlanJson {
                 front = PlanSide.entries.firstOrNull { it.name == f.optString("front") },
                 sheetWidthCm = f.optDouble("sheetWidthCm").takeIf { it.isFinite() && it in 1.0..200.0 },
                 scaleEstimated = f.optBoolean("scaleEstimated"),
-                roomNames = roomNames
+                roomNames = roomNames,
+                movedByHand = f.optBoolean("movedByHand")
             )
         }
 
@@ -129,6 +130,7 @@ internal object ArchitectPlanJson {
         f.front?.let { put("front", it.name) }
         f.sheetWidthCm?.let { put("sheetWidthCm", it) }
         if (f.scaleEstimated) put("scaleEstimated", true)
+        if (f.movedByHand) put("movedByHand", true)
         f.referenceStart?.let { put("refA", point(it)) }
         f.referenceEnd?.let { put("refB", point(it)) }
         put("walls", array(f.walls) { wall ->

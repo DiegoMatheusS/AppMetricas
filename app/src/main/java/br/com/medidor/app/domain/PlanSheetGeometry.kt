@@ -64,7 +64,7 @@ object PlanSheetGeometry {
             referenceStart = meters?.let { PlanPoint(0f, 0f) },
             referenceEnd = meters?.let { PlanPoint(1f, 0f) },
             walls = emptyList(), openings = emptyList(),
-            front = null, roomNames = emptyList()
+            front = null, roomNames = emptyList(), movedByHand = false
         )
     }
 }

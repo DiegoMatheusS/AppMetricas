@@ -59,9 +59,10 @@ internal class PlanAnalysis(private val scope: CoroutineScope, private val read:
                 if (found == null) editor.message = NOTHING_FOUND
                 else if (editor.edit(found)) {
                     editor.openPlan(then = PlanTool.MODEL)
-                    // The question about the front of the building is what matters while it is there.
-                    if (editor.tool == PlanTool.MODEL) editor.message = PlanRecognition.summary(found, photo.coloured,
+                    // Over another floor, where it landed and its size come first.
+                    if (editor.floorIndex == 0 || editor.message == null) editor.message = PlanRecognition.summary(found, photo.coloured,
                         written = !found.scaleEstimated && (floor.scaleEstimated || !floor.calibrated))
+                    else if (photo.coloured) editor.message += " A planta é colorida: confira as paredes."
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { editor.message = "Não foi possível analisar a planta: ${e.localizedMessage}" }

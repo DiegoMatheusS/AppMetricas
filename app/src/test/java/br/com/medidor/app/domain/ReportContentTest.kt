@@ -40,6 +40,9 @@ class ReportContentTest {
         assertTrue(pages[1].texts().containsAll(listOf("Térreo", "Sala", "12,00 m²", "14,00 m", "Total", "24,00 m²",
             "Cobertura", "Portas e janelas do projeto", "P1", "0,80 m", "2,10 m")))
         assertTrue("Página 2 de 2" in pages[1].texts())
+        assertTrue("Retângulo total: 8,00 × 3,00 m, com 24,00 m²." in pages[1].texts())
+        val both = ReportContent.architect("Casa", ArchitectPlan(listOf(floor, floor.copy(title = "2º andar"))), "22/12/2026").texts()
+        assertTrue(both.joinToString(" ").contains("Soma dos retângulos dos 2 andares: 48,00 m². Soma dos cômodos fechados: 48,00 m²."))
     }
 
     @Test fun wrapsLongValuesWithoutDataLoss() {
