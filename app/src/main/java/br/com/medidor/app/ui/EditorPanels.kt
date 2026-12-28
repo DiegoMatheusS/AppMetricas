@@ -176,6 +176,8 @@ internal fun FloorsPanel(editor: PlanEditorState, onNewFloor: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = free, onClick = onNewFloor) { Text("Escanear mais um andar") }
+            if (project.floors.size > 1)
+                SecondaryButton(enabled = floor.walls.isNotEmpty(), onClick = { editor.open(PlanTool.STAIR) }) { Text("Marcar a escada") }
             SecondaryButton(enabled = free, onClick = { editor.addFloor(copy = true) }) { Text("Repetir este andar") }
             SecondaryButton(enabled = free, onClick = { if (editor.canAddFloor()) editor.addFloor(copy = false) }) {
                 Text("Andar de PDF, DXF ou cômodo")
@@ -204,16 +206,26 @@ private fun DeleteFloorDialog(editor: PlanEditorState, onClose: () -> Unit) {
 
 internal fun positionActions(editor: PlanEditorState) = listOf(
     MeasureAction("Girar", "Girar o andar um quarto de volta", MeasureIcon.TURN) { editor.turnOverBelow() },
+    MeasureAction("Escada", "Marcar a escada", MeasureIcon.POINT) { editor.open(PlanTool.STAIR) },
     MeasureAction("Encaixar", "Encaixar sobre o andar de baixo", MeasureIcon.AUTO) { editor.join() },
     MeasureAction("Ver 3D", "Ver os andares em 3D", MeasureIcon.MODEL, selected = true) { editor.open(PlanTool.MODEL) }
 )
+
+/** For a plan where the stairs were not found, or something else was taken for them. */
+@Composable
+internal fun StairPanel(editor: PlanEditorState) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SecondaryButton(enabled = editor.floor.stair != null, onClick = editor::removeStair) { Text("Tirar a escada") }
+        SecondaryButton(onClick = { editor.open(PlanTool.MODEL) }) { Text("Ver 3D") }
+    }
+}
 
 /** The exact place of a floor over the one below it. */
 @Composable
 internal fun PositionPanel(editor: PlanEditorState) {
     val floor = editor.floor
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        MeasurementToolRow(positionActions(editor), columns = 3)
+        MeasurementToolRow(positionActions(editor), columns = 4)
         var x by remember(floor.offsetXMeters) { mutableStateOf(formatMeters(floor.offsetXMeters)) }
         var y by remember(floor.offsetYMeters) { mutableStateOf(formatMeters(floor.offsetYMeters)) }
         var turn by remember(floor.rotationDegrees) { mutableStateOf(formatMeters(floor.rotationDegrees)) }

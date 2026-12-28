@@ -243,6 +243,56 @@ class StoreyFitTest {
         assertSamePlace(corners(ground), corners(turned[2][1]))
     }
 
+    private fun stair(ax: Double, ay: Double, bx: Double, by: Double) =
+        PlanStair(PlanPoint((ax / 20).toFloat(), (ay / 20).toFloat()), PlanPoint((bx / 20).toFloat(), (by / 20).toFloat()))
+
+    private fun stairOf(floor: PlanFloor) = floor.stair!!.let { stair ->
+        listOf(stair.from, stair.to).map { PlanFloorPose.worldMeters(floor, it)!! }
+            .let { (a, b) -> listOf(minOf(a.first, b.first) to minOf(a.second, b.second), maxOf(a.first, b.first) to maxOf(a.second, b.second)) }
+    }
+
+    /** Smaller at the back and with a balcony over the street, 1.5 m out of [ground]. Only the side walls go on. */
+    private val balcony = floor("2º andar", null, 80.0, wall(3.0, 4.0, 11.0, 4.0), wall(11.0, 4.0, 11.0, 12.5), wall(11.0, 12.5, 3.0, 12.5),
+        wall(3.0, 12.5, 3.0, 4.0), wall(3.0, 6.0, 11.0, 6.0), wall(5.5, 6.0, 5.5, 12.5)).copy(stair = stair(3.0, 7.0, 4.0, 10.0))
+    /** 4 m above the front wall of the house, by the left wall. */
+    private val withStair = ground.copy(front = null, stair = stair(4.0, 9.0, 5.0, 12.0))
+
+    @Test fun differentWallsLeaveThePlaceToTheStairs() {
+        for (known in listOf(true, false)) {
+            val upper = if (known) balcony else balcony.copy(knownMeters = 17.5, scaleEstimated = true)
+            val result = StoreyFit.fit(listOf(withStair, upper), 1)!!
+            assertSamePlace(stairOf(withStair), stairOf(result.floors[1]), .06)
+            assertEquals("A sacada sai do retângulo", 4.5, corners(result.floors[1])[1].second, .1)
+            assertEquals("No tamanho certo", 68.0, StoreyFit.rectangle(result.floors[1])!!.areaM2, 1.0)
+            assertNull("Já está no lugar", StoreyFit.loose(result.floors))
+            assertEquals(result.floors, StoreyFit.settled(result.floors))
+        }
+    }
+
+    @Test fun theOuterCornersCorrectAStairThatWasReadALittleOff() {
+        val upper = another.copy(stair = stair(2.3, 12.2, 4.2, 18.1))
+        val result = StoreyFit.fit(listOf(withStair, upper), 1)!!
+        assertSamePlace(corners(ground), corners(result.floors[1]))
+        assertTrue(StoreyFit.stairGap(result.floors[0], result.floors[1])!! <= StoreyFit.SAME_STAIR)
+    }
+
+    @Test fun aStairWithFewerStepsOnOneFloorKeepsOneOfItsEnds() {
+        val result = StoreyFit.fit(listOf(withStair, balcony.copy(stair = stair(3.0, 8.5, 4.0, 10.0))), 1)!!
+        val (low, high) = stairOf(withStair)
+        val (from, to) = stairOf(result.floors[1])
+        assertTrue("$from $to", minOf(kotlin.math.abs(low.second - from.second), kotlin.math.abs(high.second - to.second)) < .02)
+    }
+
+    @Test fun theStairTellsWhichWayAPlanIsTurned() {
+        fun turned(point: PlanPoint) = PlanPoint(1 - point.x, 1 - point.y)
+        val upper = balcony.copy(walls = balcony.walls.map { PlanWall(turned(it.start), turned(it.end)) },
+            stair = balcony.stair!!.let { PlanStair(turned(it.from), turned(it.to)) })
+        val result = StoreyFit.fit(listOf(withStair, upper), 1)!!
+        assertEquals(180.0, kotlin.math.abs(result.floors[1].rotationDegrees), .01)
+        assertSamePlace(stairOf(withStair), stairOf(result.floors[1]), .06)
+        assertNull("Sem escada nos dois, não há distância", StoreyFit.stairGap(ground, upper))
+    }
+
     @Test fun aMeasureGivenLaterIsForTheWholeBuilding() {
         val joined = StoreyFit.fit(listOf(house, house), 1)!!.floors + floor("Garagem", PlanSide.BOTTOM, 50.0, wall(1.0, 1.0, 4.0, 1.0), wall(4.0, 1.0, 4.0, 3.0))
         for (index in 0..1) {

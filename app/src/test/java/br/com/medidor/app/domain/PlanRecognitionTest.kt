@@ -19,6 +19,15 @@ class PlanRecognitionTest {
     private fun photo(openings: List<FoundOpening> = emptyList(), size: Int = 1000) =
         PlanPhoto(PlanReading(room, openings, 15.0), size, size, false)
 
+    @Test fun theStairsAreKeptInThePlaceOfThePhoto() {
+        val read = photo(emptyList())
+        val found = PlanRecognition.apply(floor, PlanPhoto(read.plan, read.width, read.height, false,
+            stair = PixelSegment(PlanPixel(250.0, 350.0), PlanPixel(350.0, 600.0))))!!
+        assertEquals(PlanStair(PlanPoint(250f / read.width, 350f / read.height), PlanPoint(350f / read.width, 600f / read.height)), found.stair)
+        assertEquals("A que foi marcada à mão fica", found.stair, PlanRecognition.apply(found, read)!!.stair)
+        assertEquals("Contorno e duas diagonais", 6, found.stairLines().size)
+    }
+
     @Test fun theFloorIsReadyForTheModelWithoutAnyScale() {
         val found = PlanRecognition.apply(floor, photo(listOf(door(0, 157.5, 237.5), door(1, 100.0, 180.0))))!!
         assertTrue(found.calibrated)

@@ -161,7 +161,7 @@ private fun PlanEditorState.importDxf(drawing: ImportedDxf, layer: String?, unit
             referenceStart = converted?.referenceStart, referenceEnd = converted?.referenceEnd,
             knownMeters = converted?.referenceMeters ?: floor.knownMeters,
             walls = converted?.walls ?: emptyList(), openings = emptyList(),
-            front = null, sheetWidthCm = null, scaleEstimated = false, roomNames = emptyList()
+            front = null, movedByHand = false, stair = null, sheetWidthCm = null, scaleEstimated = false, roomNames = emptyList()
         )
         if (edit(next)) openPlan()
     } finally { image.recycle() }

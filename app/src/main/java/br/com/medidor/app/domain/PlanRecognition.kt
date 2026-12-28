@@ -2,7 +2,9 @@ package br.com.medidor.app.domain
 
 /** What was read in a photo of [width] x [height] pixels. No [plan] means that no building was found in it. */
 internal class PlanPhoto(val plan: PlanReading?, val width: Int, val height: Int, val coloured: Boolean,
-                         val texts: List<PlanText> = emptyList())
+                         val texts: List<PlanText> = emptyList(),
+                         /** Two opposite corners of the stairs, when there are any. */
+                         val stair: PixelSegment? = null)
 
 /** Turns what was read in the photo of a floor into its walls, doors and windows. */
 internal object PlanRecognition {
@@ -18,7 +20,9 @@ internal object PlanRecognition {
         fun point(pixel: PlanPixel) = PlanPoint((pixel.x / photo.width).coerceIn(0.0, 1.0).toFloat(),
             (pixel.y / photo.height).coerceIn(0.0, 1.0).toFloat())
         val found = plan.walls.take(MAX_WALLS).map { PlanWall(point(it.start), point(it.end)) }
-        val scaled = scaled(floor.copy(walls = found, openings = emptyList()), PlanSize.pixelsPerMeter(plan) * floor.imageWidth / photo.width)
+        val scaled = scaled(floor.copy(walls = found, openings = emptyList(),
+            // The one that a person marked in this same photo stays when no other is found.
+            stair = photo.stair?.let { PlanStair(point(it.start), point(it.end)) } ?: floor.stair), PlanSize.pixelsPerMeter(plan) * floor.imageWidth / photo.width)
         var result = measured(scaled.copy(walls = joined(scaled)), plan.thickness * floor.imageWidth / photo.width, photo.texts)
         val pixelsPerMeter = FloorPlanMath.pixelsPerMeter(result) ?: return null
         for (opening in plan.openings.filter { it.wall < found.size }) {

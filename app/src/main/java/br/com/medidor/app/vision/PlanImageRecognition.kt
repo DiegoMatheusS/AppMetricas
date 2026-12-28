@@ -15,6 +15,7 @@ import br.com.medidor.app.domain.PlanReading
 import br.com.medidor.app.domain.PlanSize
 import br.com.medidor.app.domain.PlanText
 import br.com.medidor.app.domain.PlanTilt
+import br.com.medidor.app.domain.StairFinder
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -46,6 +47,8 @@ internal class PlanImageRecognition(private val sight: PlanSight, private val te
         /** Pixels: how wide a wall should be to be looked at closely, and the longest side of the copy made for that. */
         const val CLEAR_WALL = 10.0
         const val LARGEST = 2000.0
+        /** Longest side of the picture where the stairs are looked for. */
+        const val STAIR_SIZE = 1600.0
         const val COLOR_SIZE = 200.0
         const val MIN_SATURATION = 80.0
         const val COLOR_SHARE = .08
@@ -57,15 +60,19 @@ internal class PlanImageRecognition(private val sight: PlanSight, private val te
             val rgba = scope.own(Mat())
             Utils.bitmapToMat(bitmap, rgba)
             val photo = evenLight(scope, rgba)
-            val plan = plan(photo)
+            val found = plan(photo)
+            val plan = found?.reading
             // Without them only the scale is less certain, so nothing is lost when they cannot be read.
             val written = if (plan == null) emptyList() else try { texts(photo) } catch (_: CvException) { emptyList() }
-            PlanPhoto(plan, bitmap.width, bitmap.height, isColoured(scope, rgba), written)
+            PlanPhoto(plan, bitmap.width, bitmap.height, isColoured(scope, rgba), written, found?.stair)
         }
     }
 
-    /** Walls and openings in pixels of [photo], or null when there is no building in it. */
-    private fun plan(photo: Mat): PlanReading? {
+    /** Everything in pixels of the photo. [stair]: two opposite corners of it. */
+    private class Found(val reading: PlanReading, val stair: PixelSegment?)
+
+    /** Null when there is no building in [photo]. */
+    private fun plan(photo: Mat): Found? {
         return MatScope().use { scope ->
             val whole = Look(PlanPixel(photo.cols() / 2.0, photo.rows() / 2.0), 0.0, sight.size / maxOf(photo.cols(), photo.rows()).toDouble())
             val first = sight.look(whole.take(scope, photo))
@@ -77,7 +84,17 @@ internal class PlanImageRecognition(private val sight: PlanSight, private val te
                 .let { found -> PlanReading(found.walls.map { PixelSegment(look.back(it.start), look.back(it.end)) },
                     found.openings.map { it.copy(start = it.start / look.ratio, end = it.end / look.ratio, leaf = it.leaf?.div(look.ratio)) }, found.thickness / look.ratio) }
                 .let { found -> painted(scope, photo, found) ?: LooseEnds.cut(found) }
+                .let { found -> Found(found, stair(scope, photo, look, PlanSize.pixelsPerMeter(found))) }
         }
+    }
+
+    /** Treads are too close together for the size that the network sees, so they are looked for in a bigger picture. */
+    private fun stair(scope: MatScope, photo: Mat, look: Look, pixelsPerMeter: Double): PixelSegment? {
+        val side = look.size / look.ratio
+        val ratio = minOf(BEST_DETAIL / pixelsPerMeter, STAIR_SIZE / side)
+        val near = Look(look.center, look.degrees, ratio, (side * ratio).roundToInt().coerceAtLeast(1))
+        return StairFinder(PlanRaster(near.size, near.size, near.take(scope, photo).inverted()), pixelsPerMeter * ratio).find()
+            ?.let { PixelSegment(near.back(it.start), near.back(it.end)) }
     }
 
     /** In a small photo a wall is only two or three pixels wide, too few to tell its paint from a thin line. */
@@ -120,19 +137,19 @@ internal class PlanImageRecognition(private val sight: PlanSight, private val te
         return Look(turned.back(PlanPixel((left + right) / 2, (top + bottom) / 2)), tilt, whole.ratio * minOf(detail, sight.size / side))
     }
 
-    /** A square of the photo around [center], turned by [degrees] and resized by [ratio]. */
-    private inner class Look(val center: PlanPixel, degrees: Double, val ratio: Double) {
+    /** A square of the photo around [center], turned by [degrees], resized by [ratio] and with [size] pixels a side. */
+    private inner class Look(val center: PlanPixel, val degrees: Double, val ratio: Double, val size: Int = sight.size) {
         private val angle = Math.toRadians(degrees)
         private val across = PlanPixel(cos(angle), sin(angle))
 
         fun place(point: PlanPixel): PlanPixel {
             val from = (point - center) * ratio
-            return PlanPixel(from.dot(across) + sight.size / 2.0, across.cross(from) + sight.size / 2.0)
+            return PlanPixel(from.dot(across) + size / 2.0, across.cross(from) + size / 2.0)
         }
 
         fun back(point: PlanPixel): PlanPixel {
-            val x = point.x - sight.size / 2.0
-            val y = point.y - sight.size / 2.0
+            val x = point.x - size / 2.0
+            val y = point.y - size / 2.0
             return center + (across * x + across.normal() * y) * (1 / ratio)
         }
 
@@ -144,12 +161,12 @@ internal class PlanImageRecognition(private val sight: PlanSight, private val te
             val x = center.x * small.cols() / photo.cols()
             val y = center.y * small.rows() / photo.rows()
             val matrix = scope.own(Mat(2, 3, CvType.CV_64F))
-            matrix.put(0, 0, across.x, across.y, sight.size / 2.0 - across.x * x - across.y * y,
-                -across.y, across.x, sight.size / 2.0 + across.y * x - across.x * y)
+            matrix.put(0, 0, across.x, across.y, size / 2.0 - across.x * x - across.y * y,
+                -across.y, across.x, size / 2.0 + across.y * x - across.x * y)
             val result = scope.own(Mat())
-            Imgproc.warpAffine(small, result, matrix, Size(sight.size.toDouble(), sight.size.toDouble()), Imgproc.INTER_LINEAR,
+            Imgproc.warpAffine(small, result, matrix, Size(size.toDouble(), size.toDouble()), Imgproc.INTER_LINEAR,
                 Core.BORDER_CONSTANT, Scalar(255.0))
-            return ByteArray(sight.size * sight.size).also { result.get(0, 0, it) }
+            return ByteArray(size * size).also { result.get(0, 0, it) }
         }
     }
 

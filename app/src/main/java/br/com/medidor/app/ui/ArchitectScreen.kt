@@ -150,6 +150,7 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, onNewFloor: () -> Un
                             PlanTool.FLOORS -> FloorsPanel(editor, onNewFloor = { addFloor() })
                             PlanTool.FRONT -> Unit
                             PlanTool.POSITION -> PositionPanel(editor)
+                            PlanTool.STAIR -> StairPanel(editor)
                             PlanTool.PROJECT -> ProjectPanel(editor)
                         }
                     }
@@ -193,8 +194,8 @@ private fun quickActions(
                 selected?.let { editor.edit(editor.floor.copy(openings = editor.floor.openings - it)) }
             })
         }
-        // With all three there would be no room for the title on a small phone.
-        PlanTool.POSITION -> positionActions(editor).drop(1)
+        // With all of them there would be no room for the title on a small phone.
+        PlanTool.POSITION -> positionActions(editor).drop(2)
         // Walls that already exist are only replaced after a warning, which is with the other buttons.
         PlanTool.RECOGNIZE -> if (bitmap == null || editor.floor.walls.isNotEmpty() || analysis.busy) emptyList() else listOf(
             MeasureAction("Desenhar", "Desenhar eu mesmo", MeasureIcon.EDIT) { editor.open(PlanTool.DRAW) },
@@ -245,12 +246,12 @@ private fun EditorPlan(
         },
         state = view,
         modifier = Modifier.fillMaxSize(),
-        pending = if (tool == PlanTool.SCALE) marks.singleOrNull() else session.chain?.from,
+        pending = if (tool == PlanTool.SCALE || tool == PlanTool.STAIR) marks.singleOrNull() else session.chain?.from,
         perspectiveCorners = if (tool == PlanTool.PERSPECTIVE) marks else emptyList(),
         // Only the line that gives the scale: the walls would hide it, and their lengths are about to change.
         showLines = tool != PlanTool.SCALE,
         showMeasurements = showMeasurements && tool != PlanTool.ROOMS && tool != PlanTool.RECOGNIZE && tool != PlanTool.PERSPECTIVE &&
-            tool != PlanTool.SCALE && tool != PlanTool.FRONT && !positioning,
+            tool != PlanTool.SCALE && tool != PlanTool.FRONT && tool != PlanTool.STAIR && !positioning,
         // Distances of an opening are measured from the marked end of its wall.
         handles = if (opening != null && hand.held == null) WallHandles(opening.wallIndex, WallEnd.START)
             else if (!editsWalls) null else wallHandles(floor, session, drag.value, draggable = tool == PlanTool.ADJUST,
@@ -291,6 +292,7 @@ private fun EditorPlan(
                 }
                 PlanTool.ROOMS -> editor.selectRoom(touch.point)
                 PlanTool.SCALE -> editor.mark(touch.point, limit = 2)
+                PlanTool.STAIR -> editor.markStair(touch.point)
                 PlanTool.PERSPECTIVE -> if (marks.size < 4) editor.mark(touch.point, limit = 4)
                 PlanTool.FRONT -> PlanSide.nearest(floor, touch.point)?.let(editor::markFront)
                 PlanTool.RECOGNIZE, PlanTool.POSITION, PlanTool.MODEL, PlanTool.PLAN, PlanTool.FLOORS, PlanTool.EXPORT, PlanTool.PROJECT -> Unit
@@ -352,6 +354,11 @@ private fun hint(
                 "inferior esquerdo")[marks] + " (${marks + 1} de 4)."
         PlanTool.FRONT -> if (editor.joining == editor.floorIndex) "E no ${floor.title}, onde fica essa mesma frente? Toque na seta."
             else "Onde fica a frente da casa no ${floor.title}? Toque na seta."
+        PlanTool.STAIR -> when {
+            marks == 1 -> "Agora toque no canto oposto da escada."
+            floor.stair == null -> "Toque num canto da escada do ${floor.title}. Ela fica no mesmo lugar nos andares que liga."
+            else -> "A escada está marcada em roxo. Para corrigir, toque em dois cantos opostos dela."
+        }
         PlanTool.POSITION -> "As linhas laranja são as paredes do andar de baixo. Arraste até ficarem no lugar certo."
         PlanTool.RECOGNIZE -> "O app encontra paredes, portas e janelas e monta o 3D. Use plantas em preto e branco."
         PlanTool.MODEL -> editor.looseFloor?.let { "O ${it.title} está fora do andar de baixo. Toque em Alinhar andares." }

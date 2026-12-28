@@ -32,8 +32,9 @@ internal data class FloorRectangle(val width: Double, val depth: Double) {
 /**
  * Puts a floor over the one below it: the outer corners of its rectangle go on the ones of the floor below, as if columns
  * went up from them. Nothing has to be marked for that. Only when nearly all the walls of both floors are the same do
- * the walls decide, because then a porch on just one of them would change its rectangle. A front marked on both plans
- * tells how one is turned to the other.
+ * the walls decide, because then a porch on just one of them would change its rectangle. The upper floor of many houses is
+ * another building, smaller or with balconies: when the stairs are known on both plans, they go one over the other whatever
+ * the outer walls do. A front marked on both plans tells how one is turned to the other.
  */
 internal object StoreyFit {
     /** In meters: how far two walls can be to still be the same one. */
@@ -66,6 +67,12 @@ internal object StoreyFit {
     private const val SAME_SIDE = .95
     /** A plan drawn sideways: how badly its rectangle fits as it is, and how well after a quarter of a turn. */
     private const val SIDEWAYS = .75
+    /** In meters: how far apart the stairs of two floors can be and still be the same ones. */
+    const val SAME_STAIR = .3
+    /** What stairs of the same width are worth, compared to having all the walls on walls. */
+    private const val STAIR = 1.0
+    /** How much better a turn has to be than two plans drawn to the same side. */
+    private const val TURNED = .3
     /** The more the size can change, the easier it is for walls to meet by chance. */
     private const val SURE_OF_SIZE = .6
     private const val DOUBT = .3
@@ -103,12 +110,15 @@ internal object StoreyFit {
         val best = same(upper.front, onlyWhole = false).maxByOrNull { it.score }
             ?: (if (exactFront) null else PlanSide.entries.filter { it != upper.front }
                 .flatMap { same(it, onlyWhole = true) }.maxByOrNull { it.covered })
-            ?: return rectangle(floors, index)?.result
+            ?: return seat(floors, index)?.result
         return Result(floors.toMutableList().apply { set(index - 1, best.below); set(index, best.above) }, best.sure, best.above.front != upper.front)
     }
 
     /** [sides]: how alike the two rectangles are in shape, up to 1. [inside]: the floor above does not go out of the one below. */
-    private class Seat(val result: Result, val sides: Double, val inside: Boolean, val score: Double)
+    private class Seat(val result: Result, val sides: Double, val inside: Boolean, val score: Double,
+                       val stairs: Boolean = false)
+
+    private fun seat(floors: List<PlanFloor>, index: Int) = overStairs(floors, index) ?: rectangle(floors, index)
 
     /** The rectangle of the floor [index] on the one of the floor below. The fronts of both have to be known. */
     private fun rectangle(floors: List<PlanFloor>, index: Int): Seat? {
@@ -140,15 +150,83 @@ internal object StoreyFit {
     private fun unmarked(floors: List<PlanFloor>, index: Int): Result? {
         fun seat(turn: Int): Seat? {
             val known = floors[index - 1].front ?: PlanSide.BOTTOM
-            return rectangle(floors.toMutableList().apply {
+            return seat(floors.toMutableList().apply {
                 set(index - 1, floors[index - 1].copy(front = known))
                 set(index, floors[index].copy(front = PlanSide.entries[(known.ordinal + turn) % PlanSide.entries.size]))
             }, index)
         }
         val straight = seat(0) ?: return null
+        // Stairs that meet the ones below with the walls on walls tell which side is which.
+        if (straight.stairs) {
+            val best = listOfNotNull(straight, seat(1), seat(2), seat(3)).maxBy { it.score - if (it === straight) 0.0 else TURNED }
+            return unmarked(best, floors)
+        }
         val fits = straight.sides >= SIDEWAYS || straight.inside && !floors[index].scaleEstimated
         val best = (if (fits) null else listOfNotNull(seat(1), seat(3)).filter { it.sides >= SAME_SIDE }.maxByOrNull { it.score }) ?: straight
-        return Result(best.result.floors.mapIndexed { at, floor -> floor.copy(front = floors[at].front) }, best.result.sure)
+        return unmarked(best, floors)
+    }
+
+    private fun unmarked(seat: Seat, floors: List<PlanFloor>) =
+        Result(seat.result.floors.mapIndexed { at, floor -> floor.copy(front = floors[at].front) }, seat.result.sure)
+
+    /**
+     * The stairs of the floor [index] on the ones of the floor below, or null when they are not known on both. The fronts
+     * of both have to be known. A size that was estimated becomes the one that puts the most on the floor below.
+     */
+    private fun overStairs(floors: List<PlanFloor>, index: Int): Seat? {
+        val below = floors[index - 1]
+        val upper = turned(below, floors[index]) ?: return null
+        if (below.stair == null || upper.stair == null) return null
+        val fixed = Outline.of(below) ?: return null
+        val guess = Outline.of(upper, fixed.axis) ?: return null
+        val whole = minOf(fixed.size.x / guess.size.x, fixed.size.y / guess.size.y)
+        val lower = floors.take(index)
+        val ratios = when {
+            // A size that was given stays, even if it is only that of a floor that was guessed below it.
+            !upper.scaleEstimated && !lower.all { it.scaleEstimated } -> listOf(1.0)
+            else -> changes(fixed, guess, SIZES.start * minOf(1.0, whole)..SIZES.endInclusive * maxOf(1.0, whole)) + whole + 1.0 +
+                listOfNotNull(fixed.stair?.let { below -> guess.stair?.let { width(below) / width(it) } })
+        }
+        val best = ratios.mapNotNull { ratio -> onStairs(fixed, Outline.of(PlanSize.resized(upper, ratio).copy(offsetXMeters = 0.0, offsetYMeters = 0.0),
+            fixed.axis) ?: return@mapNotNull null)?.let { ratio to it } }.maxByOrNull { it.second.second } ?: return null
+        val (ratio, place) = best
+        val offset = fixed.world(place.first)
+        val above = PlanSize.resized(upper, ratio).copy(offsetXMeters = offset.x, offsetYMeters = offset.y, movedByHand = false,
+            scaleEstimated = upper.scaleEstimated && below.scaleEstimated)
+        return Seat(Result(lower + above + floors.drop(index + 1), sure = true), 1.0, inside = true, score = place.second, stairs = true)
+    }
+
+    private fun width(stair: PixelSegment) = minOf(stair.vector.x, stair.vector.y)
+
+    /** The shift that puts the stairs of [moving] on the ones of [fixed], and how much of the rest agrees with it. */
+    private fun onStairs(fixed: Outline, moving: Outline): Pair<PlanPixel, Double>? {
+        val below = fixed.stair ?: return null
+        val above = moving.stair ?: return null
+        // One floor may show fewer steps than the other: then one of the ends is the same.
+        fun choices(low: Double, high: Double, otherLow: Double, otherHigh: Double) =
+            listOf((low + high - otherLow - otherHigh) / 2, low - otherLow, high - otherHigh)
+        val alike = 1 - abs(ln(width(below) / width(above))).coerceAtMost(1.0)
+        val sides = maxOf(abs(1 - moving.size.x / fixed.size.x), abs(1 - moving.size.y / fixed.size.y)) <= 1 - SAME_SIDE
+        val middle = fixed.center - moving.center
+        // Steps are read with less care than walls, so walls and corners that are close by have the last word.
+        fun exact(places: List<Double>, walls: List<Double>, middle: Double) = places.flatMap { place ->
+            if (sides && abs(place - middle) <= SAME_STAIR) listOf(middle) else walls.filter { abs(it - place) <= MAGNET } + place
+        }.distinct()
+        val across = exact(choices(below.start.x, below.end.x, above.start.x, above.end.x), shifts(fixed.upright, moving.upright), middle.x)
+        val down = exact(choices(below.start.y, below.end.y, above.start.y, above.end.y), shifts(fixed.level, moving.level), middle.y)
+        return across.flatMap { x -> down.map { PlanPixel(x, it) } }.map { shift ->
+            shift to fixed.covers(moving, shift) / moving.length + CORNERS * fixed.corners(moving, shift) / moving.corners +
+                STAIR * alike + (if (sides) CORNERS else 0.0) - DOUBT * fixed.outside(moving, shift) / (fixed.size.x + fixed.size.y)
+        }.maxBy { it.second }
+    }
+
+    /** In meters, how far the stairs of [floor] are from the ones [below] where both are now, or null when they are not known. */
+    fun stairGap(below: PlanFloor, floor: PlanFloor): Double? {
+        val fixed = Outline.of(below) ?: return null
+        val from = fixed.stair ?: return null
+        val to = Outline.of(floor, fixed.axis)?.stair ?: return null
+        fun gap(a: Double, b: Double, c: Double, d: Double) = minOf(abs(a + b - c - d) / 2, abs(a - c), abs(b - d))
+        return PlanPixel(gap(from.start.x, from.end.x, to.start.x, to.end.x), gap(from.start.y, from.end.y, to.start.y, to.end.y)).length
     }
 
     /** The floor [index] a quarter of a turn further over the one below. From then on, the fronts keep it that way. */
@@ -211,7 +289,8 @@ internal object StoreyFit {
             maxOf(moving.size.x / fixed.size.x, moving.size.y / fixed.size.y) >= SAME_SIDE)
     }
 
-    private fun inPlace(below: PlanFloor, floor: PlanFloor) = joined(below, floor) || seated(below, floor, part = true)
+    private fun inPlace(below: PlanFloor, floor: PlanFloor) = joined(below, floor) ||
+        stairGap(below, floor)?.let { it <= SAME_STAIR } ?: seated(below, floor, part = true)
 
     /** The lowest floor that is out of the rectangle below, or null. */
     fun loose(floors: List<PlanFloor>): Int? =
@@ -304,7 +383,8 @@ internal object StoreyFit {
         val after = FloorPlanMath.pixelsPerMeter(measured)
         val ratio = if (before == null || after == null) 1.0 else before / after
         if (ratio == 1.0) return floors.mapIndexed { at, floor -> if (at == index) measured else floor }
-        fun joined(upper: Int) = joined(floors[upper - 1], floors[upper]) || seated(floors[upper - 1], floors[upper])
+        fun joined(upper: Int) = joined(floors[upper - 1], floors[upper]) || seated(floors[upper - 1], floors[upper]) ||
+            stairGap(floors[upper - 1], floors[upper])?.let { it <= SAME_STAIR } == true
         val lowest = (index downTo 1).firstOrNull { !joined(it) } ?: 0
         val highest = (index + 1..floors.lastIndex).firstOrNull { !joined(it) }?.minus(1) ?: floors.lastIndex
         return floors.mapIndexed { at, floor -> when {
@@ -394,7 +474,10 @@ internal object StoreyFit {
     private class Line(val offset: Double, val start: Double, val end: Double) { val length get() = end - start }
 
     /** The walls of a floor in meters, turned by -[axis] degrees so that they go straight across and down. */
-    private class Outline private constructor(val axis: Double, walls: List<PixelSegment>) {
+    private class Outline private constructor(val axis: Double, walls: List<PixelSegment>, stair: List<PlanPixel>?) {
+        /** From its corner with the lowest coordinates to the opposite one. */
+        val stair = stair?.let { (a, b) -> PixelSegment(PlanPixel(minOf(a.x, b.x), minOf(a.y, b.y)), PlanPixel(maxOf(a.x, b.x), maxOf(a.y, b.y))) }
+            ?.takeIf { it.vector.x > 0 && it.vector.y > 0 }
         val level = walls.filter { abs(it.vector.y) < abs(it.vector.x) * STRAIGHT }
             .map { Line((it.start.y + it.end.y) / 2, minOf(it.start.x, it.end.x), maxOf(it.start.x, it.end.x)) }
         val upright = walls.filter { abs(it.vector.x) < abs(it.vector.y) * STRAIGHT }
@@ -437,14 +520,13 @@ internal object StoreyFit {
 
             fun of(floor: PlanFloor, axis: Double = floor.rotationDegrees + lean(floor)): Outline? {
                 if (floor.walls.isEmpty()) return null
-                val walls = floor.walls.map { wall ->
-                    val ends = listOf(wall.start, wall.end).map { point ->
-                        val (x, y) = PlanFloorPose.worldMeters(floor, point) ?: return null
-                        PlanFloorPose.rotate(x, y, -axis).let { PlanPixel(it.first, it.second) }
-                    }
-                    PixelSegment(ends[0], ends[1])
+                fun straight(point: PlanPoint): PlanPixel? {
+                    val (x, y) = PlanFloorPose.worldMeters(floor, point) ?: return null
+                    return PlanFloorPose.rotate(x, y, -axis).let { PlanPixel(it.first, it.second) }
                 }
-                return Outline(axis, walls).takeIf { it.size.x > 0 && it.size.y > 0 }
+                val walls = floor.walls.map { PixelSegment(straight(it.start) ?: return null, straight(it.end) ?: return null) }
+                val stair = floor.stair?.let { listOf(straight(it.from) ?: return null, straight(it.to) ?: return null) }
+                return Outline(axis, walls, stair).takeIf { it.size.x > 0 && it.size.y > 0 }
             }
         }
     }

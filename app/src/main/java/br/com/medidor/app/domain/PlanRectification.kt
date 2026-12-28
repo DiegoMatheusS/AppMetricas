@@ -92,7 +92,7 @@ object PlanFloorPose {
         return across + floor.offsetXMeters to down + floor.offsetYMeters
     }
 
-    /** The walls of [other] in pixels of the image of [floor], where they are under or over it. Some can be outside. */
+    /** The walls and stairs of [other] in pixels of the image of [floor], where they are under or over it. Some can be outside. */
     internal fun seenFrom(floor: PlanFloor, other: PlanFloor): List<PixelSegment> {
         val pixelsPerMeter = FloorPlanMath.pixelsPerMeter(floor) ?: return emptyList()
         fun seen(point: PlanPoint): PlanPixel? {
@@ -100,7 +100,7 @@ object PlanFloorPose {
             val (across, down) = rotate(x - floor.offsetXMeters, y - floor.offsetYMeters, -floor.rotationDegrees)
             return PlanPixel(floor.imageWidth / 2.0 + across * pixelsPerMeter, floor.imageHeight / 2.0 + down * pixelsPerMeter)
         }
-        return other.walls.mapNotNull { PixelSegment(seen(it.start) ?: return@mapNotNull null, seen(it.end) ?: return@mapNotNull null) }
+        return (other.walls + other.stairLines()).mapNotNull { PixelSegment(seen(it.start) ?: return@mapNotNull null, seen(it.end) ?: return@mapNotNull null) }
     }
 
     /** [floor] after the plan under it was dragged by [across] and [down] pixels of the image of [floor]. */

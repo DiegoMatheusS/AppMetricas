@@ -8,6 +8,7 @@ import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanOpening
 import br.com.medidor.app.domain.PlanPoint
 import br.com.medidor.app.domain.PlanSide
+import br.com.medidor.app.domain.PlanStair
 import br.com.medidor.app.domain.PlanWall
 import br.com.medidor.app.domain.RoomName
 import org.json.JSONArray
@@ -79,7 +80,8 @@ internal object ArchitectPlanJson {
                 sheetWidthCm = f.optDouble("sheetWidthCm").takeIf { it.isFinite() && it in 1.0..200.0 },
                 scaleEstimated = f.optBoolean("scaleEstimated"),
                 roomNames = roomNames,
-                movedByHand = f.optBoolean("movedByHand")
+                movedByHand = f.optBoolean("movedByHand"),
+                stair = f.optionalPoint("stairA")?.let { a -> f.optionalPoint("stairB")?.let { b -> PlanStair(a, b) } }
             )
         }
 
@@ -133,6 +135,7 @@ internal object ArchitectPlanJson {
         if (f.movedByHand) put("movedByHand", true)
         f.referenceStart?.let { put("refA", point(it)) }
         f.referenceEnd?.let { put("refB", point(it)) }
+        f.stair?.let { put("stairA", point(it.from)).put("stairB", point(it.to)) }
         put("walls", array(f.walls) { wall ->
             JSONObject().put("a", point(wall.start)).put("b", point(wall.end))
         })

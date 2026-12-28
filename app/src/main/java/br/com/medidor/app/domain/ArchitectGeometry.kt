@@ -15,6 +15,9 @@ data class PlanPoint(val x: Float, val y: Float) {
 
 data class PlanWall(val start: PlanPoint, val end: PlanPoint)
 
+/** The stairs, by two opposite corners. They are in the same place on the floors that they join. */
+data class PlanStair(val from: PlanPoint, val to: PlanPoint)
+
 enum class OpeningType(val label: String) {
     DOOR("Porta"), WINDOW("Janela")
 }
@@ -52,7 +55,8 @@ data class PlanFloor(
     val scaleEstimated: Boolean = false,
     val roomNames: List<RoomName> = emptyList(),
     /** The place over the floor below was chosen by a person, and the app does not change it when the project is opened. */
-    val movedByHand: Boolean = false
+    val movedByHand: Boolean = false,
+    val stair: PlanStair? = null
 ) {
     val calibrated: Boolean get() = FloorPlanMath.pixelsPerMeter(this) != null
 }
@@ -147,4 +151,15 @@ object FloorPlanMath {
         return (point.x.toDouble() * floor.imageWidth / pxPerMeter) to
             (point.y.toDouble() * floor.imageHeight / pxPerMeter)
     }
+}
+
+/** The outline of the stairs and the two lines between its corners, to be drawn over the plan. Straight with its walls. */
+internal fun PlanFloor.stairLines(): List<PlanWall> {
+    val (from, to) = stair?.let { pixel(it.from) to pixel(it.to) } ?: return emptyList()
+    val tilt = PlanTilt.degrees(walls.map(::segment))
+    val (x, y) = PlanFloorPose.rotate(to.x - from.x, to.y - from.y, -tilt)
+    val side = PlanFloorPose.rotate(x, 0.0, tilt).let { PlanPixel(it.first, it.second) }
+    val down = PlanFloorPose.rotate(0.0, y, tilt).let { PlanPixel(it.first, it.second) }
+    val corners = listOf(from, from + side, to, from + down).map { pointAt(it) ?: return emptyList() }
+    return corners.indices.map { PlanWall(corners[it], corners[(it + 1) % 4]) } + PlanWall(corners[0], corners[2]) + PlanWall(corners[1], corners[3])
 }
