@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import br.com.medidor.app.data.ArchitectPlanStore
 import br.com.medidor.app.data.ArchitectProjectManager
 import br.com.medidor.app.domain.ArchitectPlan
+import br.com.medidor.app.domain.FloorRectangle
 import br.com.medidor.app.domain.PlanFloor
 import br.com.medidor.app.domain.PlanFloorPose
 import br.com.medidor.app.domain.PlanPoint
@@ -45,15 +46,15 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
 
     var tool by mutableStateOf(PlanTool.starting(floor)); private set
 
-    /** The floor being put over the one below it, while the front of the building is asked on both. */
+    /** The floor to put over the one below it once the front of the building, which someone chose to mark, is known on both. */
     var joining by mutableStateOf<Int?>(null); private set
 
-    /** A floor away from the walls below although it is known where it goes, to offer putting it there. */
+    /** A floor out of the rectangle of the one below, to offer putting it there. */
     val looseFloor: PlanFloor? by derivedStateOf { StoreyFit.loose(project.floors)?.let(project.floors::get) }
 
     init { settle() }
 
-    /** Projects can come with floors that were never put over the one below, such as when the front was not marked. */
+    /** Projects can come with floors that were never put over the one below, which older versions left where their photos put them. */
     private fun settle() {
         if (!storage.isIntact()) return
         val floors = StoreyFit.settled(project.floors)
@@ -149,48 +150,37 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         }
     }
 
-    /** The next step after the walls of a floor are known: its place over the floor below, or [then]. */
+    /** The next step after the walls of a floor are known. It goes straight over the floor below, and the ones above over it. */
     fun openPlan(then: PlanTool = PlanTool.starting(floor)) {
-        val upper = floorIndex.coerceAtLeast(1)
-        if (!joinAgain() && floor.walls.isNotEmpty() && project.floors.getOrNull(upper)?.walls?.isNotEmpty() == true &&
-            listOf(upper - 1, upper).any { project.floors[it].front == null }) {
-            // Whoever does not answer still sees one floor over the other.
-            save(project.copy(floors = StoreyFit.centered(project.floors, upper)))
-            return join(upper)
-        }
-        open(then)
+        val lands = floorIndex > 0 && floor.walls.isNotEmpty() && project.floors[floorIndex - 1].walls.isNotEmpty()
+        joinAgain()
+        open(if (lands) PlanTool.MODEL else then)
+        if (lands) message = landed(floorIndex)
     }
 
-    /** Floors that were already joined have to meet again after the walls or the size of one of them changed. */
-    private fun joinAgain(): Boolean =
-        StoreyFit.stack(project.floors, floorIndex.coerceAtLeast(1))?.let { save(project.copy(floors = it.floors)) } == true
+    /** Floors have to meet again after the walls or the size of one of them changed. */
+    private fun joinAgain() {
+        StoreyFit.stack(project.floors, floorIndex.coerceAtLeast(1))?.let { save(project.copy(floors = it.floors)) }
+    }
 
-    /** Puts every floor over the walls below. The first one without a certain place is left for the person to check. */
+    /** Puts every floor on the corners of the one below. */
     fun align() {
         for (index in 1..project.floors.lastIndex) {
             val result = StoreyFit.fit(project.floors, index) ?: return join(index)
-            if (!result.sure) {
-                chooseFloor(index)
-                open(PlanTool.POSITION)
-                message = "Poucas paredes iguais no ${floor.title}. Arraste até as linhas laranja ficarem no lugar."
-                return
-            }
             if (!save(project.copy(floors = result.floors))) return
         }
-        message = "Andares alinhados pelas paredes."
+        message = "Andares alinhados pelos cantos de fora."
     }
 
-    /** Puts a floor over the one below it, asking first where the front of the building is on the plans that do not tell. */
+    /** Puts a floor over the one below it. */
     fun join(index: Int = floorIndex) {
         if (index !in 1..project.floors.lastIndex) return
         val without = listOf(index - 1, index).firstOrNull { project.floors[it].walls.isEmpty() }
-        val missing = listOf(index - 1, index).firstOrNull { project.floors[it].front == null }
         if (without != null) {
             chooseFloor(without)
             open(PlanTool.RECOGNIZE)
             message = "Analise a planta do ${floor.title} para juntar os andares."
-        } else if (missing != null && StoreyFit.fit(project.floors, index) == null) askFront(missing, index)
-        else place(index)
+        } else place(index)
     }
 
     /** [upper] is the floor that takes its place once the front of [index] is known. */
@@ -200,49 +190,58 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         joining = upper.takeIf { it <= project.floors.lastIndex }
     }
 
-    /** To move this floor over the one below, once it has a place there. */
-    fun openPosition() {
-        val missing = listOf(floorIndex - 1, floorIndex).firstOrNull { project.floors[it].front == null }
-        when {
-            project.floors[floorIndex - 1].walls.isEmpty() -> join()
-            missing != null -> askFront(missing, floorIndex)
-            else -> open(PlanTool.POSITION)
-        }
-    }
+    /** To move this floor over the one below. */
+    fun openPosition() = if (project.floors[floorIndex - 1].walls.isEmpty()) join() else open(PlanTool.POSITION)
 
     fun markFront(side: PlanSide) {
         val upper = joining
         if (!edit(floor.copy(front = side))) return
-        if (upper != null) join(upper) else open(PlanTool.MODEL)
+        val missing = upper?.let { listOf(it - 1, it).firstOrNull { index -> project.floors[index].front == null } }
+        when {
+            upper == null -> open(PlanTool.MODEL)
+            missing != null -> askFront(missing, upper)
+            else -> join(upper)
+        }
     }
 
     private fun place(index: Int) {
-        val estimated = project.floors[index].scaleEstimated
         val result = StoreyFit.stack(project.floors, index) ?: return
         if (!save(project.copy(floors = result.floors, selectedFloor = index))) return
-        val below = project.floors[index - 1].title
-        open(if (result.sure) PlanTool.MODEL else PlanTool.POSITION)
-        message = when {
-            result.turned -> "${floor.title} encaixado nas paredes do $below, com a frente do mesmo lado."
-            result.sure -> "${floor.title} encaixado nas paredes do $below." +
-                if (estimated && !floor.scaleEstimated) " O tamanho veio delas." else ""
-            else -> "Poucas paredes iguais: alinhei pela frente${if (estimated) ", no tamanho do $below" else ""}. " +
-                "Arraste até as linhas laranja, do $below, ficarem no lugar."
-        }
+        open(PlanTool.MODEL)
+        message = landed(index)
     }
+
+    /** Where the floor [index] is now and how big it is, to be checked at a glance. */
+    private fun landed(index: Int): String {
+        val floor = project.floors[index]
+        val size = StoreyFit.rectangle(floor)?.let { " ${rectangleText(it)}." }.orEmpty()
+        return "${floor.title} encaixado sobre o ${project.floors[index - 1].title}.$size" +
+            if (floor.scaleEstimated) " Tamanho estimado." else ""
+    }
+
+    /** The size of the open floor and, with more of them, the area of all together. */
+    fun areaText(): String? {
+        val own = StoreyFit.rectangle(floor) ?: return null
+        val all = project.floors.mapNotNull(StoreyFit::rectangle)
+        return "${floor.title}: ${rectangleText(own)}." + (if (all.size < 2) "" else
+            " ${all.size} andares: ${formatMeters(all.sumOf { it.areaM2 })} m².") + if (floor.scaleEstimated) " Tamanho estimado." else ""
+    }
+
+    private fun rectangleText(size: FloorRectangle) =
+        "${formatMeters(size.width)} × ${formatMeters(size.depth)} m = ${formatMeters(size.areaM2)} m²"
 
     /** The plan of the floor below was dragged by [across] and [down] pixels of the image of this one. */
     fun slideBelow(across: Double, down: Double) {
         val below = project.floors.getOrNull(floorIndex - 1) ?: return
-        edit(StoreyFit.snapped(below, PlanFloorPose.slid(floor, across, down)))
+        moveByHand(StoreyFit.snapped(below, PlanFloorPose.slid(floor, across, down)))
     }
 
-    /** A quarter of a turn, for a front that was marked on the wrong side. */
+    /** From now on the app leaves the floor where the person put it, until it is aligned again. */
+    fun moveByHand(moved: PlanFloor) = edit(moved.copy(movedByHand = true))
+
+    /** A quarter of a turn, for a plan drawn to another side. */
     fun turnOverBelow() {
-        val sides = PlanSide.entries
-        val next = floor.copy(front = sides[((floor.front ?: PlanSide.BOTTOM).ordinal + sides.size - 1) % sides.size])
-        val floors = project.floors.toMutableList().apply { set(floorIndex, next) }
-        val result = StoreyFit.fit(floors, floorIndex, exactFront = true) ?: return
+        val result = StoreyFit.quarterTurned(project.floors, floorIndex) ?: return
         if (save(project.copy(floors = result.floors))) message = null
     }
 

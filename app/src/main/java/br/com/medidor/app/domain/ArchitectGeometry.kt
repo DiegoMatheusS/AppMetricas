@@ -50,7 +50,9 @@ data class PlanFloor(
     val sheetWidthCm: Double? = null,
     /** The scale was guessed from the usual size of doors and walls, not from a measure that someone knows. */
     val scaleEstimated: Boolean = false,
-    val roomNames: List<RoomName> = emptyList()
+    val roomNames: List<RoomName> = emptyList(),
+    /** The place over the floor below was chosen by a person, and the app does not change it when the project is opened. */
+    val movedByHand: Boolean = false
 ) {
     val calibrated: Boolean get() = FloorPlanMath.pixelsPerMeter(this) != null
 }

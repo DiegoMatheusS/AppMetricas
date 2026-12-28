@@ -26,6 +26,12 @@ object ReportContent {
         val drawings = plan.floors.mapNotNull { PlanSheet.of(title, it, schedule, date)?.page }
         val report = ReportPages(title, "Quadros do projeto · $date")
         plan.floors.forEach { floor -> report.floor(floor) }
+        val rectangles = plan.floors.mapNotNull(StoreyFit::rectangle)
+        if (rectangles.size > 1) {
+            report.heading("Área dos andares")
+            report.text("Soma dos retângulos dos ${rectangles.size} andares: ${number(rectangles.sumOf { it.areaM2 })} m². " +
+                "Soma dos cômodos fechados: ${number(plan.floors.sumOf { PlanRooms.find(it).totalM2 })} m².")
+        }
         if (schedule.rows.isNotEmpty()) {
             report.heading("Portas e janelas do projeto")
             fun meters(centimeters: Int) = "${number(centimeters / 100.0)} m"
@@ -47,6 +53,9 @@ object ReportContent {
         if (floor.offsetXMeters != 0.0 || floor.offsetYMeters != 0.0 || floor.rotationDegrees != 0.0)
             text("Posição sobre o primeiro andar: ${number(floor.offsetXMeters)} m para a direita, " +
                 "${number(floor.offsetYMeters)} m para baixo, giro de ${number(floor.rotationDegrees)}°.")
+        StoreyFit.rectangle(floor)?.let {
+            text("Retângulo total: ${number(it.width)} × ${number(it.depth)} m, com ${number(it.areaM2)} m².")
+        }
         val rooms = PlanRooms.find(floor)
         if (rooms.all.isEmpty()) return
         table(ROOM_COLUMNS, listOf("Nº", "Cômodo", "Área", "Perímetro"),

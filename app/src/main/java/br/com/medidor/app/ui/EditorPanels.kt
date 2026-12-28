@@ -182,7 +182,7 @@ internal fun FloorsPanel(editor: PlanEditorState, onNewFloor: () -> Unit) {
             }
             if (editor.floorIndex > 0) SecondaryButton(onClick = editor::openPosition) { Text("Posição sobre o de baixo") }
             if (project.floors.size > 1) {
-                SecondaryButton(enabled = floor.walls.isNotEmpty(), onClick = { editor.askFront() }) { Text("Marcar a frente de novo") }
+                SecondaryButton(enabled = floor.walls.isNotEmpty(), onClick = { editor.askFront() }) { Text("Marcar a frente") }
                 SecondaryButton(onClick = { deleting = true }) { Text("Excluir andar") }
             }
         }
@@ -204,7 +204,7 @@ private fun DeleteFloorDialog(editor: PlanEditorState, onClose: () -> Unit) {
 
 internal fun positionActions(editor: PlanEditorState) = listOf(
     MeasureAction("Girar", "Girar o andar um quarto de volta", MeasureIcon.TURN) { editor.turnOverBelow() },
-    MeasureAction("Encaixar", "Encaixar nas paredes de baixo", MeasureIcon.AUTO) { editor.join() },
+    MeasureAction("Encaixar", "Encaixar sobre o andar de baixo", MeasureIcon.AUTO) { editor.join() },
     MeasureAction("Ver 3D", "Ver os andares em 3D", MeasureIcon.MODEL, selected = true) { editor.open(PlanTool.MODEL) }
 )
 
@@ -228,7 +228,7 @@ internal fun PositionPanel(editor: PlanEditorState) {
             Meters("Giro (°)", turn, Modifier.weight(1f)) { turn = it }
             Button(enabled = right != null && down != null && degrees != null, onClick = {
                 if (right != null && down != null && degrees != null)
-                    editor.edit(floor.copy(offsetXMeters = right, offsetYMeters = down, rotationDegrees = degrees))
+                    editor.moveByHand(floor.copy(offsetXMeters = right, offsetYMeters = down, rotationDegrees = degrees))
             }) { Text("OK") }
         }
     }
@@ -245,6 +245,7 @@ internal fun ProjectPanel(editor: PlanEditorState) {
                 " Medidas estimadas pela imagem.",
                 style = MaterialTheme.typography.bodySmall)
         }
+        editor.areaText()?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         ArchitectProjectControls(editor.manager, onChanged = editor::reload, onError = { editor.message = it })
         ArchitectBackupControls(editor.project, onRestored = editor::reload)
     }

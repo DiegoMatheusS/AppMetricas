@@ -285,7 +285,7 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
                 message = error ?: draft?.let {
                     if (it.cropping) "Deixe os cantos sobre os da folha e toque em Analisar."
                     else "Toque em Analisar: o app encontra paredes, portas e janelas e monta o 3D."
-                } ?: if (adding) "Traga a planta deste andar. Depois, toque na frente da casa e os andares se juntam."
+                } ?: if (adding) "Traga a planta deste andar. Ele sobe direto para cima do andar de baixo."
                     else "Escaneie a folha ou abra uma foto da galeria. O app monta o 3D sozinho. Use plantas em preto e branco.",
                 modifier = Modifier.heightIn(max = dockLimit).verticalScroll(rememberScrollState()),
                 collapsedAction = {

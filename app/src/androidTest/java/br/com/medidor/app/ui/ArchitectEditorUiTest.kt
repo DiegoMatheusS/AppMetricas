@@ -280,7 +280,7 @@ class ArchitectEditorUiTest {
     }
 
     /** Two plans of the same house: the upper floor only over its front half and drawn with the front at the top. */
-    @Test fun aSecondFloorGoesOverTheFirstByTheFrontOfTheHouse() {
+    @Test fun aSecondFloorIsTurnedAndMovedInsideTheRectangleOfTheFirst() {
         fun wall(ax: Float, ay: Float, bx: Float, by: Float) = PlanWall(PlanPoint(ax, ay), PlanPoint(bx, by))
         val image = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
         val ground = PlanFloor("Térreo", storage.saveImage(image), 1000, 1000, 10.0, PlanPoint(0f, 0f), PlanPoint(1f, 0f),
@@ -292,12 +292,7 @@ class ArchitectEditorUiTest {
         show()
         open("Maquete 3D")
         open("Posição do andar")
-        screen.node("Onde fica a frente da casa no Térreo? Toque na seta.")
-        open("Frente embaixo")
-        screen.node("E no 2º andar, onde fica essa mesma frente? Toque na seta.")
-        open("Frente em cima")
-        screen.node("2º andar encaixado nas paredes do Térreo.")
-        screen.node("Maquete 3D")
+        repeat(2) { open("Girar o andar um quarto de volta") }
         fun top() = storage.load().floors[1]
         val placed = top()
         assertEquals("Meia volta", 180.0, abs(placed.rotationDegrees), .5)
@@ -309,7 +304,8 @@ class ArchitectEditorUiTest {
         open("Posição do andar")
         drag(.5f, .5f, .7f, .5f)
         assertEquals("As paredes de baixo acompanham o dedo", placed.offsetXMeters + 2, top().offsetXMeters, .4)
-        open("Encaixar nas paredes de baixo")
+        assertTrue("O app não muda o que foi movido à mão", top().movedByHand)
+        open("Encaixar sobre o andar de baixo")
         assertEquals("e o encaixe volta", placed.offsetXMeters, top().offsetXMeters, .03)
 
         open("Térreo")
@@ -357,17 +353,15 @@ class ArchitectEditorUiTest {
             below.zip(above).forEach { (a, b) -> assertEquals(a.first, b.first, .03); assertEquals(a.second, b.second, .03) }
         }
         assertSame(12.0)
-        open("Posição do andar")
-        open("Frente embaixo")
-        screen.node("2º andar encaixado nas paredes do Térreo.")
+        screen.node("2º andar: 12,00 × 16,00 m = 192,00 m². 2 andares: 384,00 m².")
         open("Posição do andar")
         drag(.5f, .5f, .6f, .5f)
         assertTrue("Fora do lugar", abs(corners().let { (below, above) -> below[0].first - above[0].first }) > 1)
         open("Maquete 3D")
         open("Térreo")
-        screen.node("O 2º andar está fora das paredes de baixo. Toque em Alinhar andares.")
+        screen.node("O 2º andar está fora do andar de baixo. Toque em Alinhar andares.")
         open("Alinhar andares")
-        screen.node("Andares alinhados pelas paredes.")
+        screen.node("Andares alinhados pelos cantos de fora.")
         assertSame(12.0)
         open("Ajustar o tamanho")
         screen.type("30")
