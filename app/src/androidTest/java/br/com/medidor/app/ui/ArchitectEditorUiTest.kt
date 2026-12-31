@@ -347,7 +347,8 @@ class ArchitectEditorUiTest {
         val plan = ArchitectPlan(listOf(ground, ground.copy(title = "2º andar")), selectedFloor = 1)
         storage.save(plan)
         show()
-        open("Maquete 3D")
+        // The bin stays beside the floors whatever tool is open.
+        open("Desenhar paredes")
         open("Excluir andar")
         screen.node("Excluir 2º andar?")
         open("Cancelar")
@@ -359,6 +360,15 @@ class ArchitectEditorUiTest {
         open("Desfazer")
         screen.node("2º andar de volta.")
         assertEquals(plan, storage.load())
+
+        open("Térreo")
+        open("Excluir andar")
+        screen.node("Excluir Térreo?")
+        open("2º andar")
+        screen.node("Excluir 2º andar?")
+        open("Excluir")
+        assertEquals("Sai o andar escolhido, e não o que está aberto", ArchitectPlan(listOf(ground)), storage.load())
+        screen.gone("Excluir andar")
     }
 
     /** The size of the ground floor was corrected to twice what the app guesses for the photo of the upper one. */
