@@ -24,7 +24,7 @@ internal class ArMeasurementStability(private val requiredSamples: Int = 3) {
     fun observe(points: List<Point3d>, closed: Boolean, timestamp: Long, observedAtMillis: Long): List<Point3d>? {
         if (timestamp <= lastTimestamp || timestamp <= 0) return null
         lastTimestamp = timestamp
-        if (points.size !in (if (closed) 3 else 2)..12 || (!closed && points.size != 2) ||
+        if (points.size !in (if (closed) 3 else 2)..MeasurementPath.MOST_POINTS ||
             points.any { !it.x.isFinite() || !it.y.isFinite() || !it.z.isFinite() }) {
             samples.clear()
             return null
@@ -51,7 +51,7 @@ internal class ArMeasurementStability(private val requiredSamples: Int = 3) {
         if (span < .001) return false
         val positionTolerance = max(.01, span * .01)
         if (reference.indices.any { MeshGeometry.distance(reference[it], points[it]) > positionTolerance }) return false
-        val edges = if (closed) reference.size else 1
+        val edges = if (closed) reference.size else reference.size - 1
         return (0 until edges).all { index ->
             val next = (index + 1) % reference.size
             val before = MeshGeometry.distance(reference[index], reference[next])

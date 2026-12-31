@@ -91,4 +91,21 @@ class ArMeasurementStabilityTest {
         validity.reset()
         assertTrue(validity.update(1, true, 1300))
     }
+
+    @Test fun aPathOfManyPointsIsStableOnlyWhileAllItsStretchesAgree() {
+        val path = List(MeasurementPath.MOST_POINTS) { Point3d(it * .5, 0.0, if (it % 2 == 0) 0.0 else .3) }
+        val stability = ArMeasurementStability()
+        repeat(3) { stability.observe(path, false, 100L + it, it * 650L) }
+        assertTrue(stability.stable)
+        // A new point starts the check again, and so does a middle stretch that changes.
+        stability.reset()
+        stability.observe(path.take(4), false, 200, 3000)
+        stability.observe(path.take(5), false, 300, 3650)
+        assertEquals(1, stability.count)
+        val moved = path.take(5).mapIndexed { index, point -> if (index == 2) point.copy(z = point.z + .1) else point }
+        stability.observe(moved, false, 400, 4300)
+        assertEquals(1, stability.count)
+        stability.observe(path + path.first(), false, 500, 4950)
+        assertEquals(0, stability.count)
+    }
 }

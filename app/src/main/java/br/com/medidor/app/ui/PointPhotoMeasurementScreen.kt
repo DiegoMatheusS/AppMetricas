@@ -61,7 +61,7 @@ internal fun PointPhotoMeasurementScreen(
         else null
     }
     val calibrated = if (sheet != null) sheetReady else scaleMm != null
-    val distance = if (!areaMode && points.size == 2) scale?.distance(points[0], points[1]) else null
+    val distance = if (areaMode) null else scale?.path(points.toList())
     val validOutline = if (!areaMode) null else automaticArea?.trace
         ?: points.toList().takeIf { PointMeasurementGeometry.polygonAreaPixels2(it, photo.width, photo.height) != null }
     val area = validOutline?.let { scale?.area(it) }
@@ -69,12 +69,12 @@ internal fun PointPhotoMeasurementScreen(
     val margin = sheet?.takeIf { sheetReady && (distance != null || area != null) }?.let { chosen ->
         val marks = if (area != null) automaticArea?.corners ?: points.toList() else points.toList()
         PhotoScale.sheetMargin(reference.toList(), chosen, photo.width, photo.height, sheetTurned, marks) { used, moved ->
-            if (areaMode) used.area(moved) else used.distance(moved[0], moved[1])
+            if (areaMode) used.area(moved) else used.path(moved)
         }
     }
     fun surface(mm2: Double, shownWith: Double = mm2) =
         if (shownWith >= 1_000_000) "${number.format(mm2 / 1_000_000)} m²" else "${number.format(mm2 / 100)} cm²"
-    val result = distance?.let { "Distância: ${length(it)}" } ?: area?.let { "Área: ${surface(it)}" }
+    val result = distance?.let { (if (points.size > 2) "Total: " else "Distância: ") + length(it) } ?: area?.let { "Área: ${surface(it)}" }
     val resultWithMargin = result?.let { text ->
         text + margin?.let { " ± " + if (area != null) surface(it, shownWith = area) else length(it) }.orEmpty()
     }
@@ -87,8 +87,8 @@ internal fun PointPhotoMeasurementScreen(
             else "Afaste os pontos da referência para calcular a medida."
         points.isEmpty() -> "3. Toque no objeto para selecionar suas arestas ou use Pontos."
         areaMode && points.size < 3 -> "3. Toque em pelo menos três cantos, na ordem, para calcular a área."
-        areaMode && area == null -> "As linhas se cruzam. Desfaça o último canto."
-        !areaMode && points.size < 2 -> "3. Toque no início e no fim da distância."
+        areaMode && area == null -> "O contorno ainda não fecha. Continue marcando os cantos, na ordem, ou desfaça o último."
+        !areaMode && points.size < 2 -> "3. Toque no início e no fim da distância. Mais pontos somam os trechos."
         sheet == null -> "Medida fixada, válida para foto tirada de frente. Se estiver inclinada, use Folha A4 ou Cartão em Escala."
         else -> "Medida fixada. Arraste as pontas para ajustar ou salve."
     }

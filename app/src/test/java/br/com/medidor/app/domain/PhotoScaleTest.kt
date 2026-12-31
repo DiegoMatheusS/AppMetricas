@@ -76,4 +76,12 @@ class PhotoScaleTest {
         assertNull(PhotoScale.sheet(a4(0.0).take(3), ReferenceSheet.A4, width, height))
         assertNull(PhotoScale.line(p, p, 100.0, width, height))
     }
+
+    @Test fun aPathAddsUpItsStretches() {
+        val scale = PhotoScale.sheet(a4(30.0), ReferenceSheet.A4, width, height)!!
+        val points = listOf(-150.0 to 180.0, 150.0 to 180.0, 150.0 to -120.0).map { photo(it.first, it.second, 30.0) }
+        assertEquals(600.0, scale.path(points)!!, 1.0)
+        assertEquals(scale.distance(points[0], points[1])!!, scale.path(points.take(2))!!, 1e-9)
+        assertNull(scale.path(points.take(1)))
+    }
 }

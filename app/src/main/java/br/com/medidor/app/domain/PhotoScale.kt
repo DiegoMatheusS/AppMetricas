@@ -25,6 +25,12 @@ internal sealed class PhotoScale(protected val width: Int, protected val height:
         return hypot(from.first - to.first, from.second - to.second).takeIf { it.isFinite() }
     }
 
+    /** Sum of the stretches between consecutive points, in millimeters. */
+    fun path(points: List<NormalizedPoint>): Double? {
+        if (points.size < 2) return null
+        return points.zipWithNext { a, b -> distance(a, b) ?: return null }.sum()
+    }
+
     /** Area in mm². The outline must already be a valid polygon in the photograph. */
     fun area(outline: List<NormalizedPoint>): Double? {
         if (outline.size < 3) return null

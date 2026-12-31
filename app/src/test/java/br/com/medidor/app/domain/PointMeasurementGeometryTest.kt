@@ -49,4 +49,13 @@ class PointMeasurementGeometryTest {
         assertNull(PointMeasurementGeometry.areaSquareMillimeters(100.0,100.0,0.0))
         assertNull(PointMeasurementGeometry.polygonAreaPixels2(emptyList(),100,100))
     }
+
+    @Test fun areaAcceptsManyCorners() {
+        val circle = List(MeasurementPath.MOST_POINTS) {
+            val angle = 2 * Math.PI * it / MeasurementPath.MOST_POINTS
+            2 * kotlin.math.cos(angle) to 2 * kotlin.math.sin(angle)
+        }
+        assertEquals(4 * Math.PI, PointMeasurementGeometry.polygonAreaSquareMeters(circle)!!, .06)
+        assertNull(PointMeasurementGeometry.polygonAreaSquareMeters(circle + (0.0 to 0.0)))
+    }
 }
