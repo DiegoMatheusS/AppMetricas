@@ -100,7 +100,9 @@ class NavigationUiTest {
             clickText("Abrir editor de plantas")
             waitForText("Área da planta")
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            waitForText("Visor da planta")
+            waitForText("Minhas plantas")
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            waitForText("Contar peças")
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
         }
