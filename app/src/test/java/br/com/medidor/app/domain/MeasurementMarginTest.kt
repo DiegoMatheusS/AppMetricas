@@ -30,4 +30,11 @@ class MeasurementMarginTest {
         assertNull(MeasurementMargin.length(1.0, -1.0, 0.0, false))
         assertNull(MeasurementMargin.area(0.0, 1.0, 0.0, false))
     }
+
+    @Test fun everyStretchOfAPathAddsTheErrorOfItsEnds() {
+        fun path(stretches: Int) = MeasurementMargin.length(2.0, 3.0, 0.0, false, stretches = stretches)!!
+        assertTrue(path(4) > path(1))
+        assertTrue(path(4) < 4 * path(1))
+        assertNull(MeasurementMargin.length(2.0, 3.0, 0.0, false, stretches = 0))
+    }
 }

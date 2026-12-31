@@ -295,10 +295,10 @@ internal class PlanEditorState(val storage: ArchitectPlanStore, val manager: Arc
         return false
     }
 
-    fun deleteFloor() {
+    fun deleteFloor(index: Int) {
         if (project.floors.size < 2) return
-        val gone = floorIndex to floor
-        if (!show(project.without(floorIndex))) return
+        val gone = index to (project.floors.getOrNull(index) ?: return)
+        if (!show(project.without(index))) return
         deleted = gone
         message = "${gone.second.title} excluído. Desfazer traz de volta."
     }
