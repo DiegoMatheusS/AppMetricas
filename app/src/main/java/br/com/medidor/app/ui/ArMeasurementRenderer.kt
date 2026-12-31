@@ -14,6 +14,7 @@ import br.com.medidor.app.domain.ContourEdgeRefinement
 import br.com.medidor.app.domain.LiveShapeTracker
 import br.com.medidor.app.domain.MeasuredSurface
 import br.com.medidor.app.domain.MeasurementMargin
+import br.com.medidor.app.domain.MeasurementPath
 import br.com.medidor.app.domain.MeshGeometry
 import br.com.medidor.app.domain.Point3d
 import br.com.medidor.app.domain.PointMeasurementGeometry
@@ -75,9 +76,12 @@ internal data class ArMeasurementFrame(
     val aim: PointF? = null,
     val aimOnSurface: Boolean = false,
     val aimLength: Double? = null,
+    /** Sum of all the stretches of the ruler, when there is more than one, and what it would be at the crosshair. */
+    val total: Double? = null,
+    val aimTotal: Double? = null,
     /** Magnifier over the camera, drawn by the renderer; whatever is drawn over it has to follow it. */
     val lens: ViewLens? = null,
-    /** Approximate uncertainty of the longest side, in meters, and of the area, in m². */
+    /** Approximate uncertainty of the longest side or of the total, in meters, and of the area, in m². */
     val margin: Double? = null,
     val areaMargin: Double? = null,
     /** Every edge in front of the camera, each with its length; the ruler in Auto. */
@@ -159,8 +163,11 @@ internal class ArMeasurementRenderer(
     private var aim: Aim? = null
     private var aimCheckedAt = 0L
     private val aimHistory = AimHistory()
-    private val aiming get() = !automatic && !polygonMeasure &&
-        (if (areaMode) corners.size < 12 else anchors.size < 2)
+    /** A dimension of a tank has two ends; the ruler and the area take as many points as the person needs. */
+    private val mostPoints get() = if (tankDimensions.isNotEmpty()) 2 else MeasurementPath.MOST_POINTS
+    private val markedPoints get() = if (areaMode) corners.size else anchors.size
+    /** Pinned points are finished: the crosshair and the lens leave the measurement clear. */
+    private val aiming get() = !automatic && !polygonMeasure && !pinned && markedPoints < mostPoints
     /** Answers an action that could not be applied; the running messages would replace it too quickly. */
     private var briefNotice: String? = null
     private var briefNoticeUntil = 0L
@@ -253,6 +260,12 @@ internal class ArMeasurementRenderer(
     /** Lets go of what is fixed or of the chosen object and goes on measuring. */
     fun release(enabled: Boolean) {
         if (!scanning || scan?.release() != true) setAutomatic(enabled)
+    }
+
+    /** Goes back to marking after the last point, with all the points kept. */
+    fun resumeMarking() {
+        pinned = false
+        latest = latest.copy(canConfirm = false)
     }
 
     fun setAutomatic(enabled: Boolean) {
@@ -356,7 +369,7 @@ internal class ArMeasurementRenderer(
 
     fun measurement(): ArMeasurementFrame =
         if (session != null && edit.get() == null && latest.canConfirm && frameValidity.canConfirm(SystemClock.elapsedRealtime())) latest
-        else latest.copy(sides = emptyList(), area = null, scan = null, canConfirm = false)
+        else latest.copy(sides = emptyList(), total = null, area = null, scan = null, canConfirm = false)
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(.04f, .08f, .1f, 1f)
@@ -791,7 +804,8 @@ internal class ArMeasurementRenderer(
             return
         }
         if (automatic) holdMeasurement()
-        if (anchors.isEmpty() || aiming) {
+        val measured = if (areaMode) latest.area != null else latest.sides.isNotEmpty()
+        if (anchors.isEmpty() || aiming && !measured) {
             showBriefly("A medida ainda está firmando. Continue apontando e toque em Fixar de novo.")
             return
         }
@@ -894,8 +908,8 @@ internal class ArMeasurementRenderer(
             corners += x to z
             marked(point3d(position), fromDepth = false) // The surface was already found with the first corner.
         } else {
-            if (anchors.isNotEmpty() && distance(anchors.first().pose.translation, position) < .01) {
-                showBriefly("Mire em um ponto a pelo menos 1 cm do primeiro.")
+            if (anchors.isNotEmpty() && distance(anchors.last().pose.translation, position) < .01) {
+                showBriefly("Mire em um ponto a pelo menos 1 cm do último.")
                 return
             }
             anchors += createAnchor(aimed, point3d(position))
@@ -1037,9 +1051,8 @@ internal class ArMeasurementRenderer(
                 val b = corners[(index + 1) % corners.size]
                 hypot(a.first - b.first, a.second - b.second)
             }
-        } else if (worldPoints.size == 2) {
-            listOf(distance(worldPoints[0], worldPoints[1])).filter { it.isFinite() && it >= .01 }
-        } else emptyList()
+        } else MeasurementPath.stretches(worldPoints.map(::point3d))
+        val total = if (!areaMode && sides.size > 1) sides.sum() else null
 
         val hasMeasurement = if (areaMode) area != null else sides.isNotEmpty()
         if (hasMeasurement) anchorStability.observe(worldPoints.map(::point3d), areaMode,
@@ -1059,14 +1072,17 @@ internal class ArMeasurementRenderer(
             dimension != null && worldPoints.isEmpty() && automatic -> "Enquadre o tanque inteiro para detectar ${dimension.lowercase()}."
             dimension != null && worldPoints.isEmpty() -> "Mire no primeiro extremo de ${dimension.lowercase()} e toque em Marcar."
             dimension != null -> "Mire no extremo oposto, no mesmo eixo, e toque em Marcar."
+            pinned && !polygonMeasure -> "Medida fixada. Soltar volta a marcar pontos; o X começa outra medida."
             pinned -> "Medida fixada. Pode mover a câmera à vontade. Toque em Soltar para medir de novo."
+            tankShape == null && !automatic && !polygonMeasure && markedPoints >= mostPoints ->
+                "Limite de $mostPoints pontos. Salve a medida ou toque em Voltar."
             area != null && polygonMeasure -> "Medida pronta. Toque em Fixar para ela não sair da tela, ou no X para medir outro objeto."
-            area != null -> "Área fechada. Marque mais cantos, em sequência, ou salve."
-            areaMode && corners.size >= 3 -> "As linhas se cruzam. Toque em Voltar e marque os cantos em sequência."
+            area != null -> "Área fechada. Marque mais cantos, na ordem, ou toque em Salvar. Fixar tira a mira da frente."
+            areaMode && corners.size >= 3 -> "O contorno ainda não fecha. Continue marcando os cantos, na ordem, ou toque em Voltar."
             automatic && selectedView != null -> "Procurando as bordas do objeto escolhido…"
             automatic -> if (waitForSelection) "Toque no objeto que deseja medir."
                 else "Aponte para o objeto. As linhas e os centímetros aparecem nas bordas, sem tocar."
-            sides.isNotEmpty() && !areaMode -> "Medida pronta. Salve, toque em Fixar para mantê-la na tela ou em Voltar para refazer o último ponto."
+            sides.isNotEmpty() && !areaMode -> "Marque mais pontos para somar os trechos, ou toque em Salvar. Fixar tira a mira da frente."
             aimed == null && sheet != null && reference.corners(now) == null -> searching(sheet)
             aimed == null -> "Mova o celular devagar até a mira ficar verde."
             areaMode -> "Mire em cada canto, em sequência, e toque em Marcar."
@@ -1078,6 +1094,7 @@ internal class ArMeasurementRenderer(
             else worldPoints.map { project(point3d(it)) }.let { projected ->
                     if (projected.any { it == null }) emptyList() else projected.filterNotNull()
                 }
+        val aimLength = aimed?.let { target -> worldPoints.lastOrNull()?.let { distance(it, floatPoint(target)) } }
         latest = ArMeasurementFrame(worldPoints.map { project(point3d(it)) }, sides, area,
             message, dimensionIndex, automatic, canConfirm, viewportWidth, viewportHeight, highlighted, selectionSerial,
             pendingOutline = waiting,
@@ -1088,8 +1105,11 @@ internal class ArMeasurementRenderer(
             away = if (aiming) aimed?.let { MeshGeometry.distance(it, cameraPosition) } else distanceTo(worldPoints.map(::point3d)),
             aim = if (aiming) center() else null, aimOnSurface = aimed != null,
             lens = lens,
-            aimLength = aimed?.let { target -> worldPoints.lastOrNull()?.let { distance(it, floatPoint(target)) } },
-            margin = sides.maxOrNull()?.let { MeasurementMargin.length(it, markedDistance, 0.0, markedFromDepth, markedError) },
+            aimLength = aimLength, total = total,
+            aimTotal = if (areaMode || sides.isEmpty()) null else aimLength?.let { sides.sum() + it },
+            margin = (total ?: sides.maxOrNull())?.let {
+                MeasurementMargin.length(it, markedDistance, 0.0, markedFromDepth, markedError, if (total == null) 1 else sides.size)
+            },
             areaMargin = area?.let { MeasurementMargin.area(it, markedDistance, 0.0, markedFromDepth, markedError) })
         publish(latest)
     }

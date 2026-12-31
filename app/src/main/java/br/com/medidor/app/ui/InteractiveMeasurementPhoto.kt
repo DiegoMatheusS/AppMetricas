@@ -247,14 +247,15 @@ internal fun InteractiveMeasurementPhoto(
                                     } else {
                                         val markingReference = !calibrated && referencePicking
                                         val destination = if (markingReference) reference else points
-                                        val limit = if (markingReference) referencePoints else if (!areaMode) 2 else 12
+                                        val limit = if (markingReference) referencePoints else MeasurementPath.MOST_POINTS
                                         if (destination.size < limit && destination.none {
                                             PhotoCalibration.distancePixels(it,mapped,photo.width,photo.height) < 2
                                         }) {
                                             if (!markingReference) { selected = null; pendingObject = null; matches = emptyList(); onAutomaticArea(null) }
                                             destination.add(mapped); onChanged(); onNotice(null)
                                             if (markingReference && reference.size == referencePoints) onReferenceComplete()
-                                        } else onNotice("Arraste uma ponta ou toque em outro objeto.")
+                                        } else onNotice(if (destination.size >= limit && !markingReference) "Limite de $limit pontos. Arraste uma ponta para ajustar."
+                                            else "Arraste uma ponta ou toque em outro lugar.")
                                     }
                                 }
                             }
@@ -367,7 +368,7 @@ internal fun InteractiveMeasurementPhoto(
                     objectMode = false; pointMode = !pointMode
                     if (!calibrated) onReferenceModeChange(false)
                     onNotice(if (!pointMode) null else if (!calibrated) "Pontos ativo. Auto mede em centímetros; Escala calibra esta foto."
-                        else if (areaMode) "Pontos ativo: marque os cantos da área." else "Pontos ativo: marque os dois extremos da medida.")
+                        else if (areaMode) "Pontos ativo: marque os cantos da área, na ordem." else "Pontos ativo: marque dois ou mais pontos, em sequência.")
                 }),
                 MeasureAction("Ponto", "Tamanho do ponto", MeasureIcon.POINT, action = onPointOptions),
                 MeasureAction("Arestas", if (showEdges) "Ocultar arestas" else "Mostrar arestas", MeasureIcon.EDGES,

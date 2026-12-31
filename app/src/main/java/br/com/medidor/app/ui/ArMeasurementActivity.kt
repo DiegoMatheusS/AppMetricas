@@ -18,6 +18,7 @@ import android.graphics.drawable.GradientDrawable
 import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -40,6 +41,7 @@ import androidx.core.view.WindowCompat
 import br.com.medidor.app.data.LocalHistory
 import br.com.medidor.app.data.MeasurementPreferences
 import br.com.medidor.app.domain.MeasurementLabelLayout
+import br.com.medidor.app.domain.MeasurementPath
 import br.com.medidor.app.domain.MeasurementPointSize
 import br.com.medidor.app.domain.ReferenceSheet
 import br.com.medidor.app.domain.TankShape
@@ -265,7 +267,11 @@ internal class ArMeasurementActivity : ComponentActivity() {
             pin = mainAction(main, "Fixar", "Fixar a medida na tela", 1.5f)
             pin.setOnClickListener {
                 pin.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                if (pinned) measureAnother() else if (running) renderer.requestPin()
+                when {
+                    pinned && inputMode == InputMode.POINTS -> resumeMarking()
+                    pinned -> measureAnother()
+                    running -> renderer.requestPin()
+                }
             }
             confirm = mainAction(main, if (tankShape == null) "Salvar" else "Confirmar",
                 if (tankShape == null) "Salvar medição" else "Confirmar medida", 1.5f)
@@ -445,7 +451,8 @@ internal class ArMeasurementActivity : ComponentActivity() {
             if (details != null) {
                 LocalHistory(applicationContext).save(
                     if (areaMode) "Área em AR" else if (frame.area != null) "Objeto em AR" else "Régua em AR",
-                    "Estimativa: $details"
+                    "Estimativa: $details" + if (frame.total == null) ""
+                        else frame.sides.joinToString(" + ", prefix = ": ") { formatArLength(it) }
                 )
                 saved = true
                 confirm.isEnabled = false
@@ -455,7 +462,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
         }
     }
 
-    /** Auto outlines a whole object (several edges + area); Pontos measures a single distance. */
+    /** Auto outlines a whole object (several edges + area); Pontos adds up the stretches between the points. */
     private fun measurementText(frame: ArMeasurementFrame): String? {
         val margin = frame.margin?.let { " ± ${formatArMargin(it)}" }.orEmpty()
         return when {
@@ -465,6 +472,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
             }
             frame.area != null -> "Área ${formatArArea(frame.area)} · Lados " +
                 frame.sides.joinToString(" × ") { formatArLength(it) } + margin
+            frame.total != null -> "Total ${formatArLength(frame.total)}$margin · ${frame.sides.size} trechos"
             else -> frame.sides.singleOrNull()?.let { formatArLength(it) + margin }
         }
     }
@@ -514,33 +522,36 @@ internal class ArMeasurementActivity : ComponentActivity() {
         val suggestion = if (frame.suggestReference && !saved) View.VISIBLE else View.GONE
         if (suggestReference.visibility != suggestion) suggestReference.visibility = suggestion
         val marking = inputMode == InputMode.POINTS && frame.aim != null
-        showMain(mark, marking, enabled = !saved, primary = true)
+        // A saved measurement made of fixed points stays on screen until another one is started.
+        val finished = saved && !frame.live
+        showMain(mark, marking && !finished, enabled = !saved, primary = true)
         val zoomable = if (marking) View.VISIBLE else View.GONE
         if (zoom.visibility != zoomable) zoom.visibility = zoomable
         // The value appears by itself; this button keeps it on the screen until it is released.
         pinned = frame.pinned
         val pinText = if (pinned) "Soltar" else "Fixar"
-        if (pin.text != pinText) {
-            pin.text = pinText
-            pin.contentDescription = if (pinned) "Soltar a medida e medir de novo" else "Fixar a medida na tela"
+        if (pin.text != pinText) pin.text = pinText
+        val pinDescription = when {
+            !pinned -> "Fixar a medida na tela"
+            inputMode == InputMode.POINTS -> "Soltar a medida e marcar mais pontos"
+            else -> "Soltar a medida e medir de novo"
         }
+        if (pin.contentDescription != pinDescription) pin.contentDescription = pinDescription
         val holding = inputMode != InputMode.POINTS && tankShape == null && (frame.live || frame.points.isEmpty())
-        showMain(pin, tankShape == null && !marking && (inputMode != InputMode.POINTS || measurement != null),
+        showMain(pin, tankShape == null && (inputMode != InputMode.POINTS || measurement != null),
             enabled = pinned || frame.scan?.lines?.isNotEmpty() ?: (measurement != null && (!frame.live || frame.canConfirm)), primary = holding)
         // Live outlines have no points to take back; the fixed ones and the confirmed dimensions do.
         val undoable = !frame.live && frame.points.isNotEmpty() || tankShape != null && frame.dimensionIndex > 0
-        // Separate points are taken back one by one; a whole object is discarded with the X.
+        // Separate points are taken back one by one; the X discards a whole object or all the points at once.
         val whole = tankShape == null && inputMode != InputMode.POINTS
         showMain(undo, !pinned && (inputMode == InputMode.POINTS || !whole && undoable), enabled = undoable, primary = false)
         val chosen = frame.scan?.focused == true && !pinned
-        val discardable = if (whole && (chosen || !frame.live && frame.points.isNotEmpty())) View.VISIBLE else View.GONE
+        val discardable = if (tankShape == null && (whole && chosen || !frame.live && frame.points.isNotEmpty())) View.VISIBLE else View.GONE
         if (discard.visibility != discardable) discard.visibility = discardable
         // The measurement was fixed: the hand feels it even when the eyes are on the object.
         val fixed = whole && !frame.live && frame.area != null
         if (fixed && !wasFixed) surface.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         wasFixed = fixed
-        // A saved measurement made of fixed points stays on screen until another one is started.
-        val finished = saved && !frame.live
         val action = when {
             finished && pinned -> "Salvo"
             finished -> "Nova medida"
@@ -578,9 +589,11 @@ internal class ArMeasurementActivity : ComponentActivity() {
         this.text = text
         contentDescription = description
         isAllCaps = false
-        textSize = 16f
         maxLines = 1
+        // Up to four of these share the row, also on narrow screens and with a larger system font.
+        setAutoSizeTextTypeUniformWithConfiguration(10, 16, 1, TypedValue.COMPLEX_UNIT_SP)
         minWidth = 0; minHeight = 0
+        setPadding(dp(4), 0, dp(4), 0)
         row.addView(this, LinearLayout.LayoutParams(0, dp(54), weight).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
     }
 
@@ -614,6 +627,12 @@ internal class ArMeasurementActivity : ComponentActivity() {
     private fun measureAnother() {
         saved = false
         surface.queueEvent { renderer.release(inputMode != InputMode.POINTS) }
+    }
+
+    /** The points stay where they are and the next one continues from the last. */
+    private fun resumeMarking() {
+        saved = false
+        surface.queueEvent { renderer.resumeMarking() }
     }
 
     private fun undoLast() {
@@ -653,7 +672,7 @@ internal class ArMeasurementActivity : ComponentActivity() {
     }
 
     private fun showHelp() {
-        val points = "Em Pontos, mire com a cruz no centro e toque em Marcar: a lupa amplia o lugar sob a mira, o botão redondo muda o zoom (3×, 6× ou sem zoom), a medida acompanha a mira, e Voltar retira o último ponto."
+        val points = "Em Pontos, mire com a cruz no centro e toque em Marcar: a lupa amplia o lugar sob a mira, o botão redondo muda o zoom (3×, 6× ou sem zoom) e a medida acompanha a mira. Marque quantos pontos precisar (até ${MeasurementPath.MOST_POINTS}): a régua mostra cada trecho e soma o total, e a área fecha o contorno na ordem dos cantos. Voltar retira o último ponto, Fixar tira a mira da frente e o X apaga todos."
         val card = "Se a distância demorar a firmar, coloque um cartão de banco ao lado do objeto, na mesma altura da face medida, e escolha Mais > Cartão ou folha ao lado: o tamanho conhecido dele dá a distância sem mover o celular. O valor depois de ± é uma margem aproximada."
         val outline = "O app marca as pontas do objeto e liga com retas, que ficam presas nele enquanto a câmera se move. Em branco, a medida ainda não é conhecida; quando ela firma, as linhas ficam verdes, os centímetros aparecem e a medida se fixa sozinha, sem congelar a câmera. Arraste uma ponta para corrigir: a lupa aparece ao lado do dedo. O X no canto tira a medida."
         val notes = "A leitura depende do suporte do aparelho. Foto usa uma referência conhecida no mesmo plano."
@@ -986,9 +1005,10 @@ private class ArMeasurementOverlay(
         }
         val last = points.lastOrNull()
         if (aim != null && last != null) current.aimLength?.let {
-            if (lens == null) add(formatArLength(it), (last.x + aim.x) / 2, (last.y + aim.y) / 2, 0f, -1f)
+            val text = formatArLength(it) + current.aimTotal?.let { total -> " · total ${formatArLength(total)}" }.orEmpty()
+            if (lens == null) add(text, (last.x + aim.x) / 2, (last.y + aim.y) / 2, 0f, -1f)
             // Always in the same place while aiming: the eyes are on the lens.
-            else add(formatArLength(it), lens.x, lens.y + lens.radius + label.textSize * 1.2f, 0f, 1f)
+            else add(text, lens.x, lens.y + lens.radius + label.textSize * 1.2f, 0f, 1f)
         }
         if (current.area != null && visible.size >= 3) add(formatArArea(current.area), centerX, centerY, 0f, 0f)
         MeasurementLabelLayout.place(labels, width.toFloat(), height.toFloat(), 3 * density).forEachIndexed { index, center ->

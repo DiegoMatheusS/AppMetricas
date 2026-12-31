@@ -10,7 +10,7 @@ object PointMeasurementGeometry {
         imageWidth: Int,
         imageHeight: Int
     ): Double? {
-        if (imageWidth <= 0 || imageHeight <= 0 || corners.size !in 3..12) return null
+        if (imageWidth <= 0 || imageHeight <= 0 || corners.size !in 3..MeasurementPath.MOST_POINTS) return null
         val pixelPoints = corners.map { Pair(it.x.toDouble() * imageWidth, it.y.toDouble() * imageHeight) }
         return polygonArea(pixelPoints)?.takeIf { it >= 1.0 }
     }
@@ -33,7 +33,7 @@ object PointMeasurementGeometry {
         polygonArea(corners)?.takeIf { it >= .0001 }
 
     private fun polygonArea(corners: List<Pair<Double, Double>>): Double? {
-        if (corners.size !in 3..12 || corners.any { !it.first.isFinite() || !it.second.isFinite() } ||
+        if (corners.size !in 3..MeasurementPath.MOST_POINTS || corners.any { !it.first.isFinite() || !it.second.isFinite() } ||
             !simplePolygon(corners)) return null
         var twice = 0.0
         for (i in corners.indices) {
