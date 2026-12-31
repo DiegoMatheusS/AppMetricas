@@ -77,6 +77,7 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, onNewFloor: () -> Un
     var showMeasurements by rememberSaveable { mutableStateOf(true) }
     var showPieces by rememberSaveable { mutableStateOf(true) }
     var confirmClear by remember { mutableStateOf(false) }
+    var deletingFloor by remember { mutableStateOf(false) }
     val tool = editor.tool
     val placing = tool == PlanTool.OPENINGS
     fun addFloor() { if (editor.canAddFloor()) onNewFloor() }
@@ -93,8 +94,11 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, onNewFloor: () -> Un
                 confirmClear = false
                 editor.edit(editor.walls.clear(editor.floor))
             }
+            if (deletingFloor) DeleteFloorDialog(editor.project.floors, editor.floorIndex,
+                onDelete = { deletingFloor = false; editor.deleteFloor(it) }, onClose = { deletingFloor = false })
             Column(Modifier.fillMaxSize()) {
                 EditorBar(editor.project, editor.floorIndex, editor::chooseFloor, { addFloor() }, enabled = !analysis.busy,
+                    onDeleteFloor = { deletingFloor = true },
                     history = listOf(MeasureAction("Desfazer", icon = MeasureIcon.UNDO, enabled = editor.canUndo, action = editor::undo),
                         MeasureAction("Refazer", icon = MeasureIcon.REDO, enabled = editor.walls.canRedo, action = editor::redo)),
                     pieces = MeasureAction("Peças", "Portas e janelas para colocar", MeasureIcon.PLUS, selected = placing && showPieces) {
@@ -140,14 +144,14 @@ fun ArchitectScreen(onBack: () -> Unit, onScan: () -> Unit, onNewFloor: () -> Un
                             PlanTool.OPENINGS -> OpeningPanel(editor, hand)
                             PlanTool.ROOMS -> RoomPanel(editor)
                             PlanTool.SCALE -> ScalePanel(editor)
-                            PlanTool.MODEL -> ModelPanel(editor, orbit, model)
+                            PlanTool.MODEL -> ModelPanel(editor, orbit, model, onDeleteFloor = { deletingFloor = true })
                             PlanTool.EXPORT -> ProjectExportControls(editor.project, editor.manager) { editor.message = it }
                             PlanTool.PLAN -> PlanPanel(editor, view, bitmap != null, onScan,
                                 showMeasurements, { showMeasurements = it })
                             PlanTool.RECOGNIZE -> if (bitmap != null)
                                 PlanAnalysisPanel(editor, analysis, bitmap)
                             PlanTool.PERSPECTIVE -> if (bitmap != null) PerspectivePanel(editor, bitmap)
-                            PlanTool.FLOORS -> FloorsPanel(editor, onNewFloor = { addFloor() })
+                            PlanTool.FLOORS -> FloorsPanel(editor, onNewFloor = { addFloor() }, onDeleteFloor = { deletingFloor = true })
                             PlanTool.FRONT -> Unit
                             PlanTool.POSITION -> PositionPanel(editor)
                             PlanTool.STAIR -> StairPanel(editor)
@@ -365,7 +369,7 @@ private fun hint(
             ?: editor.areaText() ?: "Arraste para girar. Use dois dedos para aproximar ou afastar."
         PlanTool.PLAN -> if (bitmap == null) "Este andar ainda não tem planta."
             else "Use dois dedos para ampliar. Com a planta ampliada, arraste para mover."
-        PlanTool.FLOORS -> "Troque de andar pelos números no alto. Aqui você adiciona, repete ou exclui um."
+        PlanTool.FLOORS -> "Troque de andar pelos números no alto. A lixeira ao lado deles exclui um."
         PlanTool.EXPORT -> "PDF para imprimir em escala, DXF para AutoCAD e OBJ para programas de 3D. As medidas são estimadas pela imagem."
         PlanTool.PROJECT -> "Projetos salvos neste aparelho e backup."
     }
