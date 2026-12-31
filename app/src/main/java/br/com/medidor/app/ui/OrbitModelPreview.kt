@@ -120,7 +120,7 @@ internal fun PlanModelCanvas(model: PlanModel?, view: OrbitView, modifier: Modif
             if (material != ModelMaterial.GLASS) drawPath(path, color, style = seam)
         }
         for (storey in model?.storeys.orEmpty()) {
-            storey.grounds.forEach { fill(it.holes + listOf(it.outline), ModelMaterial.FLOOR, Up) }
+            storey.grounds.forEach { fill(listOf(it.outline), ModelMaterial.FLOOR, Up) }
             for (index in storey.order.seenFrom(camera.toward)) for (surface in storey.blocks[index].surfaces) {
                 if (surface.material != ModelMaterial.GLASS && !camera.faces(surface.normal)) continue
                 fill(listOf(surface.corners), surface.material, surface.normal)

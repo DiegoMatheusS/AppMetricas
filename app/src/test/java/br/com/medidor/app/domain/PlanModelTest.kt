@@ -71,12 +71,53 @@ class PlanModelTest {
         assertEquals(1.2, glass.maxOf { it.x } - glass.minOf { it.x }, 1e-5)
     }
 
-    @Test fun everyRoomHasItsFloorEvenWhenItIsNotConvex() {
-        fun ground(floor: PlanFloor) = model(floor).surfaces().filter { it.material == ModelMaterial.FLOOR }.sumOf { face ->
-            assertEquals(1.0, face.normal.z, 1e-9)
-            face.corners.indices.sumOf { face.corners[it].x * face.corners[(it + 1) % face.corners.size].y -
-                face.corners[(it + 1) % face.corners.size].x * face.corners[it].y } / 2
+    /** Area of the floor, which must look up everywhere. */
+    private fun ground(floor: PlanFloor) = model(floor).surfaces().filter { it.material == ModelMaterial.FLOOR }.sumOf { face ->
+        assertEquals(1.0, face.normal.z, 1e-9)
+        face.corners.indices.sumOf { face.corners[it].x * face.corners[(it + 1) % face.corners.size].y -
+            face.corners[(it + 1) % face.corners.size].x * face.corners[it].y } / 2
+    }
+
+    @Test fun thereIsFloorWhereTheWallsDoNotCloseARoom() {
+        assertEquals("Um lado aberto", 12.0, ground(plan(*room.take(3).toTypedArray())), 1e-3)
+        assertEquals("Só duas paredes, em L", 12.0, ground(plan(*room.take(2).toTypedArray())), 1e-3)
+        assertEquals("Duas paredes frente a frente", 12.0, ground(plan(room[0], room[2])), 1e-3)
+        // The porch of Diego's plan: a loose wall on the left and the front wall stopping before it.
+        val porch = arrayOf(wall(2.0, 5.0, 2.0, 8.2), wall(3.0, 8.0, 6.0, 8.0), wall(6.0, 8.0, 6.0, 5.0))
+        assertEquals("Varanda com o canto aberto", 24.0, ground(plan(*room, *porch)), 1e-3)
+        assertEquals("O recuo do canto fica fora da casa", 12.0 + 6.0,
+            ground(plan(*room, wall(2.0, 5.0, 2.0, 8.0), wall(2.0, 8.0, 4.0, 8.0), wall(4.0, 8.0, 4.0, 5.0))), 1e-3)
+    }
+
+    @Test fun theFloorFollowsSlantedWallsAndACrookedPlan() {
+        // A corner cut at 45 degrees, with the side in front of it open.
+        val cut = arrayOf(wall(2.0, 2.0, 7.0, 2.0), wall(7.0, 2.0, 9.0, 4.0), wall(9.0, 4.0, 9.0, 7.0), wall(2.0, 7.0, 2.0, 2.0))
+        assertEquals(35.0 - 2.0, ground(plan(*cut)), 1e-3)
+        fun turned(x: Double, y: Double) = (Math.toRadians(20.0)).let {
+            6 + (x - 6) * Math.cos(it) - (y - 6) * Math.sin(it) to 6 + (x - 6) * Math.sin(it) + (y - 6) * Math.cos(it)
         }
+        val crooked = cut.map { (a, b, c, d) ->
+            val (x1, y1) = turned(a, b)
+            val (x2, y2) = turned(c, d)
+            wall(x1, y1, x2, y2)
+        }
+        assertEquals("Planta torta na imagem", 35.0 - 2.0, ground(plan(*crooked.toTypedArray())), .01)
+    }
+
+    @Test fun everyClosedRoomIsOverTheFloor() {
+        val random = Random(3)
+        repeat(200) {
+            fun place() = 1 + random.nextInt(11).toDouble() + if (it % 2 == 0) 0.0 else random.nextDouble() * .5
+            val floor = plan(*List(9) {
+                val (x, y) = place() to place()
+                when (random.nextInt(3)) { 0 -> wall(x, y, place(), y); 1 -> wall(x, y, x, place()); else -> wall(x, y, place(), place()) }
+            }.filter { (a, b, c, d) -> hypot(a - c, b - d) > .5 }.toTypedArray())
+            val area = ground(floor)
+            assertTrue("$area", area >= PlanRooms.find(floor).totalM2 - .05 && area <= 145)
+        }
+    }
+
+    @Test fun everyRoomHasItsFloorEvenWhenItIsNotConvex() {
         assertEquals(12.0, ground(plan(*room)), 1e-3)
         val corners = listOf(2.0 to 2.0, 8.0 to 2.0, 8.0 to 5.0, 5.0 to 5.0, 5.0 to 9.0, 2.0 to 9.0)
         val shaft = listOf(3.0 to 3.0, 4.0 to 3.0, 4.0 to 4.0, 3.0 to 4.0)
@@ -85,7 +126,7 @@ class PlanModelTest {
         }
         assertEquals(30.0, ground(plan(*loop(corners).toTypedArray())), 1e-3)
         val withShaft = plan(*(loop(corners) + loop(shaft)).toTypedArray())
-        assertEquals("O vão interno também tem piso próprio", 30.0, ground(withShaft), 1e-3)
+        assertEquals("O vão interno também tem piso", 30.0, ground(withShaft), 1e-3)
         assertEquals(29.0, PlanRooms.find(withShaft).all.maxOf { it.areaM2 }, 1e-3)
     }
 

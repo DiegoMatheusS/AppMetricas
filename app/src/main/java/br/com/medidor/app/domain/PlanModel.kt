@@ -19,8 +19,8 @@ internal class ModelSurface(
 /** A stretch of wall, or everything that stands in an opening, from the bottom to the top. */
 internal class ModelBlock(val shape: ConvexShape, val surfaces: List<ModelSurface>)
 
-/** The floor of a room or of a doorway, with the shafts that go through it. */
-internal class ModelGround(val outline: List<Point3d>, val holes: List<List<Point3d>> = emptyList())
+/** The floor of the house or of a doorway. */
+internal class ModelGround(val outline: List<Point3d>)
 
 /** One floor of the project. [blocks] never overlap, so they can be painted one after the other, over the [grounds]. */
 internal class ModelStorey(val floorIndex: Int, val grounds: List<ModelGround>, val blocks: List<ModelBlock>) {
@@ -83,9 +83,9 @@ private fun normalOf(corners: List<Point3d>): Point3d {
     return Point3d(x / length, y / length, z / length)
 }
 
-/** The floor in horizontal bands between its corners, because not every room is convex. */
+/** The floor in horizontal bands between its corners, because not every house is convex. */
 private fun ModelGround.pieces(): List<ModelSurface> {
-    val sides = (holes + listOf(outline)).flatMap { loop -> loop.indices.map { loop[it] to loop[(it + 1) % loop.size] } }
+    val sides = outline.indices.map { outline[it] to outline[(it + 1) % outline.size] }
     val height = outline.first().z
     return sides.map { it.first.y }.distinct().sorted().zipWithNext().filter { (low, high) -> high - low > 1e-6 }.flatMap { (low, high) ->
         val middle = (low + high) / 2
@@ -126,16 +126,11 @@ private class StoreyBuilder private constructor(
 
     fun build(index: Int): ModelStorey {
         val sides = walls.visibleSides()
-        val grounds = PlanRooms.find(floor).all.map { room -> ModelGround(ground(room.outline), room.holes.map(::ground)) } +
+        val grounds = HouseGround.under(footprint.axes).map { outline -> ModelGround(outline.map { raise(place(it), 0.0) }) } +
             holes.filter { it.bottom < TOUCH }.map { hole -> ModelGround(hole.shape.map { raise(it, 0.0) }) }
         val fronts = (walls + holes.map { it.shape }).visibleSides().drop(walls.size)
         return ModelStorey(index, grounds, walls.mapIndexed { wall, shape -> ModelBlock(shape, solid(shape, sides[wall], sides.flatten())) } +
             holes.mapIndexed { hole, it -> ModelBlock(it.shape, inside(it, fronts[hole])) })
-    }
-
-    private fun ground(loop: List<PlanPoint>): List<Point3d> = loop.map { point ->
-        val (x, y) = checkNotNull(FloorPlanMath.worldPointMeters(floor, point))
-        raise(place(PlanPixel(x, y)), 0.0)
     }
 
     /** A wall from the floor to the top. Beside an opening it only shows between the sill and the lintel. */
