@@ -73,17 +73,17 @@ internal class OrbitView {
     fun reset() { yaw = .75f; elevation = .65f; zoom = 1f }
 }
 
-/** Turns with the finger. [draw] receives the camera and where each point of the model falls on the screen. */
+/** Turns with the finger, unless it is [still]. [draw] receives the camera and where each point of the model falls on the screen. */
 @Composable
 private fun OrbitCanvas(points: List<Point3d>, view: OrbitView, modifier: Modifier,
-                        background: Color = ModelFinish.PAPER.background, draw: DrawScope.(OrbitCamera, (Point3d) -> Offset) -> Unit) {
+                        background: Color = ModelFinish.PAPER.background, still: Boolean = false, draw: DrawScope.(OrbitCamera, (Point3d) -> Offset) -> Unit) {
     val bounds = remember(points) { if (points.isEmpty()) null else ModelBounds(points) }
     Canvas(
         modifier.clipToBounds().background(background)
             .semantics { contentDescription = "Modelo 3D. Arraste para girar." }
-            .pointerInput(view) {
+            .then(if (still) Modifier else Modifier.pointerInput(view) {
                 detectTransformGestures { _, pan, scale, twist -> view.turn(pan, scale, twist) }
-            }
+            })
     ) {
         if (bounds == null) return@Canvas
         val camera = OrbitCamera(view.yaw.toDouble(), view.elevation.toDouble(), bounds.center)
@@ -105,9 +105,9 @@ internal fun rememberPlanModel(plan: ArchitectPlan, allFloors: Boolean): PlanMod
 /** The project as a paper model, with the walls cut at the top so that the rooms can be seen. */
 @Composable
 internal fun PlanModelCanvas(model: PlanModel?, view: OrbitView, modifier: Modifier, showLines: Boolean,
-                             finish: ModelFinish = ModelFinish.PAPER) {
+                             finish: ModelFinish = ModelFinish.PAPER, still: Boolean = false) {
     val points = remember(model) { model?.surfaces().orEmpty().flatMap { it.corners } }
-    OrbitCanvas(points, view, modifier, finish.background) { camera, place ->
+    OrbitCanvas(points, view, modifier, finish.background, still) { camera, place ->
         val path = Path().apply { fillType = PathFillType.EvenOdd }
         // The same color around a face closes the hairline that would show between two faces side by side.
         val seam = Stroke(1f, join = StrokeJoin.Round)

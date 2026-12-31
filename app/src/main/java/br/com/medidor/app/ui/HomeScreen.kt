@@ -104,7 +104,7 @@ fun HomeScreen(
                     title = "Arquiteto",
                     pro = proLocked,
                     symbol = "◇", modifier = Modifier.weight(1f),
-                    onClick = { onOpen(Destination.ARCHITECT_SCAN) }
+                    onClick = { onOpen(Destination.ARCHITECT_HOME) }
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -229,7 +229,7 @@ fun MoreToolsScreen(onOpen: (Destination) -> Unit) {
             color = HomeInk)
         listOf(
             Destination.RULER, Destination.AREA, Destination.TANK_CAMERA,
-            Destination.TANK, Destination.BOX, Destination.ARCHITECT_SCAN, Destination.ARCHITECT,
+            Destination.TANK, Destination.BOX, Destination.ARCHITECT_HOME, Destination.ARCHITECT_SCAN,
             Destination.SCANNER, Destination.COUNT, Destination.HISTORY,
             Destination.PRO
         ).forEach { destination ->

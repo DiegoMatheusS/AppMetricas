@@ -23,18 +23,8 @@ internal object ScannedRooms {
 
     /** A project of its own, so that no other plan is touched. It becomes the active one. */
     fun newProject(context: Context, scan: RoomScan) {
-        val storage = ArchitectPlanStore(context)
-        val manager = ArchitectProjectManager(context)
-        val floor = floor(storage, scan, PlanFloor("Térreo"))
-        val previous = manager.activeId()
-        val created = manager.create(scan.name, copyCurrent = false)
-        try {
-            storage.save(ArchitectPlan(listOf(floor)))
-        } catch (error: Exception) {
-            manager.select(previous)
-            manager.delete(created.id)
-            throw error
-        }
+        val floor = floor(ArchitectPlanStore(context), scan, PlanFloor("Térreo"))
+        ArchitectProjectManager(context).start(ArchitectPlan(listOf(floor)), scan.name)
     }
 
     /** Squares of one meter, light enough to stay behind the walls. */

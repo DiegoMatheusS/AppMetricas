@@ -1,11 +1,17 @@
 package br.com.medidor.app.data
 
 import android.content.Context
+import br.com.medidor.app.domain.ArchitectPlan
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
 data class ArchitectProjectItem(val id: String, val name: String)
+
+/** A project and what is in it. [intact] is false when part of it could not be read. */
+data class SavedProject(val item: ArchitectProjectItem, val plan: ArchitectPlan, val intact: Boolean, val active: Boolean) {
+    val isEmpty: Boolean get() = intact && plan.floors.size == 1 && plan.floors.all { it.imageFile == null && it.walls.isEmpty() }
+}
 
 /**
  * Non-destructive multi-project layer over ArchitectPlanStore's original
@@ -17,7 +23,7 @@ data class ArchitectProjectItem(val id: String, val name: String)
  * Project images are app-private and shared by duplicates, so deleting a
  * project intentionally leaves orphaned image files for a later safe GC.
  */
-class ArchitectProjectManager(context: Context) {
+class ArchitectProjectManager(private val context: Context) {
     private val prefs = LocalDocuments(context, "architect_plan_v1")
     private val indexKey = "project_index_v1"
     private val activeKey = "active_project_v1"
@@ -62,6 +68,37 @@ class ArchitectProjectManager(context: Context) {
             ?: error("Projeto ativo não encontrado: $value")
     }
 
+    private fun read(item: ArchitectProjectItem, active: Boolean): SavedProject {
+        val raw = prefs.getString(if (active) "plan" else archive(item.id), null)
+        val saved = raw?.let(ArchitectPlanJson::read) ?: SavedPlan(ArchitectPlan(), intact = true)
+        return SavedProject(item, saved.plan, saved.intact, active)
+    }
+
+    /** The projects that have something in them: the open one, then the newest. */
+    fun saved(): List<SavedProject> {
+        val open = activeId()
+        return list().asReversed().map { read(it, it.id == open) }.filterNot { it.isEmpty }.sortedByDescending { it.active }
+    }
+
+    /**
+     * Opens a project for [plan], and no other plan is touched: an open project that is still empty receives it,
+     * otherwise a new one does. With a [name] it is always a new one. Nothing changes if it cannot be saved.
+     */
+    fun start(plan: ArchitectPlan, name: String? = null): Unit = prefs.transaction {
+        val items = list()
+        val open = activeId()
+        if (name != null || !read(items.first { it.id == open }, active = true).isEmpty) {
+            check(items.size < MAX_PROJECTS) {
+                "Já há $MAX_PROJECTS projetos. Exclua um no Editor, em Mais > Projeto."
+            }
+            create(name ?: nextName(items), copyCurrent = false)
+        }
+        ArchitectPlanStore(context).save(plan)
+    }
+
+    private fun nextName(items: List<ArchitectProjectItem>): String =
+        generateSequence(items.size + 1) { it + 1 }.map { "Projeto $it" }.first { name -> items.none { it.name == name } }
+
     private fun cleanName(value: String): String =
         value.trim().also { require(it.isNotBlank() && it.length <= 60) {
             "Use um nome de projeto entre 1 e 60 caracteres."
@@ -81,7 +118,7 @@ class ArchitectProjectManager(context: Context) {
     fun create(name: String, copyCurrent: Boolean): ArchitectProjectItem = prefs.transaction {
         val safe = cleanName(name)
         val items = list()
-        require(items.size < 20) { "Limite de 20 projetos locais atingido." }
+        require(items.size < MAX_PROJECTS) { "Limite de $MAX_PROJECTS projetos locais atingido." }
         val previous = activeId()
         val next = ArchitectProjectItem(UUID.randomUUID().toString(), safe)
         val currentPayload = prefs.getString("plan", null)
@@ -128,4 +165,6 @@ class ArchitectProjectManager(context: Context) {
         }
         check(editor.commit()) { "Não foi possível excluir o projeto." }
     }
+
+    private companion object { const val MAX_PROJECTS = 20 }
 }

@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import br.com.medidor.app.data.ArchitectProjectManager
 import br.com.medidor.app.data.LocalHistory
 import br.com.medidor.app.data.ProBilling
 import androidx.activity.ComponentActivity
@@ -39,7 +40,8 @@ enum class Destination(val label: String) {
     PHOTO("Medir por fotografia"),
     HISTORY("Minhas medições"),
     PRO("Pro completo"),
-    ARCHITECT("Modo Arquiteto"),
+    ARCHITECT_HOME("Modo Arquiteto"),
+    ARCHITECT("Editor de plantas"),
     ARCHITECT_SCAN("Escanear planta pela câmera"),
     SCANNER("Scanner 3D"),
     COUNT("Contador de objetos"),
@@ -69,20 +71,22 @@ fun AppShell() {
     var records by remember { mutableStateOf(store.load()) }
     /** The editor was opened by a new photo of a plan, to turn it into a model. */
     var newPlan by rememberSaveable { mutableStateOf(false) }
-    /** The next plan is of one more floor over the others. */
-    var newFloor by rememberSaveable { mutableStateOf(false) }
+    var scanTarget by rememberSaveable { mutableStateOf(ScanTarget.NEW_PROJECT) }
     var capturedTank by remember { mutableStateOf<TankCameraCapture?>(null) }
     LaunchedEffect(destination) {
         if (destination == Destination.HISTORY || destination == Destination.HOME) {
             records = store.load()
         }
-        if (destination != Destination.ARCHITECT_SCAN) newFloor = false
+        if (destination != Destination.ARCHITECT_SCAN) scanTarget = ScanTarget.NEW_PROJECT
     }
     fun navigate(to: Destination) {
-        navigation = AppNavigation.open(navigation, to)
+        // Without any plan there is nothing to choose, so the camera opens right away.
+        val first = to == Destination.ARCHITECT_HOME &&
+            runCatching { ArchitectProjectManager(context.applicationContext).saved().isEmpty() }.getOrDefault(false)
+        navigation = AppNavigation.open(navigation, if (first) Destination.ARCHITECT_SCAN else to)
     }
-    fun scanPlan(ofNewFloor: Boolean) {
-        newFloor = ofNewFloor
+    fun scanPlan(target: ScanTarget) {
+        scanTarget = target
         navigate(Destination.ARCHITECT_SCAN)
     }
     fun openEditor() {
@@ -106,7 +110,7 @@ fun AppShell() {
         destination == Destination.COUNT ||
         destination == Destination.PHOTO
 
-    val requiresPro = destination in setOf(Destination.SCANNER, Destination.ARCHITECT,
+    val requiresPro = destination in setOf(Destination.SCANNER, Destination.ARCHITECT_HOME, Destination.ARCHITECT,
         Destination.ARCHITECT_SCAN, Destination.COUNT, Destination.TANK_CAMERA)
     // The offer has its own back button, so the top bar would repeat it.
     val showsProOffer = destination == Destination.PRO ||
@@ -175,10 +179,14 @@ fun AppShell() {
                     onDeleteOne = { index -> records = store.deleteAt(index) }
                 )
                 Destination.PRO -> ProScreen(billing, ::goBack)
+                Destination.ARCHITECT_HOME -> ArchitectHomeScreen(
+                    onOpen = { openEditor() },
+                    onNew = { scanPlan(ScanTarget.NEW_PROJECT) }
+                )
                 Destination.ARCHITECT -> ArchitectScreen(
                     onBack = ::goBack,
-                    onScan = { scanPlan(ofNewFloor = false) },
-                    onNewFloor = { scanPlan(ofNewFloor = true) },
+                    onScan = { scanPlan(ScanTarget.OPEN_FLOOR) },
+                    onNewFloor = { scanPlan(ScanTarget.NEW_FLOOR) },
                     analyze = newPlan,
                     onAnalysisStart = { newPlan = false }
                 )
@@ -189,7 +197,7 @@ fun AppShell() {
                         navigate(Destination.ARCHITECT)
                     },
                     onEdit = { openEditor() },
-                    newFloor = newFloor
+                    target = scanTarget
                 )
                 Destination.SCANNER -> ScannerCaptureScreen(onEditPlan = { openEditor() })
                 Destination.COUNT -> ObjectCountHome(

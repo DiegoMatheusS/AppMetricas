@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import br.com.medidor.app.data.ArchitectPlanStore
+import br.com.medidor.app.data.ArchitectProjectManager
+import br.com.medidor.app.domain.ArchitectPlan
 import br.com.medidor.app.domain.PlanModel
 import br.com.medidor.app.domain.PlanSheetGeometry
 import br.com.medidor.app.domain.SheetFormat
@@ -65,12 +67,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** What the plan that is about to arrive becomes. Only [OPEN_FLOOR] takes the place of another plan. */
+enum class ScanTarget { NEW_PROJECT, OPEN_FLOOR, NEW_FLOOR }
+
 /**
  * Brings a printed plan from the camera, or a picture of one from the gallery. The sheet is cropped
- * here and [onCaptured] goes on with the walls and the model. [newFloor]: it is the plan of one more floor.
+ * here and [onCaptured] goes on with the walls and the model.
  */
 @Composable
-fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -> Unit = {}, newFloor: Boolean = false) {
+fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -> Unit = {},
+                        target: ScanTarget = ScanTarget.NEW_PROJECT) {
     val context = LocalContext.current
     val owner = context as? ComponentActivity
     val ink = Color(0xFF14251F)
@@ -86,13 +92,16 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
     ) { granted = it }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
     val storage = remember(context) { ArchitectPlanStore(context.applicationContext) }
-    val plan = remember { storage.load() }
+    /** The open project, which a new one leaves as it is. */
+    val saved = remember { storage.load() }
+    val newProject = target == ScanTarget.NEW_PROJECT
+    val plan = if (newProject) remember { ArchitectPlan() } else saved
     /** The floor that the plan is for. One past the last is the floor that it will add to the building. */
-    var target by remember { mutableStateOf(if (newFloor) plan.floors.size else plan.selectedFloor) }
-    val adding = target > plan.floors.lastIndex
-    val floor = plan.floors.getOrNull(target) ?: plan.nextFloor()
+    var level by remember { mutableStateOf(if (target == ScanTarget.NEW_FLOOR) plan.floors.size else plan.selectedFloor) }
+    val adding = level > plan.floors.lastIndex
+    val floor = plan.floors.getOrNull(level) ?: plan.nextFloor()
     var error by remember {
-        mutableStateOf(if (storage.isIntact()) null
+        mutableStateOf(if (newProject || storage.isIntact()) null
             else "Parte do projeto salvo não pôde ser lida. Veja como proceder no Editor.")
     }
     var busy by remember { mutableStateOf(false) }
@@ -218,7 +227,8 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
                     try {
                         val name = storage.saveImage(image)
                         val next = PlanSheetGeometry.replaceImage(floor, name, image.width, image.height, sheet, scale)
-                        storage.save(plan.copy(floors = plan.floors.take(target) + next + plan.floors.drop(target + 1), selectedFloor = target))
+                        val changed = plan.copy(floors = plan.floors.take(level) + next + plan.floors.drop(level + 1), selectedFloor = level)
+                        if (newProject) ArchitectProjectManager(context.applicationContext).start(changed) else storage.save(changed)
                     } finally { if (image !== photo) image.recycle() }
                 }
                 onCaptured()
@@ -257,8 +267,8 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
         val dockLimit = maxHeight * .6f
         Column(Modifier.fillMaxSize()) {
             // The first plan needs no choice of floor.
-            if (adding || plan.floors.any { it.walls.isNotEmpty() }) EditorBar(plan, target, { target = it },
-                { if (plan.floors.last().walls.isEmpty()) error = "Primeiro analise a planta do ${plan.floors.last().title}." else target = plan.floors.size },
+            if (adding || plan.floors.any { it.walls.isNotEmpty() }) EditorBar(plan, level, { level = it },
+                { if (plan.floors.last().walls.isEmpty()) error = "Primeiro analise a planta do ${plan.floors.last().title}." else level = plan.floors.size },
                 enabled = !busy)
             Box(
                 Modifier.fillMaxWidth().weight(1f).clipToBounds()
@@ -326,7 +336,7 @@ fun ArchitectScanScreen(onBack: () -> Unit, onCaptured: () -> Unit, onEdit: () -
                         MeasureAction("Voltar", icon = MeasureIcon.BACK, action = onBack),
                         MeasureAction("AR no papel", "Sobrepor a maquete no papel em AR",
                             MeasureIcon.MODEL, enabled = !busy) {
-                            if (PlanModel.hasSheet(plan)) {
+                            if (PlanModel.hasSheet(saved)) {
                                 inAr = true
                                 error = null
                             } else {
